@@ -20,6 +20,16 @@ HardwareMonitor::HardwareMonitor(QObject *parent, std::function<void(const Hardw
         if (error == QProcess::FailedToStart) { deadline.stop(); publish(); }
     });
 }
+HardwareMonitor::~HardwareMonitor()
+{
+    timer.stop();
+    deadline.stop();
+    QObject::disconnect(&process, nullptr, this, nullptr);
+    if (process.state() != QProcess::NotRunning) {
+        process.kill();
+        process.waitForFinished(1000);
+    }
+}
 void HardwareMonitor::start() { timer.start(); poll(); }
 HardwareSample HardwareMonitor::readSystem()
 {

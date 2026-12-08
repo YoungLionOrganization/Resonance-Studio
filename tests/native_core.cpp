@@ -1,0 +1,49 @@
+#include "audio_library.h"
+#include "hardware_monitor.h"
+#include <QCoreApplication>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QDir>
+#include <QDebug>
+
+#define CHECK(expr) do { if (!(expr)) { qCritical() << "Failed:" << #expr << __LINE__; return 1; } } while (false)
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const auto path = QDir(temp.path()).filePath("track.wav");
+    QFile audio(path);
+    CHECK(audio.open(QIODevice::WriteOnly));
+    CHECK(audio.write("RIFFtest") == 8);
+    audio.close();
+    const auto history = QDir(temp.path()).filePath("history.json");
+    AudioLibrary library(history);
+    CHECK(library.load());
+    CHECK(library.add(QJsonObject{{"title", "Track"}, {"path", path}}));
+    CHECK(library.add(QJsonObject{{"title", "Duplicate"}, {"path", path}}));
+    CHECK(library.records().size() == 1);
+    AudioLibrary reopened(history);
+    CHECK(reopened.load());
+    CHECK(reopened.records().size() == 1);
+    CHECK(reopened.importFile(history) == 0);
+    CHECK(!reopened.add(QJsonObject{{"path", "/nonexistent/file.wav"}}));
+    const auto invalidPath = QDir(temp.path()).filePath("invalid.json");
+    QFile invalid(invalidPath);
+    CHECK(invalid.open(QIODevice::WriteOnly));
+    CHECK(invalid.write("not JSON") == 8);
+    invalid.close();
+    AudioLibrary corrupted(invalidPath);
+    CHECK(!corrupted.load());
+    CHECK(!corrupted.add(QJsonObject{{"path", path}}));
+    CHECK(invalid.open(QIODevice::ReadOnly));
+    CHECK(invalid.readAll() == "not JSON");
+    HardwareSample sample;
+    CHECK(HardwareMonitor::parseNvidia("RTX 5060, 78, 2345, 8151\n", sample));
+    CHECK(sample.gpuUtilization == 78 && sample.vramUsedMiB == 2345 && sample.vramTotalMiB == 8151);
+    CHECK(!HardwareMonitor::parseNvidia("GPU, N/A, 100, 200", sample));
+    CHECK(!HardwareMonitor::parseNvidia("GPU, 101, 100, 200", sample));
+    CHECK(!HardwareMonitor::parseNvidia("GPU, 50, 300, 200", sample));
+    return 0;
+}

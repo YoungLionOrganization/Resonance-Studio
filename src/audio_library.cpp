@@ -35,10 +35,15 @@ AudioLibrary::AudioLibrary(QString path) : filename(std::move(path)) {}
 bool AudioLibrary::load(QString *error)
 {
     if (!QFileInfo::exists(filename)) return true;
-    return readArray(filename, items, error);
+    readable = readArray(filename, items, error);
+    return readable;
 }
 bool AudioLibrary::save(const QJsonArray &next, QString *error)
 {
+    if (!readable) {
+        if (error) *error = filename;
+        return false;
+    }
     if (!QDir().mkpath(QFileInfo(filename).absolutePath())) {
         if (error) *error = filename;
         return false;

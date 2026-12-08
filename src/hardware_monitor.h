@@ -12,6 +12,7 @@ struct HardwareSample {
 class HardwareMonitor final : public QObject {
 public:
     explicit HardwareMonitor(QObject *parent, std::function<void(const HardwareSample &)> callback);
+    ~HardwareMonitor() override;
     void start();
     static HardwareSample readSystem();
     static bool parseNvidia(const QByteArray &output, HardwareSample &sample);

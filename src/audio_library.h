@@ -14,4 +14,5 @@ private:
     bool save(const QJsonArray &next, QString *error);
     QString filename;
     QJsonArray items;
+    bool readable = true;
 };
