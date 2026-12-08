@@ -175,7 +175,7 @@ def tiny_cuda_parity(device):
     return reports
 
 
-def memory_plans(directory):
+def report_events(directory, kind):
     """Preserve preflight evidence even when generation failed before CUDA."""
     path = Path(directory) / "events.jsonl"
     if not path.is_file():
@@ -187,9 +187,13 @@ def memory_plans(directory):
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(event, dict) and event.get("event") == "memory_plan":
+            if isinstance(event, dict) and event.get("event") == kind:
                 plans.append(event)
     return plans
+
+
+def memory_plans(directory):
+    return report_events(directory, "memory_plan")
 
 
 def run_case(args, model, profile, directory):
@@ -235,7 +239,7 @@ def run_case(args, model, profile, directory):
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, metrics=metrics,
-                streaming=streams, audio=audio, memory_plans=memory_plans(directory), evidence_dir=str(directory))
+                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
 
 
 def gpu_probe(device):
@@ -305,7 +309,7 @@ def main():
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
                     case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), evidence_dir=str(directory))
+                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)

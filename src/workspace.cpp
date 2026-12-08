@@ -1219,7 +1219,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics") {
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);

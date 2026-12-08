@@ -14,10 +14,12 @@ if __package__:
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit
+    from .stage_metrics import StageTrace
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit
+    from stage_metrics import StageTrace
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -394,6 +396,12 @@ class Runtime:
         raise RuntimeError('No inference profile succeeded')
 
     def execute(self, request, settings, attempt=0):
+        # Keep measurements separate from the proven inference path.
+        with StageTrace(settings['device'], self.emit) as trace:
+            with trace.stage('request'):
+                return self.execute_traced(request, settings, attempt, trace)
+
+    def execute_traced(self, request, settings, attempt, trace):
         raw = request.get('params', {})
         project = request.get('project', {})
         op = request['op']
@@ -406,7 +414,8 @@ class Runtime:
         if not settings['init_llm'] and (op in ('sample', 'format') or raw.get('sample_mode') or raw.get('use_format') or raw.get('thinking')):
             raise RuntimeError('Enable the LM or disable LM planning')
         settings = dict(settings, init_llm=settings['init_llm'] and (op == 'load' or needs_lm(op, raw)))
-        self.load(settings, model, need_dit=op not in ('sample', 'format'))
+        with trace.stage('model_load'):
+            self.load(settings, model, need_dit=op not in ('sample', 'format'))
         if op == 'load':
             return {'model': model}
         from acestep.inference import GenerationParams, GenerationConfig, generate_music, create_sample, format_sample
@@ -456,7 +465,7 @@ class Runtime:
             if settings.get('streaming') and self.streamer is None:
                 raise StreamingUnsupported('Streaming profile was not installed')
             audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
-            with audit if audit is not None else nullcontext():
+            with trace.observe_components(self.dit, self.lm), trace.stage('generation'), (audit if audit is not None else nullcontext()):
                 result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
                 if settings.get('streaming'):
                     self.streamer.require_progress(before_stream)
