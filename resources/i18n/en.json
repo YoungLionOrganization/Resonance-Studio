@@ -164,5 +164,6 @@
   "Off": "Off",
   "OK": "OK",
   "Workspace": "Workspace",
-  "Player": "Player"
+  "Player": "Player",
+  "Song idea mode requires a description, vocal generation and New music.": "Song idea mode requires a description, vocal generation and New music."
 }

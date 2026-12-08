@@ -164,5 +164,6 @@
   "Off": "Kapalı",
   "OK": "Tamam",
   "Workspace": "Çalışma alanı",
-  "Player": "Oynatıcı"
+  "Player": "Oynatıcı",
+  "Song idea mode requires a description, vocal generation and New music.": "Fikir modu için açıklama, vokalli üretim ve Yeni müzik işlemi gerekir."
 }

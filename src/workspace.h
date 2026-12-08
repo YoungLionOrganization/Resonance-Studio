@@ -24,6 +24,9 @@ class AudioLibrary;
 class AudioPlayer;
 class HardwareMonitor;
 class QLabel;
+class QComboBox;
+class QTabWidget;
+class QPushButton;
 
 class Workspace final : public QMainWindow {
 public:
@@ -58,6 +61,9 @@ private:
     void workerEvent(const QJsonObject &event);
     void finishJob(const QString &state, const QString &message = {});
     void cancelJob();
+    void retrySelectedJob();
+    void removeSelectedJob();
+    void showSource();
     void stopWorker();
     void updateQueueActions();
     void appendAudio(const QJsonObject &audio);
@@ -94,10 +100,13 @@ private:
     AudioPlayer *audioPlayer{};
     HardwareMonitor *hardwareMonitor{};
     QLabel *summaryLabel{}, *hardwareLabel{};
+    QComboBox *inputMode{};
+    QTabWidget *advancedTabs{};
     int pressureSamples = 0;
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};
+    QPushButton *retryButton{}, *removeButton{};
     QProcess *worker{};
     QQueue<QJsonObject> pending;
     QJsonObject active;

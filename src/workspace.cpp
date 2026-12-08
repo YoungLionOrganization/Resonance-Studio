@@ -198,7 +198,16 @@ void Workspace::setupEditor()
     auto *heading = new QLabel;
     heading->setObjectName("editorHeading");
     bind("Track editor", [heading](const QString &s) { heading->setText(s); });
-    layout->addWidget(heading);
+    auto *header = new QHBoxLayout;
+    header->addWidget(heading);
+    header->addStretch();
+    inputMode = new QComboBox;
+    inputMode->addItem(trKey("Manual"), "manual");
+    inputMode->addItem(trKey("Song from idea"), "idea");
+    bind("Manual", [this](const QString &s) { inputMode->setItemText(0, s); });
+    bind("Song from idea", [this](const QString &s) { inputMode->setItemText(1, s); });
+    header->addWidget(inputMode);
+    layout->addLayout(header);
     title = new QLineEdit;
     bind("Track title (optional)", [this](const QString &s) { title->setPlaceholderText(s); });
     layout->addWidget(title);
@@ -337,9 +346,29 @@ void Workspace::setupDocks()
         queue->setHorizontalHeaderItem(i, new QTableWidgetItem);
         bind(i == 0 ? "Track" : "Status", [queue, i](const QString &s) { queue->horizontalHeaderItem(i)->setText(s); });
     }
-    queueDock = dock("Queue", "queueDock", queue, Qt::RightDockWidgetArea);
+    queue->setSelectionMode(QAbstractItemView::SingleSelection);
+    auto *queueBody = new QWidget;
+    auto *queueLayout = new QVBoxLayout(queueBody);
+    queueLayout->addWidget(queue);
+    auto *queueControls = new QHBoxLayout;
+    retryButton = new QPushButton;
+    removeButton = new QPushButton;
+    auto *resume = new QPushButton;
+    bind("Retry", [this](const QString &s) { retryButton->setText(s); });
+    bind("Remove", [this](const QString &s) { removeButton->setText(s); });
+    bind("Resume", [resume](const QString &s) { resume->setText(s); });
+    connect(retryButton, &QPushButton::clicked, this, [this] { retrySelectedJob(); });
+    connect(removeButton, &QPushButton::clicked, this, [this] { removeSelectedJob(); });
+    connect(resume, &QPushButton::clicked, this, [this] { paused = false; startNext(); updateQueueActions(); });
+    connect(queue, &QTableWidget::itemSelectionChanged, this, [this] { updateQueueActions(); });
+    queueControls->addWidget(retryButton);
+    queueControls->addWidget(removeButton);
+    queueControls->addWidget(resume);
+    queueControls->addStretch();
+    queueLayout->addLayout(queueControls);
+    queueDock = dock("Queue", "queueDock", queueBody, Qt::RightDockWidgetArea);
     trackDock = dock("Track settings", "trackDock", parameterPage("track"), Qt::RightDockWidgetArea);
-    auto *tabs = new QTabWidget;
+    auto *tabs = advancedTabs = new QTabWidget;
     tabs->addTab(parameterPage("dit"), "DiT");
     tabs->addTab(parameterPage("lm"), "5Hz LM");
     tabs->addTab(parameterPage("source"), QString{});
@@ -479,7 +508,7 @@ void Workspace::setupMenus()
         for (const auto *key : {"thinking", "use_format", "use_cot_metas", "use_cot_caption", "use_cot_language"})
             if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
     }));
-    inputs->addAction(action("Source", [this] { advancedDock->show(); advancedDock->raise(); }));
+    inputs->addAction(action("Source", [this] { showSource(); }));
     auto *inputButton = new QToolButton(bar);
     bind("Input tools", [inputButton](const QString &s) { inputButton->setText(s); });
     inputButton->setMenu(inputs);
@@ -553,6 +582,7 @@ QJsonObject Workspace::project() const
 {
     QJsonObject result{{"title", title->text()}, {"caption", caption->toPlainText()},
                        {"lyrics", lyrics->toPlainText()}, {"instrumental", instrumental->isChecked()}};
+    result.insert("input_mode", inputMode->currentData().toString());
     result.insert("source", sourceAudio->text());
     result.insert("reference", referenceAudio->text());
     for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
@@ -572,6 +602,7 @@ void Workspace::applyProject(const QJsonObject &value)
     caption->setPlainText(value.value("caption").toString());
     lyrics->setPlainText(value.value("lyrics").toString());
     instrumental->setChecked(value.value("instrumental").toBool());
+    inputMode->setCurrentIndex(qMax(0, inputMode->findData(value.value("input_mode").toString())));
     sourceAudio->setText(value.value("source").toString());
     referenceAudio->setText(value.value("reference").toString());
     for (const auto &entry : schema) {
@@ -757,15 +788,26 @@ void Workspace::updateQueueActions()
 {
     if (cancelAction) cancelAction->setEnabled(!active.isEmpty());
     if (resumeAction) resumeAction->setEnabled(paused && !pending.isEmpty());
+    if (!queueTable || !retryButton || !removeButton) return;
+    const auto *state = queueTable->item(queueTable->currentRow(), 1);
+    const auto key = state ? state->data(Qt::UserRole).toString() : QString{};
+    retryButton->setEnabled(key == "Failed" || key == "Cancelled");
+    removeButton->setEnabled(key == "Waiting");
 }
 
 void Workspace::enqueue()
 {
     const auto snapshot = project();
     const auto task = snapshot.value("task_type").toString();
+    const bool idea = snapshot.value("input_mode").toString() == "idea";
     const auto source = snapshot.value("source").toString();
     const auto reference = snapshot.value("reference").toString();
     const auto fail = [this](const QString &message) { QMessageBox::warning(this, windowTitle(), trKey(message)); };
+    if (idea && (task != "text2music" || snapshot.value("instrumental").toBool() ||
+                 snapshot.value("caption").toString().trimmed().isEmpty())) {
+        fail("Song idea mode requires a description, vocal generation and New music.");
+        return;
+    }
     if (task == "text2music" && snapshot.value("caption").toString().trimmed().isEmpty() &&
         (snapshot.value("instrumental").toBool() || snapshot.value("lyrics").toString().trimmed().isEmpty())) {
         fail("Enter a description or lyrics.");
@@ -806,6 +848,8 @@ void Workspace::enqueue()
             previous = value;
         }
     }
+    params.insert("sample_mode", idea);
+    if (idea) params.insert("sample_query", snapshot.value("caption").toString().trimmed());
     params.insert("prompt", snapshot.value("caption").toString().trimmed());
     params.insert("lyrics", snapshot.value("instrumental").toBool() ? QString("[inst]") : snapshot.value("lyrics").toString().trimmed());
     for (const auto *key : {"audio_duration", "bpm"})
@@ -814,6 +858,10 @@ void Workspace::enqueue()
         if (params.value(key).toString().isEmpty()) params.remove(key);
     if (task == "cover" || task == "repaint" || task == "extract") params.insert("thinking", false);
     const auto engine = engineSettings();
+    if (idea && !engine.value("init_llm").toBool()) {
+        fail("Enable LM");
+        return;
+    }
     const auto music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
     const auto output = QDir(music.isEmpty() ? QDir::homePath() : music).filePath("YoungLion Resonance Studio");
     if (!QDir().mkpath(output)) { fail("Could not save file."); return; }
@@ -825,8 +873,10 @@ void Workspace::enqueue()
     auto *state = new QTableWidgetItem(trKey("Waiting"));
     state->setData(Qt::UserRole, "Waiting");
     queueTable->setItem(row, 1, state);
-    pending.enqueue(QJsonObject{{"op", "generate"}, {"id", id}, {"output", output},
-                               {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}});
+    const QJsonObject job{{"op", "generate"}, {"id", id}, {"output", output},
+                          {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}};
+    name->setData(Qt::UserRole, job.toVariantMap());
+    pending.enqueue(job);
     queueDock->show();
     queueDock->raise();
     startNext();
@@ -1074,6 +1124,51 @@ void Workspace::finishJob(const QString &state, const QString &message)
     progress->hide();
     updateQueueActions();
     if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
+}
+
+void Workspace::showSource()
+{
+    advancedDock->show();
+    advancedDock->raise();
+    advancedTabs->setCurrentIndex(2);
+}
+
+void Workspace::retrySelectedJob()
+{
+    const auto row = queueTable->currentRow();
+    auto *status = queueTable->item(row, 1);
+    auto *name = queueTable->item(row, 0);
+    if (!status || !name) return;
+    const auto state = status->data(Qt::UserRole).toString();
+    if (state != "Failed" && state != "Cancelled") return;
+    auto job = QJsonObject::fromVariantMap(name->data(Qt::UserRole).toMap());
+    if (job.isEmpty()) return;
+    job.insert("id", QUuid::createUuid().toString(QUuid::WithoutBraces));
+    job.insert("row", row);
+    name->setData(Qt::UserRole, job.toVariantMap());
+    status->setData(Qt::UserRole, "Waiting");
+    status->setText(trKey("Waiting"));
+    status->setToolTip({});
+    pending.enqueue(job);
+    paused = false;
+    startNext();
+    updateQueueActions();
+}
+
+void Workspace::removeSelectedJob()
+{
+    const auto row = queueTable->currentRow();
+    auto *status = queueTable->item(row, 1);
+    if (!status || status->data(Qt::UserRole).toString() != "Waiting") return;
+    for (qsizetype i = 0; i < pending.size(); ++i) {
+        if (pending.at(i).value("row").toInt() != row) continue;
+        pending.removeAt(i);
+        // Preserve row indices used by other queued and active jobs.
+        status->setData(Qt::UserRole, "Cancelled");
+        status->setText(trKey("Cancelled"));
+        break;
+    }
+    updateQueueActions();
 }
 
 void Workspace::cancelJob()
