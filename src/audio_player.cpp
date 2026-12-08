@@ -1,6 +1,7 @@
 #include "audio_player.h"
 #include <QtWidgets>
 #include <QUrl>
+#include <QFileInfo>
 #include <limits>
 
 namespace {

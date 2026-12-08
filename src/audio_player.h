@@ -18,8 +18,8 @@ public:
     QToolBar *toolbar() const { return bar; }
 private:
     void updateTime();
-    QMediaPlayer player;
     QAudioOutput audio;
+    QMediaPlayer player;
     QToolBar *bar{};
     QPushButton *playButton{}, *stopButton{};
     QLabel *name{}, *time{}, *volumeLabel{};
