@@ -1,0 +1,458 @@
+[
+  {
+    "group": "track",
+    "key": "task_type",
+    "label": "Task",
+    "kind": "combo",
+    "default": "text2music",
+    "options": [
+      [
+        "New music",
+        "text2music"
+      ],
+      [
+        "Cover",
+        "cover"
+      ],
+      [
+        "Repaint",
+        "repaint"
+      ],
+      [
+        "Add layer",
+        "lego"
+      ],
+      [
+        "Extract layer",
+        "extract"
+      ],
+      [
+        "Complete",
+        "complete"
+      ]
+    ]
+  },
+  {
+    "group": "track",
+    "key": "model",
+    "label": "DiT model",
+    "kind": "combo",
+    "default": "",
+    "options": [
+      [
+        "Default model",
+        ""
+      ]
+    ]
+  },
+  {
+    "group": "track",
+    "key": "audio_duration",
+    "label": "Duration",
+    "kind": "int",
+    "default": 60,
+    "options": [
+      0,
+      600
+    ]
+  },
+  {
+    "group": "track",
+    "key": "bpm",
+    "label": "BPM",
+    "kind": "int",
+    "default": 0,
+    "options": [
+      0,
+      300
+    ]
+  },
+  {
+    "group": "track",
+    "key": "key_scale",
+    "label": "Key",
+    "kind": "combo",
+    "default": "",
+    "options": [
+      [
+        "Auto",
+        ""
+      ],
+      "C Major",
+      "C Minor",
+      "C# Major",
+      "C# Minor",
+      "D Major",
+      "D Minor",
+      "D# Major",
+      "D# Minor",
+      "E Major",
+      "E Minor",
+      "F Major",
+      "F Minor",
+      "F# Major",
+      "F# Minor",
+      "G Major",
+      "G Minor",
+      "G# Major",
+      "G# Minor",
+      "A Major",
+      "A Minor",
+      "A# Major",
+      "A# Minor",
+      "B Major",
+      "B Minor"
+    ]
+  },
+  {
+    "group": "track",
+    "key": "time_signature",
+    "label": "Time signature",
+    "kind": "combo",
+    "default": "",
+    "options": [
+      [
+        "Auto",
+        ""
+      ],
+      [
+        "2/4",
+        "2"
+      ],
+      [
+        "3/4",
+        "3"
+      ],
+      [
+        "4/4",
+        "4"
+      ],
+      [
+        "6/8",
+        "6"
+      ]
+    ]
+  },
+  {
+    "group": "track",
+    "key": "vocal_language",
+    "label": "Vocal language",
+    "kind": "combo",
+    "default": "en",
+    "options": [
+      "en",
+      "tr",
+      "az",
+      "ru",
+      "ja",
+      "zh",
+      "ko",
+      "es",
+      "fr",
+      "de",
+      "it",
+      "ar",
+      "unknown"
+    ]
+  },
+  {
+    "group": "track",
+    "key": "audio_format",
+    "label": "Format",
+    "kind": "combo",
+    "default": "wav",
+    "options": [
+      "wav",
+      "mp3",
+      "flac",
+      "opus",
+      "aac",
+      "wav32"
+    ]
+  },
+  {
+    "group": "track",
+    "key": "batch_size",
+    "label": "Variations",
+    "kind": "int",
+    "default": 1,
+    "options": [
+      1,
+      8
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "inference_steps",
+    "label": "Steps",
+    "kind": "int",
+    "default": 8,
+    "options": [
+      1,
+      200
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "guidance_scale",
+    "label": "CFG",
+    "kind": "float",
+    "default": 7,
+    "options": [
+      0,
+      30
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "shift",
+    "label": "Shift",
+    "kind": "float",
+    "default": 3,
+    "options": [
+      1,
+      5
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "infer_method",
+    "label": "Solver",
+    "kind": "combo",
+    "default": "ode",
+    "options": [
+      "ode",
+      "sde"
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "timesteps",
+    "label": "Custom timesteps",
+    "kind": "text",
+    "default": ""
+  },
+  {
+    "group": "dit",
+    "key": "use_adg",
+    "label": "Adaptive Dual Guidance",
+    "kind": "bool",
+    "default": false
+  },
+  {
+    "group": "dit",
+    "key": "cfg_interval_start",
+    "label": "CFG start",
+    "kind": "float",
+    "default": 0,
+    "options": [
+      0,
+      1
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "cfg_interval_end",
+    "label": "CFG end",
+    "kind": "float",
+    "default": 1,
+    "options": [
+      0,
+      1
+    ]
+  },
+  {
+    "group": "dit",
+    "key": "use_random_seed",
+    "label": "Random seed",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "dit",
+    "key": "seed",
+    "label": "Seed",
+    "kind": "int",
+    "default": -1,
+    "options": [
+      -1,
+      2147483647
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "thinking",
+    "label": "LM planning",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "use_format",
+    "label": "Auto format",
+    "kind": "bool",
+    "default": false
+  },
+  {
+    "group": "lm",
+    "key": "lm_temperature",
+    "label": "Temperature",
+    "kind": "float",
+    "default": 0.85,
+    "options": [
+      0,
+      2
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "lm_cfg_scale",
+    "label": "LM CFG",
+    "kind": "float",
+    "default": 2.5,
+    "options": [
+      0,
+      20
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "lm_negative_prompt",
+    "label": "Negative prompt",
+    "kind": "text",
+    "default": "NO USER INPUT"
+  },
+  {
+    "group": "lm",
+    "key": "lm_top_k",
+    "label": "Top K",
+    "kind": "int",
+    "default": 0,
+    "options": [
+      0,
+      1000
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "lm_top_p",
+    "label": "Top P",
+    "kind": "float",
+    "default": 0.9,
+    "options": [
+      0,
+      1
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "lm_repetition_penalty",
+    "label": "Draft repetition penalty",
+    "kind": "float",
+    "default": 1,
+    "options": [
+      0.1,
+      5
+    ]
+  },
+  {
+    "group": "lm",
+    "key": "use_cot_metas",
+    "label": "Plan metadata",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "use_cot_caption",
+    "label": "Improve caption",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "use_cot_language",
+    "label": "Detect language",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "constrained_decoding",
+    "label": "Constrained decoding",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "constrained_decoding_debug",
+    "label": "Decoding debug",
+    "kind": "bool",
+    "default": false
+  },
+  {
+    "group": "lm",
+    "key": "allow_lm_batch",
+    "label": "LM batch",
+    "kind": "bool",
+    "default": true
+  },
+  {
+    "group": "lm",
+    "key": "audio_code_string",
+    "label": "Audio codes",
+    "kind": "text",
+    "default": ""
+  },
+  {
+    "group": "source",
+    "key": "audio_cover_strength",
+    "label": "Cover strength",
+    "kind": "float",
+    "default": 1,
+    "options": [
+      0,
+      1
+    ]
+  },
+  {
+    "group": "source",
+    "key": "repainting_start",
+    "label": "Start (s)",
+    "kind": "float",
+    "default": 0,
+    "options": [
+      0,
+      3600
+    ]
+  },
+  {
+    "group": "source",
+    "key": "repainting_end",
+    "label": "End (-1 = end)",
+    "kind": "float",
+    "default": -1,
+    "options": [
+      -1,
+      3600
+    ]
+  },
+  {
+    "group": "source",
+    "key": "chunk_mask_mode",
+    "label": "Mask",
+    "kind": "combo",
+    "default": "auto",
+    "options": [
+      "auto",
+      "explicit"
+    ]
+  },
+  {
+    "group": "source",
+    "key": "instruction",
+    "label": "Instruction",
+    "kind": "text",
+    "default": ""
+  }
+]
