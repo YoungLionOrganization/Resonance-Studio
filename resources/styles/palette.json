@@ -1,0 +1,26 @@
+{
+  "dark": {
+    "bg": "#1a1b1e",
+    "panel": "#24262a",
+    "input": "#17181b",
+    "fg": "#e3e5e8",
+    "muted": "#a0a5ae",
+    "line": "#3c4047",
+    "accent": "#d6b46f",
+    "hover": "#30343a",
+    "selected": "#484132",
+    "accentText": "#211b12"
+  },
+  "light": {
+    "bg": "#f5f5f3",
+    "panel": "#e9eae7",
+    "input": "#ffffff",
+    "fg": "#25272a",
+    "muted": "#666b72",
+    "line": "#c8ccc7",
+    "accent": "#876321",
+    "hover": "#dedfda",
+    "selected": "#e9ddc4",
+    "accentText": "#ffffff"
+  }
+}
