@@ -61,10 +61,17 @@ Workspace::Workspace()
     setupHardwareMonitor();
     refreshModels();
     setTheme(settings.value("theme", "dark").toString());
-    applyProject(QJsonDocument::fromJson(settings.value("draft").toByteArray()).object());
-    restoreGeometry(settings.value("geometry").toByteArray());
-    if (!restoreState(settings.value("workspace-v1").toByteArray(), 1)) resetLayout();
+    applyGeneralSettings();
+    const auto draft = settings.value("restore-draft", true).toBool() ?
+        QJsonDocument::fromJson(settings.value("draft").toByteArray()).object() : QJsonObject{};
+    applyProject(draft);
+    if (draft.isEmpty() && settings.value("auto-model-defaults",true).toBool()) applyModelDefaults();
+    if (settings.value("restore-layout",true).toBool()) {
+        restoreGeometry(settings.value("geometry").toByteArray());
+        if (!restoreState(settings.value("workspace-v1").toByteArray(),1)) resetLayout();
+    } else resetLayout();
     updateSummary();
+    updateModelTooltip();
 }
 
 Workspace::~Workspace() = default;
@@ -85,6 +92,8 @@ void Workspace::setLanguage(const QString &code)
     languageCode = (code == "tr" || code == "az") ? code : QString("en");
     dictionary = QJsonDocument::fromJson(readFile(":/studio/i18n/" + languageCode + ".json")).object();
     settings.setValue("language", languageCode);
+    for(auto *item:findChildren<QAction *>())
+        if(item->property("languageCode").isValid()) item->setChecked(item->property("languageCode").toString()==languageCode);
     for (const auto &[key, setter] : bindings) setter(trKey(key));
     if (audioPlayer) audioPlayer->translate(trKey("Play / pause"), trKey("Stop"), trKey("No track selected"), trKey("Volume"));
     updateSummary();
@@ -192,6 +201,8 @@ void Workspace::setTheme(const QString &mode)
     qApp->setStyleSheet(effective == "system" ? QString{} :
         QString::fromUtf8(readFile(":/studio/styles/" + effective + ".qss")));
     settings.setValue("theme", effective);
+    for(auto *item:findChildren<QAction *>())
+        if(item->property("themeMode").isValid()) item->setChecked(item->property("themeMode").toString()==effective);
 }
 
 QAction *Workspace::action(const QString &key, std::function<void()> callback)
@@ -560,6 +571,9 @@ void Workspace::setupMenus()
     save->setShortcut(QKeySequence::Save);
     file->addActions({fresh, open, save});
     file->addAction(action("Import legacy history", [this] { importHistory(); }));
+    auto *preferences=action("Application settings", [this] { showGeneralSettings(); });
+    preferences->setShortcut(QKeySequence::Preferences);
+    file->addAction(preferences);
     file->addSeparator();
     file->addAction(action("Quit", [this] { close(); }));
     auto *generation = menu("Generation");
@@ -644,6 +658,7 @@ void Workspace::setupMenus()
     for (const auto &[name, code] : {std::pair{"English", "en"}, {"Türkçe", "tr"}, {"Azərbaycan dili", "az"}}) {
         auto *item = action(QString::fromUtf8(name), [this, code] { setLanguage(QString::fromLatin1(code)); });
         item->setCheckable(true);
+        item->setProperty("languageCode",QString::fromLatin1(code));
         item->setChecked(languageCode == QString::fromLatin1(code));
         languageGroup->addAction(item);
         languages->addAction(item);
@@ -654,6 +669,7 @@ void Workspace::setupMenus()
     for (const auto &[name, mode] : {std::pair{"Dark Gold", "dark"}, {"Light", "light"}, {"System", "system"}}) {
         auto *item = action(QString::fromLatin1(name), [this, mode] { setTheme(QString::fromLatin1(mode)); });
         item->setCheckable(true);
+        item->setProperty("themeMode",QString::fromLatin1(mode));
         item->setChecked(settings.value("theme", "dark").toString() == QString::fromLatin1(mode));
         themeGroup->addAction(item);
         themes->addAction(item);
@@ -771,9 +787,13 @@ void Workspace::closeEvent(QCloseEvent *event)
         worker->kill();
         worker->waitForFinished(2000);
     }
-    settings.setValue("draft", QJsonDocument(project()).toJson(QJsonDocument::Compact));
-    settings.setValue("geometry", saveGeometry());
-    settings.setValue("workspace-v1", saveState(1));
+    if(settings.value("restore-draft",true).toBool())
+        settings.setValue("draft", QJsonDocument(project()).toJson(QJsonDocument::Compact));
+    else settings.remove("draft");
+    if(settings.value("restore-layout",true).toBool()) {
+        settings.setValue("geometry", saveGeometry());
+        settings.setValue("workspace-v1", saveState(1));
+    } else { settings.remove("geometry");settings.remove("workspace-v1"); }
     QMainWindow::closeEvent(event);
 }
 
@@ -795,6 +815,88 @@ QJsonObject Workspace::engineSettings() const
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
     };
+}
+
+QString Workspace::outputDirectory() const
+{
+    const auto music=QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    const auto fallback=QDir(music.isEmpty()?QDir::homePath():music).filePath("YoungLion Resonance Studio");
+    const auto stored=settings.value("output-directory",fallback).toString().trimmed();
+    return stored.isEmpty()?fallback:stored;
+}
+void Workspace::applyGeneralSettings()
+{
+    static const QFont nativeFont=qApp->font();
+    QFont font=nativeFont;
+    const auto points=settings.value("font-size",0).toInt();
+    if(points>=8&&points<=22)font.setPointSize(points);
+    qApp->setFont(font);
+    if(engineLog)engineLog->setMaximumBlockCount(qBound(500,settings.value("log-lines",5000).toInt(),50000));
+    if(hardwareLabel)hardwareLabel->setVisible(settings.value("show-hardware",true).toBool());
+}
+void Workspace::showGeneralSettings()
+{
+    QDialog dialog(this);dialog.setWindowTitle(trKey("Application settings"));dialog.resize(620,440);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *tabs=new QTabWidget;layout->addWidget(tabs);
+    auto page=[&](const QString &label){
+        auto *body=new QWidget;auto *form=new QFormLayout(body);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        tabs->addTab(body,trKey(label));return form;
+    };
+    auto *appearance=page("Appearance");
+    auto *lang=new QComboBox;
+    lang->addItem("English","en");lang->addItem("Türkçe","tr");lang->addItem("Azərbaycan dili","az");
+    lang->setCurrentIndex(qMax(0,lang->findData(languageCode)));appearance->addRow(trKey("Language"),lang);
+    auto *theme=new QComboBox;
+    theme->addItem(trKey("Dark Gold"),"dark");theme->addItem(trKey("Light"),"light");theme->addItem(trKey("System"),"system");
+    theme->setCurrentIndex(qMax(0,theme->findData(settings.value("theme","dark"))));appearance->addRow(trKey("Theme"),theme);
+    auto *font=new QSpinBox;font->setRange(0,22);font->setSpecialValueText(trKey("System"));
+    font->setValue(settings.value("font-size",0).toInt());appearance->addRow(trKey("Interface font size (pt)"),font);
+    auto *workspace=page("Workspace");
+    auto checkbox=[&](QFormLayout *form,const QString &label,const QString &key,bool fallback){
+        auto *check=new QCheckBox;check->setChecked(settings.value(key,fallback).toBool());form->addRow(trKey(label),check);return check;
+    };
+    auto *draft=checkbox(workspace,"Restore last draft","restore-draft",true);
+    auto *restore=checkbox(workspace,"Restore window layout","restore-layout",true);
+    auto *queue=checkbox(workspace,"Open queue on generation","show-queue-on-generate",true);
+    auto *defaults=checkbox(workspace,"Apply recommended model settings automatically","auto-model-defaults",true);
+    auto *storage=page("Storage");
+    auto *output=new QLineEdit(outputDirectory());
+    auto *pathRow=new QWidget;auto *pathLayout=new QHBoxLayout(pathRow);pathLayout->setContentsMargins(0,0,0,0);
+    pathLayout->addWidget(output,1);auto *browse=new QPushButton(trKey("Browse…"));pathLayout->addWidget(browse);
+    storage->addRow(trKey("Output directory"),pathRow);
+    connect(browse,&QPushButton::clicked,&dialog,[&]{
+        const auto dir=QFileDialog::getExistingDirectory(&dialog,trKey("Output directory"),output->text());
+        if(!dir.isEmpty())output->setText(dir);
+    });
+    auto *diagnostics=page("Diagnostics");
+    auto *hardware=checkbox(diagnostics,"Show hardware status","show-hardware",true);
+    auto *lines=new QSpinBox;lines->setRange(500,50000);lines->setSingleStep(500);
+    lines->setValue(settings.value("log-lines",5000).toInt());diagnostics->addRow(trKey("Engine log line limit"),lines);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(trKey("OK"));buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
+    layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{
+        if(!QDir::isAbsolutePath(output->text().trimmed()) || !QDir().mkpath(output->text().trimmed()) ||
+           !QFileInfo(output->text().trimmed()).isWritable()){
+            QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Choose a writable absolute output directory."));return;
+        }
+        if(font->value()>0&&font->value()<8)font->setValue(8);
+        dialog.accept();
+    });
+    if(dialog.exec()!=QDialog::Accepted)return;
+    settings.setValue("font-size",font->value());
+    settings.setValue("restore-draft",draft->isChecked());settings.setValue("restore-layout",restore->isChecked());
+    settings.setValue("show-queue-on-generate",queue->isChecked());settings.setValue("auto-model-defaults",defaults->isChecked());
+    settings.setValue("output-directory",QDir::cleanPath(output->text().trimmed()));
+    settings.setValue("show-hardware",hardware->isChecked());settings.setValue("log-lines",lines->value());
+    if(!draft->isChecked())settings.remove("draft");
+    if(!restore->isChecked()){settings.remove("geometry");settings.remove("workspace-v1");}
+    setLanguage(lang->currentData().toString());setTheme(theme->currentData().toString());applyGeneralSettings();
+    settings.sync();
 }
 
 void Workspace::chooseEngineSettings()
@@ -1001,8 +1103,7 @@ void Workspace::enqueue()
         fail("Enable LM");
         return;
     }
-    const auto music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
-    const auto output = QDir(music.isEmpty() ? QDir::homePath() : music).filePath("YoungLion Resonance Studio");
+    const auto output = outputDirectory();
     if (!QDir().mkpath(output)) { fail("Could not save file."); return; }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto row = queueTable->rowCount();
@@ -1016,8 +1117,9 @@ void Workspace::enqueue()
                           {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}};
     name->setData(Qt::UserRole, job.toVariantMap());
     pending.enqueue(job);
-    queueDock->show();
-    queueDock->raise();
+    if(settings.value("show-queue-on-generate",true).toBool()){
+        queueDock->show();queueDock->raise();
+    }
     startNext();
     updateQueueActions();
 }

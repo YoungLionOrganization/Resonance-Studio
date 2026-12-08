@@ -188,5 +188,18 @@
   "Weight dtype": "Weight dtype",
   "Recommended starting settings": "Recommended starting settings",
   "Supported tasks": "Supported tasks",
-  "Structural validation is not a checksum or a GPU compatibility test.": "Structural validation is not a checksum or a GPU compatibility test."
+  "Structural validation is not a checksum or a GPU compatibility test.": "Structural validation is not a checksum or a GPU compatibility test.",
+  "Application settings": "Application settings",
+  "Appearance": "Appearance",
+  "Interface font size (pt)": "Interface font size (pt)",
+  "Restore last draft": "Restore last draft",
+  "Restore window layout": "Restore window layout",
+  "Open queue on generation": "Open queue on generation",
+  "Apply recommended model settings automatically": "Apply recommended model settings automatically",
+  "Storage": "Storage",
+  "Output directory": "Output directory",
+  "Diagnostics": "Diagnostics",
+  "Show hardware status": "Show hardware status",
+  "Engine log line limit": "Engine log line limit",
+  "Choose a writable absolute output directory.": "Choose a writable absolute output directory."
 }

@@ -188,5 +188,18 @@
   "Weight dtype": "Ağırlık veri türü",
   "Recommended starting settings": "Önerilen başlangıç ayarları",
   "Supported tasks": "Desteklenen görevler",
-  "Structural validation is not a checksum or a GPU compatibility test.": "Yapısal kontrol checksum veya GPU uyumluluk testi değildir."
+  "Structural validation is not a checksum or a GPU compatibility test.": "Yapısal kontrol checksum veya GPU uyumluluk testi değildir.",
+  "Application settings": "Uygulama ayarları",
+  "Appearance": "Görünüm",
+  "Interface font size (pt)": "Arayüz yazı boyutu (pt)",
+  "Restore last draft": "Son taslağı geri yükle",
+  "Restore window layout": "Pencere düzenini geri yükle",
+  "Open queue on generation": "Üretimde kuyruğu aç",
+  "Apply recommended model settings automatically": "Önerilen model ayarlarını otomatik uygula",
+  "Storage": "Depolama",
+  "Output directory": "Çıktı klasörü",
+  "Diagnostics": "Tanılama",
+  "Show hardware status": "Donanım durumunu göster",
+  "Engine log line limit": "Motor günlüğü satır sınırı",
+  "Choose a writable absolute output directory.": "Yazılabilir mutlak bir çıktı klasörü seç."
 }

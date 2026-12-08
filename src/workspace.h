@@ -57,6 +57,9 @@ private:
     void applyProfile(const QString &id);
     void setupWorker();
     void chooseEngineSettings();
+    void showGeneralSettings();
+    void applyGeneralSettings();
+    QString outputDirectory() const;
     QJsonObject engineSettings() const;
     void enqueue();
     void startNext();
