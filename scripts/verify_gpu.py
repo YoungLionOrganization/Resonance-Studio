@@ -175,6 +175,23 @@ def tiny_cuda_parity(device):
     return reports
 
 
+def memory_plans(directory):
+    """Preserve preflight evidence even when generation failed before CUDA."""
+    path = Path(directory) / "events.jsonl"
+    if not path.is_file():
+        return []
+    plans = []
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("event") == "memory_plan":
+                plans.append(event)
+    return plans
+
+
 def run_case(args, model, profile, directory):
     directory.mkdir(parents=True, exist_ok=False)
     checkpoint_root = args.ace_repo / "checkpoints"
@@ -218,7 +235,7 @@ def run_case(args, model, profile, directory):
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, metrics=metrics,
-                streaming=streams, audio=audio, evidence_dir=str(directory))
+                streaming=streams, audio=audio, memory_plans=memory_plans(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device):
@@ -264,7 +281,8 @@ def main():
     root = args.output / (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")+"-"+uuid.uuid4().hex[:8])
     root.mkdir(parents=True)
     report = dict(resonance_revision=git_revision(ROOT), ace_revision=git_revision(args.ace_repo),
-                  python=sys.version, device=args.device, cases=[], status="failed")
+                  python=sys.version, device=args.device, lm=args.lm, requested_duration=args.duration,
+                  cases=[], status="failed")
     report_path = root/"report.json"
     def save():
         temp = report_path.with_suffix(".tmp")
@@ -286,7 +304,8 @@ def main():
                 try:
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
-                    case = dict(model=model, profile=profile, status="failed", error=str(exc), evidence_dir=str(directory))
+                    case = dict(model=model, profile=profile, status="failed", error=str(exc),
+                                memory_plans=memory_plans(directory), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)

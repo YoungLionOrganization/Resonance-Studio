@@ -170,5 +170,5 @@
   "Maximum streamed blocks": "Aktarılan maksimum blok",
   "Activation memory reserve": "Aktivasyon bellek rezervi",
   "Streamed weight budget": "Aktarılan ağırlık bütçesi",
-  "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required.": "Deneysel streaming, quantization uygulanmamış eager DiT, CPU LM/VAE ve senkron aktarımlar kullanır. CUDA doğrulaması gereklidir."
+  "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers.": "Deneysel streaming, quantization uygulanmamış eager DiT, CPU VAE, adaptif LM yerleşimi ve senkron aktarımlar kullanır."
 }

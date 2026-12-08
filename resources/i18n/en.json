@@ -170,5 +170,5 @@
   "Maximum streamed blocks": "Maximum streamed blocks",
   "Activation memory reserve": "Activation memory reserve",
   "Streamed weight budget": "Streamed weight budget",
-  "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required.": "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required."
+  "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers.": "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."
 }

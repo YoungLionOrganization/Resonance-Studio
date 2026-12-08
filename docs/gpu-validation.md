@@ -5,8 +5,10 @@
 Normal Auto/GPU preferred/Safe inference profiles remain available. The new
 **Experimental layer streaming** profile is explicitly opt-in. It is intended
 for CUDA, unquantized eager ACE-Step 1.5 DiT, with component offloading enabled.
-LM and VAE use the conservative CPU profile; actual upstream device behavior
-must be verified. This adapter recognizes the decoder.layers ModuleList and
+VAE uses the conservative CPU profile. LM placement is adaptive: when its BF16
+weights and estimated activation/KV reserve fit available VRAM, ACE's native
+CUDA component-offload path is selected. Otherwise LM uses CPU FP32, subject
+to the host-RAM guard. Actual upstream behavior must be verified. This adapter recognizes the decoder.layers ModuleList and
 the upstream _load_model_context / _recursive_to_device transfer boundary.
 Unsupported layouts fail rather than skip blocks or silently substitute CPU DiT.
 
@@ -58,6 +60,36 @@ pass for exit code 0. The tool saves report.json, request.json, events.jsonl,
 worker.log and generated audio under a unique gpu-validation directory
 (excluded from version control). Structural safetensors validation is not
 a trusted remote checksum verification.
+
+## RTX 5060 validation — 8 December 2026
+
+User-provided real hardware reports for Resonance revision 6be2159 and ACE
+revision f36ff66: RTX 5060, CUDA 12.8, PyTorch 2.10.0+cu128, 7.58 GiB reported
+VRAM. Each case requested a 15-second instrumental track.
+
+| Profile | LM | Cases passed | Peak allocated VRAM (GiB) |
+|---|---|---:|---:|
+| Auto | Disabled | 6/6 | 4.53 |
+| Stream | Disabled | 6/6 | 2.16–2.18 |
+| Auto | 1.7B requested | 6/6 | 4.82 |
+| Stream | 1.7B requested | 0/6 | Not measured |
+
+Base, SFT, Turbo, Turbo Continuous, Turbo Shift 1 and Turbo Shift 3 all
+passed direct DiT streaming. Every complete forward used all 24 decoder
+blocks, with at most four blocks resident concurrently. Base/SFT executed
+1,200 block calls; each Turbo variant executed 192. All passing cases
+produced finite non-silent 48 kHz stereo WAV audio. The small CUDA numerical
+parity test also passed. Streaming reduced measured PyTorch peak allocation
+by roughly 52%, at the cost of increased elapsed time. These measurements
+do not establish waveform equivalence on actual checkpoints or system-wide
+VRAM usage.
+
+The six LM+stream cases were rejected by the host RAM preflight before
+inference, not by a CUDA OOM. The follow-up changes select CUDA-offloaded LM
+when its independent budget fits, retain the host RAM guard, and record
+memory-plan events even for failed cases. Revalidation of LM+stream is
+pending. The original report with zero completed cases is not counted as
+a completed inference case.
 
 A passing CPU CI run only verifies policy and mock control-flow tests.
 Do not mark the real CUDA/checkpoint acceptance criteria complete until

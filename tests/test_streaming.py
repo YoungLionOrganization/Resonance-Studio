@@ -8,7 +8,7 @@ import pytest
 
 from backends.ace_step.streaming import group_end, BlockStreamer, StreamingUnsupported, MIB
 from backends.ace_step.local_worker import memory_profile
-from scripts.verify_gpu import checkpoint_files, validate_events
+from scripts.verify_gpu import checkpoint_files, validate_events, memory_plans
 
 
 @pytest.mark.parametrize("sizes,start,budget,limit,end", [
@@ -244,3 +244,11 @@ def test_streaming_requires_observed_partial_forward(fake_cuda):
             streamer.require_progress(1)
     finally:
         streamer.deactivate()
+
+def test_preserve_failed_preflight_memory_plan(tmp_path):
+    plan = {"event": "memory_plan", "available_ram_gib": 8.5,
+            "estimated_ram_gib": 11.2, "lm_placement": "cuda_bf16_offload"}
+    assert memory_plans(tmp_path) == []
+    (tmp_path/"events.jsonl").write_text(
+        json.dumps(plan)+"\n"+json.dumps({"event": "error", "message": "RAM guard"})+"\n{")
+    assert memory_plans(tmp_path) == [plan]

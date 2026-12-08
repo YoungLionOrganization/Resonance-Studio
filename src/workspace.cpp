@@ -744,7 +744,7 @@ void Workspace::chooseEngineSettings()
     streamBudget->setSuffix(" MiB");
     streamBudget->setValue(engine.value("stream_budget_mib").toInt(0));
     form.addRow(trKey("Streamed weight budget"), streamBudget);
-    auto *streamNotice = new QLabel(trKey("Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required."), &dialog);
+    auto *streamNotice = new QLabel(trKey("Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."), &dialog);
     streamNotice->setWordWrap(true);
     form.addRow(streamNotice);
     auto *quant = new QComboBox(&dialog);
@@ -1015,7 +1015,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan") {
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
