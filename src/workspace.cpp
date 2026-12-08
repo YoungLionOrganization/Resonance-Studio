@@ -1,6 +1,7 @@
 #include "workspace.h"
 #include "audio_library.h"
 #include "audio_player.h"
+#include "hardware_monitor.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -51,11 +52,13 @@ Workspace::Workspace()
     setupMenus();
     setupWorker();
     setupLibrary();
+    setupHardwareMonitor();
     refreshModels();
     setTheme(settings.value("theme", "dark").toString());
     applyProject(QJsonDocument::fromJson(settings.value("draft").toByteArray()).object());
     restoreGeometry(settings.value("geometry").toByteArray());
     if (!restoreState(settings.value("workspace-v1").toByteArray(), 1)) resetLayout();
+    updateSummary();
 }
 
 Workspace::~Workspace() = default;
@@ -78,6 +81,7 @@ void Workspace::setLanguage(const QString &code)
     settings.setValue("language", languageCode);
     for (const auto &[key, setter] : bindings) setter(trKey(key));
     if (audioPlayer) audioPlayer->translate(trKey("Play / pause"), trKey("Stop"), trKey("No track selected"), trKey("Volume"));
+    updateSummary();
     if (queueTable) {
         for (int row = 0; row < queueTable->rowCount(); ++row) {
             auto *item = queueTable->item(row, 1);
@@ -91,6 +95,65 @@ void Workspace::setLanguage(const QString &code)
                 combo->setItemText(i, trKey(combo->itemData(i, Qt::UserRole + 1).toString()));
         }
     }
+}
+
+void Workspace::updateSummary()
+{
+    if (!summaryLabel || !fields.contains("model")) return;
+    const auto *model = qobject_cast<QComboBox *>(fields.value("model"));
+    const auto *duration = qobject_cast<QSpinBox *>(fields.value("audio_duration"));
+    const auto *batch = qobject_cast<QSpinBox *>(fields.value("batch_size"));
+    const auto *steps = qobject_cast<QSpinBox *>(fields.value("inference_steps"));
+    if (!model || !duration || !batch || !steps) return;
+    const auto modelId = model->currentData().toString();
+    summaryLabel->setText(QString("%1  ·  %2  ·  %3 %4  ·  %5 %6")
+        .arg(modelId.isEmpty() ? engineSettings().value("config").toString() : modelId,
+             duration->value() == 0 ? trKey("Auto") : QString::number(duration->value()) + " " + trKey("seconds"),
+             QString::number(batch->value()), trKey("variants"), QString::number(steps->value()), trKey("steps")));
+}
+
+void Workspace::applyProfile(const QString &id)
+{
+    auto snapshot = project();
+    const bool base = id == "base", low = id == "low";
+    snapshot.insert("model", base ? QString("acestep-v15-base") : QString("acestep-v15-turbo"));
+    snapshot.insert("inference_steps", base ? 50 : 8);
+    snapshot.insert("guidance_scale", base ? 7.0 : 1.0);
+    snapshot.insert("shift", base ? 1.0 : 3.0);
+    snapshot.insert("use_adg", false);
+    snapshot.insert("timesteps", "");
+    snapshot.insert("infer_method", "ode");
+    snapshot.insert("batch_size", 1);
+    snapshot.insert("thinking", !low);
+    if (low) {
+        for (const auto *key : {"use_format", "use_cot_metas", "use_cot_caption", "use_cot_language"}) snapshot.insert(key, false);
+    }
+    applyProject(snapshot);
+    updateSummary();
+}
+
+void Workspace::setupHardwareMonitor()
+{
+    if (QCoreApplication::arguments().contains("--smoke-test")) return;
+    hardwareMonitor = new HardwareMonitor(this, [this](const HardwareSample &s) {
+        QStringList fields;
+        if (s.gpuUtilization >= 0)
+            fields << QString("GPU 0: %1% · VRAM %2/%3 MiB").arg(s.gpuUtilization).arg(s.vramUsedMiB).arg(s.vramTotalMiB);
+        if (s.ramTotalMiB > 0 && s.ramAvailableMiB >= 0)
+            fields << QString("RAM %1/%2 MiB").arg(s.ramTotalMiB-s.ramAvailableMiB).arg(s.ramTotalMiB);
+        hardwareLabel->setText(fields.join("  |  "));
+        hardwareLabel->setToolTip(s.gpuName);
+        const bool critical = s.ramAvailableMiB >= 0 && s.ramAvailableMiB < 768 &&
+            s.swapAvailableMiB >= 0 && s.swapAvailableMiB < 1024;
+        pressureSamples = critical && !active.isEmpty() ? pressureSamples + 1 : 0;
+        if (pressureSamples >= 3) {
+            pressureSamples = 0;
+            paused = true;
+            stopWorker();
+            finishJob("Failed", trKey("Critical system memory pressure. Inference stopped."));
+        }
+    });
+    hardwareMonitor->start();
 }
 
 void Workspace::setTheme(const QString &mode)
@@ -159,6 +222,9 @@ void Workspace::setupEditor()
     lyricsLabel->setBuddy(lyrics);
     connect(instrumental, &QCheckBox::toggled, lyrics, &QWidget::setDisabled);
     layout->addWidget(lyrics, 3);
+    summaryLabel = new QLabel;
+    summaryLabel->setObjectName("summaryLabel");
+    layout->addWidget(summaryLabel);
     setCentralWidget(editor);
 }
 
@@ -334,6 +400,7 @@ void Workspace::refreshModels()
     // The inference backend will validate availability before executing a job.
     if (!selected.isEmpty() && combo->findData(selected) < 0) add(selected, selected);
     combo->setCurrentIndex(qMax(0, combo->findData(selected)));
+    updateSummary();
 }
 
 void Workspace::resetLayout()
@@ -393,7 +460,31 @@ void Workspace::setupMenus()
     auto *bar = addToolBar("Workspace");
     bar->setObjectName("workspaceToolbar");
     bind("Workspace", [bar](const QString &s) { bar->setWindowTitle(s); });
+    fresh->setIcon(style()->standardIcon(QStyle::SP_FileIcon));
+    open->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
+    save->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
+    bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     bar->addActions({fresh, open, save});
+    bar->addSeparator();
+    auto *profiles = new QMenu(bar);
+    for (const auto &entry : {std::pair<QString,QString>{"Balanced", "balanced"}, {"Low memory", "low"}, {"Base / detailed", "base"}})
+        profiles->addAction(action(entry.first, [this, id=entry.second] { applyProfile(id); }));
+    auto *profileButton = new QToolButton(bar);
+    bind("Profile", [profileButton](const QString &s) { profileButton->setText(s); });
+    profileButton->setMenu(profiles);
+    profileButton->setPopupMode(QToolButton::InstantPopup);
+    bar->addWidget(profileButton);
+    auto *inputs = new QMenu(bar);
+    inputs->addAction(action("Direct DiT (LM off)", [this] {
+        for (const auto *key : {"thinking", "use_format", "use_cot_metas", "use_cot_caption", "use_cot_language"})
+            if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
+    }));
+    inputs->addAction(action("Source", [this] { advancedDock->show(); advancedDock->raise(); }));
+    auto *inputButton = new QToolButton(bar);
+    bind("Input tools", [inputButton](const QString &s) { inputButton->setText(s); });
+    inputButton->setMenu(inputs);
+    inputButton->setPopupMode(QToolButton::InstantPopup);
+    bar->addWidget(inputButton);
     bar->addSeparator();
     for (auto *item : {libraryDock, queueDock, trackDock, advancedDock, logDock}) {
         view->addAction(item->toggleViewAction());
@@ -445,8 +536,17 @@ void Workspace::setupMenus()
     progress->setMaximumWidth(160);
     progress->setVisible(false);
     statusBar()->addPermanentWidget(progress);
+    hardwareLabel = new QLabel;
+    hardwareLabel->setObjectName("hardwareLabel");
+    statusBar()->addPermanentWidget(hardwareLabel);
     statusBar()->showMessage(trKey("Ready"));
     updateQueueActions();
+    for (auto *widget : std::as_const(fields)) {
+        if (auto *combo = qobject_cast<QComboBox *>(widget))
+            connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] { updateSummary(); });
+        else if (auto *spin = qobject_cast<QSpinBox *>(widget))
+            connect(spin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { updateSummary(); });
+    }
 }
 
 QJsonObject Workspace::project() const
@@ -615,6 +715,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-memory", mode->currentData().toString());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
+    updateSummary();
 }
 
 void Workspace::setupWorker()

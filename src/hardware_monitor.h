@@ -1,0 +1,26 @@
+#pragma once
+#include <QObject>
+#include <QProcess>
+#include <QTimer>
+#include <functional>
+
+struct HardwareSample {
+    qint64 ramTotalMiB = -1, ramAvailableMiB = -1, swapAvailableMiB = -1;
+    int gpuUtilization = -1, vramUsedMiB = -1, vramTotalMiB = -1;
+    QString gpuName;
+};
+class HardwareMonitor final : public QObject {
+public:
+    explicit HardwareMonitor(QObject *parent, std::function<void(const HardwareSample &)> callback);
+    void start();
+    static HardwareSample readSystem();
+    static bool parseNvidia(const QByteArray &output, HardwareSample &sample);
+private:
+    void poll();
+    void publish();
+    QProcess process;
+    QTimer timer;
+    QTimer deadline;
+    HardwareSample sample;
+    std::function<void(const HardwareSample &)> notify;
+};

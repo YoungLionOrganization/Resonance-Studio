@@ -22,6 +22,8 @@ class QTableWidget;
 class QProgressBar;
 class AudioLibrary;
 class AudioPlayer;
+class HardwareMonitor;
+class QLabel;
 
 class Workspace final : public QMainWindow {
 public:
@@ -44,6 +46,9 @@ private:
     void refreshModels();
     void chooseRepository();
     void setupEditor();
+    void updateSummary();
+    void setupHardwareMonitor();
+    void applyProfile(const QString &id);
     void setupWorker();
     void chooseEngineSettings();
     QJsonObject engineSettings() const;
@@ -87,6 +92,9 @@ private:
     QLineEdit *librarySearch{};
     std::unique_ptr<AudioLibrary> audioLibrary;
     AudioPlayer *audioPlayer{};
+    HardwareMonitor *hardwareMonitor{};
+    QLabel *summaryLabel{}, *hardwareLabel{};
+    int pressureSamples = 0;
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};
