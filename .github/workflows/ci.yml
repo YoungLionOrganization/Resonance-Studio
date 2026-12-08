@@ -19,8 +19,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and select triggering commit
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            echo "::error::Trigger commit ${GITHUB_SHA} is absent from the fetched repository ref ${GITHUB_REF}. Check repository/ref synchronization."
+            exit 1
+          fi
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Qt development dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build
@@ -31,6 +45,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and select triggering commit
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            echo "::error::Trigger commit ${GITHUB_SHA} is absent from the fetched repository ref ${GITHUB_REF}. Check repository/ref synchronization."
+            exit 1
+          fi
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
