@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QHash>
 #include <QtEndian>
 #include <limits>
 #include <algorithm>
@@ -50,6 +51,11 @@ bool readWeights(const QString &path, ModelInfo &info, QSet<QString> &names)
             if(n<0||(n&&count>std::numeric_limits<quint64>::max()/quint64(n)))return false;
             count*=quint64(n);
         }
+        static const QHash<QString,quint64> width{{"BOOL",1},{"I8",1},{"U8",1},{"F8_E4M3",1},{"F8_E5M2",1},
+            {"I16",2},{"U16",2},{"F16",2},{"BF16",2},{"I32",4},{"U32",4},{"F32",4},
+            {"I64",8},{"U64",8},{"F64",8}};
+        const auto bytes=width.value(dtype,0);
+        if(!bytes||count>std::numeric_limits<quint64>::max()/bytes||count*bytes!=quint64(end-start))return false;
         if(count>std::numeric_limits<quint64>::max()-info.elements)return false;
         info.elements+=count;++info.tensors;
         if(!info.dtypes.contains(dtype))info.dtypes.append(dtype);

@@ -1,5 +1,7 @@
 #include "audio_library.h"
 #include "hardware_monitor.h"
+#include "model_catalog.h"
+#include <QtEndian>
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
@@ -45,5 +47,28 @@ int main(int argc, char **argv)
     CHECK(!HardwareMonitor::parseNvidia("GPU, N/A, 100, 200", sample));
     CHECK(!HardwareMonitor::parseNvidia("GPU, 101, 100, 200", sample));
     CHECK(!HardwareMonitor::parseNvidia("GPU, 50, 300, 200", sample));
+    CHECK(modelDefaults("acestep-v15-turbo-shift1").shift==1);
+    CHECK(modelDefaults("acestep-v15-xl-base").nominal=="4B");
+    CHECK(modelDefaults("acestep-v15-xl-base").steps==50);
+    CHECK(modelDefaults("acestep-5Hz-lm-1.7B").nominal=="1.7B");
+    const auto modelPath=QDir(temp.path()).filePath("acestep-v15-turbo");
+    CHECK(QDir().mkpath(modelPath));
+    QFile cfg(QDir(modelPath).filePath("config.json"));
+    CHECK(cfg.open(QIODevice::WriteOnly));
+    cfg.write("{\"model_type\":\"test\"}");
+    cfg.close();
+    QFile weights(QDir(modelPath).filePath("model.safetensors"));
+    CHECK(weights.open(QIODevice::WriteOnly));
+    const QByteArray header=R"({"test":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}})";
+    quint64 headerSize=qToLittleEndian<quint64>(quint64(header.size()));
+    weights.write(reinterpret_cast<const char *>(&headerSize),8);
+    weights.write(header);weights.write("12345678");weights.close();
+    auto models=scanModels(temp.path());
+    CHECK(models.size()==12);
+    CHECK(models.first().complete&&models.first().elements==2&&models.first().tensors==1);
+    CHECK(models.first().dtypes.contains("F32"));
+    CHECK(weights.open(QIODevice::ReadWrite));
+    CHECK(weights.resize(weights.size()-1));weights.close();
+    CHECK(!scanModels(temp.path()).first().complete);
     return 0;
 }

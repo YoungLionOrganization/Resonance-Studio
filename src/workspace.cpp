@@ -1450,9 +1450,16 @@ bool Workspace::smokeTest()
         if (dictionary.isEmpty() || project() != snapshot) return false;
     }
     setTheme("light");
-    if (qApp->styleSheet().isEmpty()) return false;
+    if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#ffffff")) return false;
+    if (grab().isNull()) return false;
     setTheme("dark");
-    if (qApp->styleSheet().isEmpty()) return false;
+    if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#17191c")) return false;
+    if (grab().isNull()) return false;
+    const auto saved=project();
+    applyModelDefaults();
+    if(project().value("inference_steps").toInt()!=50 || project().value("shift").toDouble()!=1.0) return false;
+    applyProject(saved);
+    if(project()!=saved)return false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }
