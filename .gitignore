@@ -1,0 +1,12 @@
+/build/
+/build-*/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.user
+.venv/
+checkpoints/
+outputs/
+.env
+.env.*
+!.env.example
