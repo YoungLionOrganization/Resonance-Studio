@@ -721,6 +721,7 @@ void Workspace::chooseEngineSettings()
     mode->addItem(trKey("Auto"), "auto");
     mode->addItem(trKey("GPU preferred"), "gpu");
     mode->addItem(trKey("Safe"), "safe");
+    mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
     form.addRow(trKey("Memory profile"), mode);
     auto *quant = new QComboBox(&dialog);
@@ -978,6 +979,8 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
+    } else if (kind == "streaming" || kind == "metrics") {
+        writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
         if (kind == "status") statusBar()->showMessage(message);

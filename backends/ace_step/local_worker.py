@@ -11,8 +11,10 @@ import time
 
 if __package__:
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+    from .streaming import install_streaming, StreamingUnsupported
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+    from streaming import install_streaming, StreamingUnsupported
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -110,6 +112,12 @@ def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_r
     quant = p.get('quantization', 'auto')
     p['quantization'] = 'int8_weight_only' if cuda and (quant == 'int8' or (quant == 'auto' and (total < 20 or free < 16))) else None
     p.update(serial=safe or (auto and constrained), vae_cpu=safe, lm_cpu=safe)
+    if cuda and mode == 'stream':
+        # Do not combine with quantized/compiled weights until validated.
+        p.update(streaming=True, quantization=None, offload=True, offload_dit=True,
+                 serial=True, backend='pt', lm_cpu=True, vae_cpu=True)
+    else:
+        p['streaming'] = False
     return p
 
 
@@ -149,6 +157,7 @@ class Runtime:
         self.original_vae_cpu = os.environ.get('ACESTEP_VAE_ON_CPU')
         self.recovery_profiles = {}
         self.probed_devices = set()
+        self.streamer = None
 
     def status(self, message):
         self.emit('status', message=str(message))
@@ -158,6 +167,10 @@ class Runtime:
 
     def unload(self):
         self.key = None
+        if self.streamer is not None:
+            if self.streamer.active:
+                self.streamer.deactivate()
+            self.streamer = None
         lm, self.lm = self.lm, None
         self.dit = None
         if lm is not None and callable(getattr(lm, 'unload', None)):
@@ -214,7 +227,8 @@ class Runtime:
                 raise RuntimeError(f'Local checkpoint not found: {checkpoints / name}')
         key = (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
-               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'))
+               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'))
         if self.key == key:
             return
         self.unload()
@@ -237,6 +251,10 @@ class Runtime:
                             offload_to_cpu=settings['offload'], offload_dit_to_cpu=settings['offload_dit'],
                             use_flash_attention=settings['flash'], quantization=quant, compile_model=bool(quant))
                 init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
+                if settings.get('streaming'):
+                    self.streamer = install_streaming(self.dit, settings,
+                        lambda **stats: self.emit('streaming', **stats))
+                    self.warn('Experimental DiT streaming enabled: all decoder blocks execute on CUDA')
                 chunk = settings.get('vae_chunk')
                 if chunk:
                     applied = cap_vae_chunks(self.dit, chunk)
@@ -292,11 +310,13 @@ class Runtime:
             return dict(device=settings['device'], free_gib=round(free, 2), total_gib=round(total, 2),
                         kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2))
         cuda = settings['device'].startswith('cuda')
+        if settings.get('memory_mode') == 'stream' and not cuda:
+            raise StreamingUnsupported('Streaming requires CUDA; no CPU fallback')
         if op == 'generate' and cuda and 0 < total <= 12 and lm_required and duration and duration > 480:
             raise RuntimeError('Long generation exceeds the recommended LM duration for this VRAM class. Use direct DiT or shorten the track.')
         recovery_key = recovery_signature(settings, request)
         stages = ['safe'] if settings.get('memory_mode') == 'safe' else ['initial']
-        if stages == ['initial'] and cuda and settings.get('oom_retry', True):
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') != 'stream':
             if not initial['offload_dit'] or not initial['offload']:
                 stages.append('offload')
             if initial.get('vae_chunk') and initial['vae_chunk'] > 128:
@@ -320,6 +340,8 @@ class Runtime:
                     raise RuntimeError('Critical system RAM pressure; inference not started')
             if available is not None and available < ram_required(work, profile):
                 self.warn('Host RAM estimate exceeds current available RAM')
+                if profile.get('streaming'):
+                    raise RuntimeError('Insufficient available host RAM for streaming CPU weights; close applications or use a smaller model')
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'
@@ -406,7 +428,16 @@ class Runtime:
                     self.emit('progress', value=(i+float(value))/len(batches), message=str(desc or 'Generating'))
                 elif desc:
                     self.status(desc)
+            if settings['device'].startswith('cuda'):
+                import torch
+                torch.cuda.reset_peak_memory_stats(settings['device'])
             result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+            if settings['device'].startswith('cuda'):
+                torch.cuda.synchronize(settings['device'])
+                self.emit('metrics', device=settings['device'],
+                          peak_allocated_bytes=torch.cuda.max_memory_allocated(settings['device']),
+                          peak_reserved_bytes=torch.cuda.max_memory_reserved(settings['device']),
+                          elapsed_seconds=time.monotonic()-started)
             self.warn(f'Generation and output: {time.monotonic()-started:.1f}s')
             for audio in result.audios:
                 path = Path(audio.get('path') or '').resolve()
