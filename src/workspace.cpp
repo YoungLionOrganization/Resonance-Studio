@@ -7,6 +7,11 @@
 #include <QFileInfo>
 #include <QSignalBlocker>
 #include <utility>
+#include <QStandardPaths>
+#include <QUuid>
+#include <QDateTime>
+#include <QTimer>
+#include <QProcessEnvironment>
 
 namespace {
 QByteArray readFile(const QString &path)
@@ -42,6 +47,7 @@ Workspace::Workspace()
     setupEditor();
     setupDocks();
     setupMenus();
+    setupWorker();
     refreshModels();
     setTheme(settings.value("theme", "dark").toString());
     applyProject(QJsonDocument::fromJson(settings.value("draft").toByteArray()).object());
@@ -66,6 +72,12 @@ void Workspace::setLanguage(const QString &code)
     dictionary = QJsonDocument::fromJson(readFile(":/studio/i18n/" + languageCode + ".json")).object();
     settings.setValue("language", languageCode);
     for (const auto &[key, setter] : bindings) setter(trKey(key));
+    if (queueTable) {
+        for (int row = 0; row < queueTable->rowCount(); ++row) {
+            auto *item = queueTable->item(row, 1);
+            if (item) item->setText(trKey(item->data(Qt::UserRole).toString()));
+        }
+    }
     for (auto *widget : std::as_const(fields)) {
         if (auto *combo = qobject_cast<QComboBox *>(widget)) {
             QSignalBlocker blocker(combo);
@@ -188,6 +200,30 @@ QWidget *Workspace::parameterPage(const QString &group)
         label->setBuddy(widget);
         form->addRow(label, widget);
     }
+    if (group == "source") {
+        auto addPath = [&](const QString &key, QLineEdit *&target) {
+            auto *label = new QLabel;
+            bind(key, [label](const QString &s) { label->setText(s); });
+            auto *row = new QWidget;
+            auto *layout = new QHBoxLayout(row);
+            layout->setContentsMargins(0, 0, 0, 0);
+            target = new QLineEdit(row);
+            layout->addWidget(target, 1);
+            auto *button = new QPushButton(row);
+            bind("Browse…", [button](const QString &s) { button->setText(s); });
+            auto *edit = target;
+            connect(button, &QPushButton::clicked, this, [this, edit, key] {
+                auto path = QFileDialog::getOpenFileName(this, trKey(key), edit->text(),
+                    "Audio (*.wav *.mp3 *.flac *.ogg *.opus *.m4a);;All files (*)");
+                if (!path.isEmpty()) edit->setText(path);
+            });
+            label->setBuddy(target);
+            layout->addWidget(button);
+            form->addRow(label, row);
+        };
+        addPath("Source audio", sourceAudio);
+        addPath("Reference audio", referenceAudio);
+    }
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setWidget(body);
@@ -201,7 +237,7 @@ void Workspace::setupDocks()
     auto *search = new QLineEdit;
     bind("Search library…", [search](const QString &s) { search->setPlaceholderText(s); });
     libraryLayout->addWidget(search);
-    auto *list = makeTable(4);
+    auto *list = libraryTable = makeTable(4);
     const QStringList columns{"Track", "Format", "Date", "BPM"};
     for (int i = 0; i < columns.size(); ++i) {
         list->setHorizontalHeaderItem(i, new QTableWidgetItem);
@@ -209,7 +245,7 @@ void Workspace::setupDocks()
     }
     libraryLayout->addWidget(list);
     libraryDock = dock("Library", "libraryDock", library, Qt::RightDockWidgetArea);
-    auto *queue = makeTable(2);
+    auto *queue = queueTable = makeTable(2);
     for (int i = 0; i < 2; ++i) {
         queue->setHorizontalHeaderItem(i, new QTableWidgetItem);
         bind(i == 0 ? "Track" : "Status", [queue, i](const QString &s) { queue->horizontalHeaderItem(i)->setText(s); });
@@ -222,7 +258,8 @@ void Workspace::setupDocks()
     tabs->addTab(parameterPage("source"), QString{});
     bind("Source", [tabs](const QString &s) { tabs->setTabText(2, s); });
     advancedDock = dock("Advanced settings", "advancedDock", tabs, Qt::RightDockWidgetArea);
-    auto *log = new QPlainTextEdit;
+    auto *log = engineLog = new QPlainTextEdit;
+    log->setMaximumBlockCount(5000);
     log->setReadOnly(true);
     logDock = dock("Engine log", "logDock", log, Qt::BottomDockWidgetArea);
 }
@@ -309,13 +346,27 @@ void Workspace::setupMenus()
     file->addSeparator();
     file->addAction(action("Quit", [this] { close(); }));
     auto *generation = menu("Generation");
-    auto *generate = action("Generate", [] {});
-    generate->setEnabled(false);
-    bind("Backend or Python environment not found.", [generate](const QString &s) { generate->setToolTip(s); });
+    auto *generate = action("Generate", [this] { enqueue(); });
     generation->addAction(generate);
+    cancelAction = action("Cancel", [this] { cancelJob(); });
+    resumeAction = action("Resume", [this] { paused = false; startNext(); updateQueueActions(); });
+    generation->addAction(cancelAction);
+    generation->addAction(resumeAction);
+    generation->addAction(action("Direct DiT (LM off)", [this] {
+        for (const auto *key : {"thinking", "use_format", "use_cot_metas", "use_cot_caption", "use_cot_language"})
+            if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
+    }));
     auto *engine = menu("Engine");
     engine->addAction(action("ACE-Step repository", [this] { chooseRepository(); }));
     engine->addAction(action("Refresh models", [this] { refreshModels(); }));
+    engine->addAction(action("Engine settings", [this] { chooseEngineSettings(); }));
+    engine->addAction(action("Unload model", [this] {
+        if (!active.isEmpty()) {
+            statusBar()->showMessage(trKey("Engine busy"), 4000);
+            return;
+        }
+        if (worker->state() != QProcess::NotRunning) worker->kill();
+    }));
     auto *view = menu("View");
     auto *bar = addToolBar("Workspace");
     bar->setObjectName("workspaceToolbar");
@@ -335,7 +386,12 @@ void Workspace::setupMenus()
     auto *spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
-    bar->addAction(generate);
+    bar->addAction(cancelAction);
+    auto *generateButton = new QPushButton;
+    generateButton->setObjectName("generateButton");
+    bind("Generate", [generateButton](const QString &s) { generateButton->setText(s); });
+    connect(generateButton, &QPushButton::clicked, generate, &QAction::trigger);
+    bar->addWidget(generateButton);
     view->addSeparator();
     view->addAction(action("Reset layout", [this] { resetLayout(); }));
     auto *languages = view->addMenu(QString{});
@@ -362,15 +418,21 @@ void Workspace::setupMenus()
     help->addAction(action("About", [this] {
         QMessageBox::about(this, windowTitle(), windowTitle() + "\n" + qApp->applicationVersion() + " (dev)");
     }));
-    auto *status = new QLabel;
-    bind("Model not loaded", [status](const QString &s) { status->setText(s); });
-    statusBar()->addPermanentWidget(status);
+    progress = new QProgressBar;
+    progress->setRange(0, 100);
+    progress->setMaximumWidth(160);
+    progress->setVisible(false);
+    statusBar()->addPermanentWidget(progress);
+    statusBar()->showMessage(trKey("Ready"));
+    updateQueueActions();
 }
 
 QJsonObject Workspace::project() const
 {
     QJsonObject result{{"title", title->text()}, {"caption", caption->toPlainText()},
                        {"lyrics", lyrics->toPlainText()}, {"instrumental", instrumental->isChecked()}};
+    result.insert("source", sourceAudio->text());
+    result.insert("reference", referenceAudio->text());
     for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
         auto *widget = it.value();
         if (auto *combo = qobject_cast<QComboBox *>(widget)) result.insert(it.key(), combo->currentData().toString());
@@ -388,6 +450,8 @@ void Workspace::applyProject(const QJsonObject &value)
     caption->setPlainText(value.value("caption").toString());
     lyrics->setPlainText(value.value("lyrics").toString());
     instrumental->setChecked(value.value("instrumental").toBool());
+    sourceAudio->setText(value.value("source").toString());
+    referenceAudio->setText(value.value("reference").toString());
     for (const auto &entry : schema) {
         const auto spec = entry.toObject();
         const auto key = spec.value("key").toString();
@@ -442,10 +506,355 @@ void Workspace::saveProject()
 
 void Workspace::closeEvent(QCloseEvent *event)
 {
+    if ((!active.isEmpty() || !pending.isEmpty()) &&
+        QMessageBox::question(this, windowTitle(), trKey(!active.isEmpty() ? "Cancel active inference?" : "Discard waiting jobs?")) != QMessageBox::Yes) {
+        event->ignore();
+        return;
+    }
+    closing = true;
+    if (worker->state() != QProcess::NotRunning) {
+        worker->kill();
+        worker->waitForFinished(2000);
+    }
     settings.setValue("draft", QJsonDocument(project()).toJson(QJsonDocument::Compact));
     settings.setValue("geometry", saveGeometry());
     settings.setValue("workspace-v1", saveState(1));
     QMainWindow::closeEvent(event);
+}
+
+
+QJsonObject Workspace::engineSettings() const
+{
+    return {
+        {"repo", settings.value("ace-repository", QDir::homePath()+"/AI/music/ACE-Step-1.5").toString()},
+        {"env", settings.value("ace-env", QDir::homePath()+"/AI/.envs/ace").toString()},
+        {"config", settings.value("ace-dit", "acestep-v15-turbo").toString()},
+        {"lm", settings.value("ace-lm", "acestep-5Hz-lm-0.6B").toString()},
+        {"device", settings.value("ace-device", "cuda").toString()},
+        {"backend", "pt"},
+        {"memory_mode", settings.value("ace-memory", "auto").toString()},
+        {"quantization", settings.value("ace-quant", "auto").toString()},
+        {"init_llm", settings.value("ace-init-lm", true).toBool()},
+        {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
+    };
+}
+
+void Workspace::chooseEngineSettings()
+{
+    const auto engine = engineSettings();
+    QDialog dialog(this);
+    dialog.setWindowTitle(trKey("Engine settings"));
+    QFormLayout form(&dialog);
+    auto *environment = new QLineEdit(engine.value("env").toString(), &dialog);
+    form.addRow(trKey("Python environment"), environment);
+    auto *dit = new QComboBox(&dialog);
+    dit->setEditable(true);
+    auto *models = qobject_cast<QComboBox *>(fields.value("model"));
+    for (int i = 0; i < models->count(); ++i)
+        if (!models->itemData(i).toString().isEmpty()) dit->addItem(models->itemData(i).toString());
+    dit->setCurrentText(engine.value("config").toString());
+    form.addRow(trKey("Default DiT"), dit);
+    auto *lm = new QComboBox(&dialog);
+    lm->setEditable(true);
+    const QDir checkpoints(QDir(engine.value("repo").toString()).filePath("checkpoints"));
+    lm->addItems(checkpoints.entryList({"acestep-5Hz-lm-*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name));
+    lm->setCurrentText(engine.value("lm").toString());
+    form.addRow(trKey("LM model"), lm);
+    auto *device = new QComboBox(&dialog);
+    device->addItems({"cuda", "cpu", "auto"});
+    device->setCurrentText(engine.value("device").toString());
+    form.addRow(trKey("Device"), device);
+    auto *mode = new QComboBox(&dialog);
+    mode->addItem(trKey("Auto"), "auto");
+    mode->addItem(trKey("GPU preferred"), "gpu");
+    mode->addItem(trKey("Safe"), "safe");
+    mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
+    form.addRow(trKey("Memory profile"), mode);
+    auto *quant = new QComboBox(&dialog);
+    quant->addItem(trKey("Auto"), "auto");
+    quant->addItem("INT8", "int8");
+    quant->addItem(trKey("Off"), "off");
+    quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
+    form.addRow(trKey("Quantization"), quant);
+    auto *enableLm = new QCheckBox(&dialog);
+    enableLm->setChecked(engine.value("init_llm").toBool());
+    form.addRow(trKey("Enable LM"), enableLm);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(trKey("OK"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form.addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    settings.setValue("ace-env", environment->text());
+    settings.setValue("ace-dit", dit->currentText());
+    settings.setValue("ace-lm", lm->currentText());
+    settings.setValue("ace-device", device->currentText());
+    settings.setValue("ace-memory", mode->currentData().toString());
+    settings.setValue("ace-quant", quant->currentData().toString());
+    settings.setValue("ace-init-lm", enableLm->isChecked());
+}
+
+void Workspace::setupWorker()
+{
+    worker = new QProcess(this);
+    worker->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(worker, &QProcess::readyReadStandardOutput, this, [this] { readWorker(); });
+    connect(worker, &QProcess::readyReadStandardError, this, [this] {
+        writeLog(QString::fromUtf8(worker->readAllStandardError()).trimmed());
+    });
+    connect(worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            workerReady = false;
+            paused = true;
+            finishJob("Failed", worker->errorString());
+        }
+    });
+    connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int, QProcess::ExitStatus) {
+        readWorker();
+        workerReady = false;
+        workerBuffer.clear();
+        if (!active.isEmpty()) {
+            paused = true;
+            finishJob("Failed", trKey("Worker exited unexpectedly."));
+        }
+        if (!closing) QTimer::singleShot(0, this, [this] { startNext(); });
+    });
+}
+
+void Workspace::writeLog(const QString &message)
+{
+    if (!message.isEmpty()) engineLog->appendPlainText(message);
+}
+
+void Workspace::updateQueueActions()
+{
+    if (cancelAction) cancelAction->setEnabled(!active.isEmpty());
+    if (resumeAction) resumeAction->setEnabled(paused && !pending.isEmpty());
+}
+
+void Workspace::enqueue()
+{
+    const auto snapshot = project();
+    const auto task = snapshot.value("task_type").toString();
+    const auto source = snapshot.value("source").toString();
+    const auto reference = snapshot.value("reference").toString();
+    const auto fail = [this](const QString &message) { QMessageBox::warning(this, windowTitle(), trKey(message)); };
+    if (task == "text2music" && snapshot.value("caption").toString().trimmed().isEmpty() &&
+        (snapshot.value("instrumental").toBool() || snapshot.value("lyrics").toString().trimmed().isEmpty())) {
+        fail("Enter a description or lyrics.");
+        return;
+    }
+    if ((task != "text2music" || !source.isEmpty()) && !QFileInfo(source).isFile()) {
+        fail("Choose a valid source audio file.");
+        return;
+    }
+    if (!reference.isEmpty() && !QFileInfo(reference).isFile()) {
+        fail("Choose a valid reference audio file.");
+        return;
+    }
+    QJsonObject params;
+    for (const auto &entry : schema) {
+        const auto key = entry.toObject().value("key").toString();
+        params.insert(key, snapshot.value(key));
+    }
+    if (params.value("cfg_interval_start").toDouble() > params.value("cfg_interval_end").toDouble() ||
+        (!params.value("use_random_seed").toBool() && params.value("seed").toInt() < 0) ||
+        (task == "repaint" && params.value("repainting_end").toDouble() != -1 &&
+         params.value("repainting_end").toDouble() <= params.value("repainting_start").toDouble())) {
+        fail("Invalid duration, BPM, seed, CFG range or repaint range.");
+        return;
+    }
+    const auto times = params.value("timesteps").toString().trimmed();
+    if (!times.isEmpty()) {
+        double previous = 2;
+        const auto entries = times.split(',');
+        if (entries.size() < 2) { fail("Timesteps must descend between 0 and 1."); return; }
+        for (const auto &entry : entries) {
+            bool ok = false;
+            const double value = entry.toDouble(&ok);
+            if (!ok || !(value >= 0 && value <= 1 && value < previous)) {
+                fail("Timesteps must descend between 0 and 1.");
+                return;
+            }
+            previous = value;
+        }
+    }
+    params.insert("prompt", snapshot.value("caption").toString().trimmed());
+    params.insert("lyrics", snapshot.value("instrumental").toBool() ? QString("[inst]") : snapshot.value("lyrics").toString().trimmed());
+    for (const auto *key : {"audio_duration", "bpm"})
+        if (params.value(key).toInt() == 0) params.remove(key);
+    for (const auto *key : {"model", "key_scale", "time_signature", "timesteps", "instruction", "audio_code_string"})
+        if (params.value(key).toString().isEmpty()) params.remove(key);
+    if (task == "cover" || task == "repaint" || task == "extract") params.insert("thinking", false);
+    const auto engine = engineSettings();
+    const auto music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    const auto output = QDir(music.isEmpty() ? QDir::homePath() : music).filePath("YoungLion Resonance Studio");
+    if (!QDir().mkpath(output)) { fail("Could not save file."); return; }
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto row = queueTable->rowCount();
+    queueTable->insertRow(row);
+    auto *name = new QTableWidgetItem(snapshot.value("title").toString().isEmpty() ? trKey("Untitled") : snapshot.value("title").toString());
+    queueTable->setItem(row, 0, name);
+    auto *state = new QTableWidgetItem(trKey("Waiting"));
+    state->setData(Qt::UserRole, "Waiting");
+    queueTable->setItem(row, 1, state);
+    pending.enqueue(QJsonObject{{"op", "generate"}, {"id", id}, {"output", output},
+                               {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}});
+    queueDock->show();
+    queueDock->raise();
+    startNext();
+    updateQueueActions();
+}
+
+void Workspace::startNext()
+{
+    if (closing || paused || !active.isEmpty() || pending.isEmpty()) return;
+    const auto engine = pending.head().value("engine").toObject();
+    const auto repo = engine.value("repo").toString();
+#ifdef Q_OS_WIN
+    const auto python = QDir(engine.value("env").toString()).filePath("Scripts/python.exe");
+#else
+    const auto python = QDir(engine.value("env").toString()).filePath("bin/python");
+#endif
+    if (worker->state() != QProcess::NotRunning && (repo != workerRepo || python != workerPython)) {
+        worker->kill();
+        return;
+    }
+    active = pending.dequeue();
+    auto *state = queueTable->item(active.value("row").toInt(), 1);
+    state->setData(Qt::UserRole, "Running");
+    state->setText(trKey("Running"));
+    progress->setValue(0);
+    progress->show();
+    updateQueueActions();
+    if (worker->state() == QProcess::NotRunning) {
+        const auto script = QDir(QString::fromUtf8(RESONANCE_BACKEND_DIR)).filePath("local_worker.py");
+        if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
+            !QFileInfo(QDir(repo).filePath("acestep")).isDir()) {
+            paused = true;
+            finishJob("Failed", trKey("Backend or Python environment not found."));
+            return;
+        }
+        workerRepo = repo;
+        workerPython = python;
+        workerReady = false;
+        workerBuffer.clear();
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("PYTHONUTF8", "1");
+        env.insert("HF_HUB_OFFLINE", "1");
+        env.insert("TRANSFORMERS_OFFLINE", "1");
+        worker->setProcessEnvironment(env);
+        worker->setWorkingDirectory(repo);
+        worker->setProgram(python);
+        worker->setArguments({"-u", script});
+        worker->start();
+    } else if (workerReady) {
+        if (worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact) + '\n') < 0) {
+            paused = true;
+            finishJob("Failed", worker->errorString());
+            worker->kill();
+        }
+    }
+}
+
+void Workspace::readWorker()
+{
+    workerBuffer += worker->readAllStandardOutput();
+    while (true) {
+        const auto newline = workerBuffer.indexOf('\n');
+        if (newline < 0) break;
+        const auto line = workerBuffer.left(newline);
+        workerBuffer.remove(0, newline+1);
+        QJsonParseError error;
+        const auto doc = QJsonDocument::fromJson(line, &error);
+        if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+            writeLog(QString::fromUtf8(line));
+            continue;
+        }
+        workerEvent(doc.object());
+    }
+    if (workerBuffer.size() > 8*1024*1024) {
+        workerBuffer.clear();
+        paused = true;
+        finishJob("Failed", trKey("Worker exited unexpectedly."));
+        worker->kill();
+    }
+}
+
+void Workspace::workerEvent(const QJsonObject &event)
+{
+    const auto kind = event.value("event").toString();
+    const auto message = event.value("message").toString();
+    if (kind == "ready") {
+        if (workerReady) return;
+        workerReady = true;
+        if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
+            paused = true;
+            finishJob("Failed", worker->errorString());
+            worker->kill();
+        }
+    } else if (kind == "log" || kind == "status") {
+        writeLog(message);
+        if (kind == "status") statusBar()->showMessage(message);
+    } else if (kind == "progress" && !active.isEmpty()) {
+        progress->setValue(qBound(0, qRound(event.value("value").toDouble()*100), 100));
+        statusBar()->showMessage(message);
+    } else if (kind == "error" && !active.isEmpty()) {
+        paused = true;
+        finishJob("Failed", message);
+    } else if (kind == "result" && !active.isEmpty()) {
+        bool any = false;
+        for (const auto &entry : event.value("data").toArray()) {
+            const auto audio = entry.toObject();
+            if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
+            appendAudio(audio);
+            any = true;
+        }
+        if (!any) paused = true;
+        finishJob(any ? "Completed" : "Failed", any ? QString{} : trKey("No valid audio returned."));
+    }
+}
+
+void Workspace::appendAudio(const QJsonObject &audio)
+{
+    const auto snapshot = active.value("project").toObject();
+    const auto meta = audio.value("metas").toObject();
+    const auto path = audio.value("path").toString();
+    const auto row = libraryTable->rowCount();
+    libraryTable->insertRow(row);
+    auto *item = new QTableWidgetItem(snapshot.value("title").toString().isEmpty() ? QFileInfo(path).baseName() : snapshot.value("title").toString());
+    item->setData(Qt::UserRole, path);
+    item->setData(Qt::UserRole+1, snapshot.toVariantMap());
+    libraryTable->setItem(row, 0, item);
+    libraryTable->setItem(row, 1, new QTableWidgetItem(QFileInfo(path).suffix().toUpper()));
+    libraryTable->setItem(row, 2, new QTableWidgetItem(QDateTime::currentDateTime().toString(Qt::ISODate)));
+    libraryTable->setItem(row, 3, new QTableWidgetItem(QString::number(meta.value("bpm").toInt(snapshot.value("bpm").toInt()))));
+}
+
+void Workspace::finishJob(const QString &state, const QString &message)
+{
+    if (active.isEmpty()) return;
+    auto *item = queueTable->item(active.value("row").toInt(), 1);
+    item->setData(Qt::UserRole, state);
+    item->setText(trKey(state));
+    item->setToolTip(message);
+    writeLog(message);
+    statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
+    active = {};
+    progress->hide();
+    updateQueueActions();
+    if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
+}
+
+void Workspace::cancelJob()
+{
+    if (active.isEmpty()) return;
+    if (QMessageBox::question(this, windowTitle(), trKey("Cancel active inference?")) != QMessageBox::Yes) return;
+    paused = true;
+    finishJob("Cancelled");
+    if (worker->state() != QProcess::NotRunning) worker->kill();
 }
 
 bool Workspace::smokeTest()

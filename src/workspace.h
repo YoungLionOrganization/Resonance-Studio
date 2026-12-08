@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <QSettings>
 #include <QHash>
+#include <QQueue>
+#include <QProcess>
 #include <functional>
 #include <vector>
 
@@ -15,6 +17,8 @@ class QCheckBox;
 class QCloseEvent;
 class QMenu;
 class QAction;
+class QTableWidget;
+class QProgressBar;
 
 class Workspace final : public QMainWindow {
 public:
@@ -36,6 +40,18 @@ private:
     void refreshModels();
     void chooseRepository();
     void setupEditor();
+    void setupWorker();
+    void chooseEngineSettings();
+    QJsonObject engineSettings() const;
+    void enqueue();
+    void startNext();
+    void readWorker();
+    void workerEvent(const QJsonObject &event);
+    void finishJob(const QString &state, const QString &message = {});
+    void cancelJob();
+    void updateQueueActions();
+    void appendAudio(const QJsonObject &audio);
+    void writeLog(const QString &message);
     void setupDocks();
     void setupMenus();
     void resetLayout();
@@ -54,5 +70,16 @@ private:
     QLineEdit *title{};
     QPlainTextEdit *caption{}, *lyrics{};
     QCheckBox *instrumental{};
+    QLineEdit *sourceAudio{}, *referenceAudio{};
+    QTableWidget *queueTable{}, *libraryTable{};
+    QPlainTextEdit *engineLog{};
+    QProgressBar *progress{};
+    QAction *cancelAction{}, *resumeAction{};
+    QProcess *worker{};
+    QQueue<QJsonObject> pending;
+    QJsonObject active;
+    QByteArray workerBuffer;
+    QString workerRepo, workerPython;
+    bool workerReady = false, paused = false, closing = false;
     QDockWidget *libraryDock{}, *queueDock{}, *trackDock{}, *advancedDock{}, *logDock{};
 };
