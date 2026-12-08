@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Run actual ACE-Step checkpoints through Resonance's worker on a CUDA device.
+
+No mocks, downloads, or CPU substitution. Run with the existing ACE interpreter.
+A nonzero exit status means that at least one requested verification failed.
+"""
+import argparse
+import datetime as dt
+import json
+import math
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from backends.ace_step.config import payload
+
+
+def checkpoint_files(folder):
+    """Check real safetensors headers, shard coverage, and on-disk lengths."""
+    if not (folder / "config.json").is_file():
+        raise ValueError(f"Missing checkpoint config: {folder}")
+    single = folder / "model.safetensors"
+    index = folder / "model.safetensors.index.json"
+    if single.is_file():
+        files = [single]
+        weight_map = None
+    elif index.is_file():
+        weight_map = json.loads(index.read_text())["weight_map"]
+        names = set(weight_map.values())
+        if not names or any(Path(n).name != n for n in names):
+            raise ValueError(f"Invalid shard index: {index}")
+        files = [folder / n for n in sorted(names)]
+    else:
+        raise ValueError(f"No final safetensors checkpoint: {folder}")
+    manifests = []
+    for file in files:
+        size = file.stat().st_size
+        with file.open("rb") as stream:
+            prefix = stream.read(8)
+            if len(prefix) != 8:
+                raise ValueError(f"Truncated safetensors file: {file}")
+            length = struct.unpack("<Q", prefix)[0]
+            if not 0 < length <= min(size-8, 100_000_000):
+                raise ValueError(f"Invalid safetensors header: {file}")
+            header = json.loads(stream.read(length))
+        tensors = {k: v for k, v in header.items() if k != "__metadata__"}
+        ranges = sorted(tuple(v["data_offsets"]) for v in tensors.values())
+        end = 0
+        for start, stop in ranges:
+            if start != end or stop < start:
+                raise ValueError(f"Invalid tensor offsets: {file}")
+            end = stop
+        if not tensors or end != size-8-length:
+            raise ValueError(f"Truncated or inconsistent weights: {file}")
+        if weight_map is not None:
+            expected = {k for k, name in weight_map.items() if name == file.name}
+            if expected != set(tensors):
+                raise ValueError(f"Shard index mismatch: {file}")
+        manifests.append(dict(file=str(file), bytes=size, tensors=len(tensors)))
+    return manifests
+
+
+def validate_audio(path, output_root, expected_duration):
+    import numpy as np
+    import soundfile as sf
+    path = Path(path).resolve()
+    if not path.is_relative_to(output_root.resolve()) or not path.is_file():
+        raise ValueError(f"Missing or unexpected output path: {path}")
+    info = sf.info(str(path))
+    if info.samplerate <= 0 or info.channels <= 0 or info.frames <= 0:
+        raise ValueError("Empty or undecodable generated audio")
+    duration = info.frames / info.samplerate
+    if not 0.80*expected_duration <= duration <= expected_duration+max(5, expected_duration*.2):
+        raise ValueError(f"Audio duration differs from request: {duration:.2f}s")
+    samples = 0
+    squared = 0.0
+    peak = 0.0
+    with sf.SoundFile(str(path)) as stream:
+        for block in stream.blocks(blocksize=65536, dtype="float32", always_2d=True):
+            if not np.isfinite(block).all():
+                raise ValueError("Generated audio contains NaN or infinity")
+            samples += block.size
+            squared += float(np.square(block.astype("float64")).sum())
+            peak = max(peak, float(np.abs(block).max()))
+    rms = math.sqrt(squared/samples) if samples else 0.0
+    if rms <= 1e-6:
+        raise ValueError("Generated audio is silent")
+    return dict(path=str(path), sample_rate=info.samplerate, channels=info.channels,
+                seconds=duration, frames=info.frames, rms=rms, peak=peak)
+
+
+def validate_events(events, profile):
+    results = [e["data"] for e in events if e.get("event") == "result"]
+    audits = [e for e in events if e.get("event") == "cuda_audit"]
+    metrics = [e for e in events if e.get("event") == "metrics"]
+    streams = [e for e in events if e.get("event") == "streaming"]
+    errors = [e.get("message") for e in events if e.get("event") == "error"]
+    if errors or len(results) != 1 or not results[0] or not audits or not metrics:
+        raise ValueError(f"Worker verification failed: {errors or 'missing result/audit/metrics'}")
+    for a in audits:
+        if (not str(a["device"]).startswith("cuda:") or a["completed_forwards"] < 1
+                or a["decoder_blocks"] < 1 or a["executed_blocks"] != a["decoder_blocks"]
+                or a["block_calls"] != a["decoder_blocks"]*a["completed_forwards"]
+                or not a["cuda_elapsed_ms"] > 0):
+            raise ValueError("Incomplete CUDA decoder evidence")
+    if any(m["peak_allocated_bytes"] <= 0 or m["peak_reserved_bytes"] < m["peak_allocated_bytes"] for m in metrics):
+        raise ValueError("Missing CUDA memory evidence")
+    if profile == "stream":
+        verified = [s for s in streams if s.get("completed_forwards", 0) > 0]
+        if not verified or not any(s["max_resident_blocks"] < s["blocks"] for s in verified):
+            raise ValueError("No genuinely partial decoder block residency observed")
+        if any(s["executed_blocks"] != s["blocks"] or s["transfer_bytes"] <= 0 for s in verified):
+            raise ValueError("Incomplete layer streaming evidence")
+    return results[0], audits, metrics, streams
+
+
+def git_revision(path):
+    try:
+        return subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"],
+                                       text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def tiny_cuda_parity(device):
+    """Independent real CUDA test: layer streaming must preserve eager outputs."""
+    import torch
+    from torch import nn
+    from backends.ace_step.streaming import BlockStreamer
+    torch.manual_seed(1234)
+    class Decoder(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.proj = nn.Linear(32, 32)
+            self.layers = nn.ModuleList([nn.Linear(32, 32) for _ in range(5)])
+        def forward(self, x):
+            x = self.proj(x)
+            for block in self.layers:
+                x = torch.tanh(block(x))
+            return x
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.decoder = Decoder()
+        def forward(self, x):
+            return self.decoder(x)
+    model = Model().eval().requires_grad_(False)
+    x = torch.randn(2, 12, 32, device=device)
+    with torch.inference_mode():
+        expected = model.to(device)(x).clone()
+        model.to("cpu")
+        reports = []
+        for max_blocks in (1, 3):
+            streamer = BlockStreamer(model, device, reserve_mib=256,
+                                     max_blocks=max_blocks)
+            streamer.activate()
+            try:
+                actual = model(x)
+                torch.cuda.synchronize(device)
+                torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+                stats = streamer.stats()
+                assert stats["completed_forwards"] == 1
+                assert stats["executed_blocks"] == 5
+                assert stats["max_resident_blocks"] <= max_blocks
+                reports.append(stats)
+            finally:
+                streamer.deactivate()
+            assert all(p.device.type == "cpu" for p in model.parameters())
+    return reports
+
+
+def run_case(args, model, profile, directory):
+    directory.mkdir(parents=True, exist_ok=False)
+    manifests = checkpoint_files(args.ace_repo / "checkpoints" / model)
+    if args.lm:
+        manifests += checkpoint_files(args.ace_repo / "checkpoints" / args.lm)
+    turbo = "turbo" in model
+    raw = payload(dict(model=model, audio_duration=args.duration, bpm=120,
+                       key_scale="D Minor", time_signature="4", batch_size=1,
+                       audio_format="wav", inference_steps=args.steps or (8 if turbo else 50),
+                       guidance_scale=1.0 if turbo else 7.0, shift=3.0 if turbo else 1.0,
+                       use_random_seed=False, seed=271828, thinking=bool(args.lm),
+                       use_cot_metas=False, use_cot_caption=False, use_cot_language=False,
+                       allow_lm_batch=False), "Cinematic synthwave instrumental, melodic synthesizer and drums",
+                  "", True)
+    engine = dict(repo=str(args.ace_repo), config=model, lm=args.lm or "acestep-5Hz-lm-0.6B",
+                  device=args.device, backend="pt", init_llm=bool(args.lm), offload=True,
+                  offload_dit=True, flash=False, memory_mode=profile,
+                  quantization="off" if profile == "stream" else args.quantization,
+                  oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
+                  stream_reserve_mib=args.reserve_mib)
+    job = dict(op="generate", id=uuid.uuid4().hex, output=str(directory),
+               params=raw, project=dict(instrumental=True), engine=engine)
+    (directory/"request.json").write_text(json.dumps(job, indent=2))
+    env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUTF8="1")
+    start = time.monotonic()
+    with (directory/"events.jsonl").open("w") as out, (directory/"worker.log").open("w") as err:
+        result = subprocess.run([sys.executable, "-u", str(ROOT/"backends/ace_step/local_worker.py")],
+                                cwd=args.ace_repo, env=env,
+                                input=json.dumps(job)+"\n"+json.dumps(dict(op="shutdown"))+"\n",
+                                text=True, stdout=out, stderr=err, timeout=args.timeout)
+    if result.returncode:
+        raise RuntimeError(f"Worker exited {result.returncode}; inspect {directory/'worker.log'}")
+    events = [json.loads(line) for line in (directory/"events.jsonl").read_text().splitlines()]
+    outputs, audits, metrics, streams = validate_events(events, profile)
+    audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
+    return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
+                checkpoint_files=manifests, cuda_audits=audits, metrics=metrics,
+                streaming=streams, audio=audio, evidence_dir=str(directory))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ace-repo", type=Path, required=True)
+    parser.add_argument("--models", nargs="+", help="Explicit DiT checkpoint names; default discovers all installed DiT directories")
+    parser.add_argument("--profiles", nargs="+", choices=("auto", "safe", "gpu", "stream"), default=["auto", "stream"])
+    parser.add_argument("--lm", help="Optional 5Hz LM checkpoint; default direct DiT")
+    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--duration", type=int, default=15)
+    parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
+    parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--max-blocks", type=int, default=4)
+    parser.add_argument("--reserve-mib", type=int, default=1536)
+    parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument("--output", type=Path, default=Path("gpu-validation"))
+    args = parser.parse_args()
+    args.ace_repo = args.ace_repo.expanduser().resolve()
+    args.output = args.output.expanduser().resolve()
+    if not (args.ace_repo/"acestep").is_dir():
+        parser.error("ACE-Step source directory not found")
+    if not args.device.startswith("cuda") or not 10 <= args.duration <= 600 or not 1 <= args.max_blocks <= 64 or args.reserve_mib < 256 or args.timeout <= 0 or args.steps < 0:
+        parser.error("Invalid CUDA verification parameters")
+    models = args.models or sorted(p.name for p in (args.ace_repo/"checkpoints").glob("acestep-v15*") if p.is_dir())
+    names = models + ([args.lm] if args.lm else [])
+    if not models or any(Path(name).name != name or name in (".", "..") for name in names):
+        parser.error("Choose valid local checkpoint names")
+    root = args.output / (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")+"-"+uuid.uuid4().hex[:8])
+    root.mkdir(parents=True)
+    report = dict(resonance_revision=git_revision(ROOT), ace_revision=git_revision(args.ace_repo),
+                  python=sys.version, device=args.device, cases=[], status="failed")
+    report_path = root/"report.json"
+    def save():
+        temp = report_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(report, indent=2))
+        temp.replace(report_path)
+    save()
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            raise RuntimeError("No CUDA GPU in this Python environment; actual test not run")
+        torch.cuda.set_device(torch.device(args.device))
+        report.update(torch=torch.__version__, cuda=torch.version.cuda,
+                      gpu=torch.cuda.get_device_name(args.device),
+                      compute_capability=torch.cuda.get_device_capability(args.device),
+                      total_vram_bytes=torch.cuda.get_device_properties(args.device).total_memory)
+        report["tiny_cuda_parity"] = tiny_cuda_parity(args.device)
+        # Worker starts with its own CUDA context; avoid holding our test allocations.
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+        save()
+        for model in models:
+            for profile in dict.fromkeys(args.profiles):
+                print(f"Testing {model} / {profile}", flush=True)
+                directory = root / f"{model}-{profile}"
+                try:
+                    case = run_case(args, model, profile, directory)
+                except Exception as exc:
+                    case = dict(model=model, profile=profile, status="failed", error=str(exc), evidence_dir=str(directory))
+                report["cases"].append(case)
+                save()
+                print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)
+        if report["cases"] and all(c["status"] == "passed" for c in report["cases"]):
+            report["status"] = "passed"
+    except Exception as exc:
+        report["error"] = str(exc)
+        print(str(exc), file=sys.stderr)
+    finally:
+        save()
+        print(f"Report: {report_path}", flush=True)
+    return 0 if report["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
