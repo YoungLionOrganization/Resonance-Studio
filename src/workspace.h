@@ -49,6 +49,7 @@ private:
     void workerEvent(const QJsonObject &event);
     void finishJob(const QString &state, const QString &message = {});
     void cancelJob();
+    void stopWorker();
     void updateQueueActions();
     void appendAudio(const QJsonObject &audio);
     void writeLog(const QString &message);
@@ -80,6 +81,7 @@ private:
     QJsonObject active;
     QByteArray workerBuffer;
     QString workerRepo, workerPython;
-    bool workerReady = false, paused = false, closing = false;
+    bool workerReady = false, workerStopping = false, paused = false, closing = false;
+    quint64 workerEpoch = 0;
     QDockWidget *libraryDock{}, *queueDock{}, *trackDock{}, *advancedDock{}, *logDock{};
 };

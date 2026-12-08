@@ -365,7 +365,7 @@ void Workspace::setupMenus()
             statusBar()->showMessage(trKey("Engine busy"), 4000);
             return;
         }
-        if (worker->state() != QProcess::NotRunning) worker->kill();
+        stopWorker();
     }));
     auto *view = menu("View");
     auto *bar = addToolBar("Workspace");
@@ -606,6 +606,7 @@ void Workspace::setupWorker()
     connect(worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             workerReady = false;
+            workerStopping = false;
             paused = true;
             finishJob("Failed", worker->errorString());
         }
@@ -614,6 +615,7 @@ void Workspace::setupWorker()
             [this](int, QProcess::ExitStatus) {
         readWorker();
         workerReady = false;
+        workerStopping = false;
         workerBuffer.clear();
         if (!active.isEmpty()) {
             paused = true;
@@ -710,7 +712,7 @@ void Workspace::enqueue()
 
 void Workspace::startNext()
 {
-    if (closing || paused || !active.isEmpty() || pending.isEmpty()) return;
+    if (closing || paused || workerStopping || !active.isEmpty() || pending.isEmpty()) return;
     const auto engine = pending.head().value("engine").toObject();
     const auto repo = engine.value("repo").toString();
 #ifdef Q_OS_WIN
@@ -719,7 +721,7 @@ void Workspace::startNext()
     const auto python = QDir(engine.value("env").toString()).filePath("bin/python");
 #endif
     if (worker->state() != QProcess::NotRunning && (repo != workerRepo || python != workerPython)) {
-        worker->kill();
+        stopWorker();
         return;
     }
     active = pending.dequeue();
@@ -749,12 +751,19 @@ void Workspace::startNext()
         worker->setWorkingDirectory(repo);
         worker->setProgram(python);
         worker->setArguments({"-u", script});
+        const auto epoch = ++workerEpoch;
         worker->start();
+        QTimer::singleShot(20000, this, [this, epoch] {
+            if (closing || epoch != workerEpoch || workerReady || active.isEmpty()) return;
+            paused = true;
+            finishJob("Failed", trKey("Worker exited unexpectedly."));
+            stopWorker();
+        });
     } else if (workerReady) {
         if (worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact) + '\n') < 0) {
             paused = true;
             finishJob("Failed", worker->errorString());
-            worker->kill();
+            stopWorker();
         }
     }
 }
@@ -779,12 +788,13 @@ void Workspace::readWorker()
         workerBuffer.clear();
         paused = true;
         finishJob("Failed", trKey("Worker exited unexpectedly."));
-        worker->kill();
+        stopWorker();
     }
 }
 
 void Workspace::workerEvent(const QJsonObject &event)
 {
+    if (closing || workerStopping) return;
     const auto kind = event.value("event").toString();
     const auto message = event.value("message").toString();
     if (kind == "ready") {
@@ -793,7 +803,7 @@ void Workspace::workerEvent(const QJsonObject &event)
         if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
             paused = true;
             finishJob("Failed", worker->errorString());
-            worker->kill();
+            stopWorker();
         }
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
@@ -853,8 +863,16 @@ void Workspace::cancelJob()
     if (active.isEmpty()) return;
     if (QMessageBox::question(this, windowTitle(), trKey("Cancel active inference?")) != QMessageBox::Yes) return;
     paused = true;
+    stopWorker();
     finishJob("Cancelled");
-    if (worker->state() != QProcess::NotRunning) worker->kill();
+}
+
+void Workspace::stopWorker()
+{
+    if (worker->state() == QProcess::NotRunning) return;
+    workerStopping = true;
+    workerReady = false;
+    worker->kill();
 }
 
 bool Workspace::smokeTest()
