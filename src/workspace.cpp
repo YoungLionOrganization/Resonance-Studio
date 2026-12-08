@@ -159,6 +159,30 @@ void Workspace::setupHardwareMonitor()
 void Workspace::setTheme(const QString &mode)
 {
     const auto effective = (mode == "dark" || mode == "light") ? mode : QString("system");
+    // Restore the original platform palette before applying a new theme.
+    static const QPalette nativePalette = qApp->palette();
+    qApp->setStyleSheet({});
+    QPalette palette = nativePalette;
+    if (effective != "system") {
+        const auto colors = QJsonDocument::fromJson(readFile(":/studio/styles/palette.json")).object().value(effective).toObject();
+        const auto color = [&colors](const char *key) { return QColor(colors.value(key).toString()); };
+        palette.setColor(QPalette::Window, color("bg"));
+        palette.setColor(QPalette::WindowText, color("text"));
+        palette.setColor(QPalette::Base, color("field"));
+        palette.setColor(QPalette::AlternateBase, color("panel"));
+        palette.setColor(QPalette::Text, color("text"));
+        palette.setColor(QPalette::Button, color("raised"));
+        palette.setColor(QPalette::ButtonText, color("text"));
+        palette.setColor(QPalette::Highlight, color("selected"));
+        palette.setColor(QPalette::HighlightedText, color("text"));
+        palette.setColor(QPalette::ToolTipBase, color("raised"));
+        palette.setColor(QPalette::ToolTipText, color("text"));
+        palette.setColor(QPalette::PlaceholderText, color("muted"));
+        palette.setColor(QPalette::Link, color("accent"));
+        for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+            palette.setColor(QPalette::Disabled, role, color("disabled"));
+    }
+    qApp->setPalette(palette);
     qApp->setStyleSheet(effective == "system" ? QString{} :
         QString::fromUtf8(readFile(":/studio/styles/" + effective + ".qss")));
     settings.setValue("theme", effective);
@@ -242,6 +266,8 @@ QWidget *Workspace::parameterPage(const QString &group)
     auto *body = new QWidget;
     auto *form = new QFormLayout(body);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     for (const auto &entry : schema) {
         const auto spec = entry.toObject();
         if (spec.value("group").toString() != group) continue;
@@ -258,6 +284,8 @@ QWidget *Workspace::parameterPage(const QString &group)
                 combo->addItem(trKey(name), value);
                 combo->setItemData(combo->count()-1, name, Qt::UserRole + 1);
             }
+            combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            combo->setMinimumContentsLength(12);
             widget = combo;
         } else if (kind == "int") {
             auto *spin = new QSpinBox;
@@ -493,6 +521,7 @@ void Workspace::setupMenus()
     open->setIcon(style()->standardIcon(QStyle::SP_DialogOpenButton));
     save->setIcon(style()->standardIcon(QStyle::SP_DialogSaveButton));
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar->setIconSize(QSize(18, 18));
     bar->addActions({fresh, open, save});
     bar->addSeparator();
     auto *profiles = new QMenu(bar);

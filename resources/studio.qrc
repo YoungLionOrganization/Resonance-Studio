@@ -5,6 +5,7 @@
     <file>i18n/az.json</file>
     <file>styles/dark.qss</file>
     <file>styles/light.qss</file>
+    <file>styles/palette.json</file>
     <file>parameters.json</file>
   </qresource>
 </RCC>
