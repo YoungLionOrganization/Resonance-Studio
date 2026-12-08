@@ -110,6 +110,7 @@ void Workspace::setLanguage(const QString &code)
                 combo->setItemText(i, trKey(combo->itemData(i, Qt::UserRole + 1).toString()));
         }
     }
+    updateModelTooltip();
 }
 
 void Workspace::updateSummary()
@@ -120,9 +121,16 @@ void Workspace::updateSummary()
     const auto *batch = qobject_cast<QSpinBox *>(fields.value("batch_size"));
     const auto *steps = qobject_cast<QSpinBox *>(fields.value("inference_steps"));
     if (!model || !duration || !batch || !steps) return;
-    const auto modelId = model->currentData().toString();
-    summaryLabel->setText(QString("%1  ·  %2  ·  %3 %4  ·  %5 %6")
-        .arg(modelId.isEmpty() ? engineSettings().value("config").toString() : modelId,
+    const auto engine=engineSettings();
+    const auto modelId=model->currentData().toString().isEmpty()?engine.value("config").toString():model->currentData().toString();
+    const auto dit=modelDefaults(modelId);
+    const auto lm=modelDefaults(engine.value("lm").toString());
+    QString ditLabel=modelId;
+    if(!dit.nominal.isEmpty())ditLabel+=" ("+dit.nominal+")";
+    QString lmLabel=engine.value("init_llm").toBool()?lm.id:trKey("Off");
+    if(engine.value("init_llm").toBool()&&!lm.nominal.isEmpty())lmLabel+=" ("+lm.nominal+")";
+    summaryLabel->setText(QString("%1  ·  LM: %2  ·  %3  ·  %4 %5  ·  %6 %7")
+        .arg(ditLabel,lmLabel,
              duration->value() == 0 ? trKey("Auto") : QString::number(duration->value()) + " " + trKey("seconds"),
              QString::number(batch->value()), trKey("variants"), QString::number(steps->value()), trKey("steps")));
 }
@@ -274,6 +282,7 @@ void Workspace::setupEditor()
     layout->addWidget(lyrics, 3);
     summaryLabel = new QLabel;
     summaryLabel->setObjectName("summaryLabel");
+    summaryLabel->setWordWrap(true);
     layout->addWidget(summaryLabel);
     setCentralWidget(editor);
 }
@@ -469,6 +478,11 @@ void Workspace::updateModelTooltip()
     const auto m=modelDefaults(id.isEmpty()?engineSettings().value("config").toString():id);
     combo->setToolTip(m.known?QString("%1 · %2 · %3: %4 · CFG: %5 · Shift: %6")
         .arg(m.id,m.nominal,trKey("Steps")).arg(m.steps).arg(m.cfg).arg(m.shift):m.id);
+    for(const auto *key:{"guidance_scale","use_adg","cfg_interval_start","cfg_interval_end"})
+        if(auto *field=fields.value(key)){
+            field->setEnabled(!m.turbo);
+            field->setToolTip(m.turbo?trKey("Turbo uses distilled guidance; this setting is inactive."):QString{});
+        }
 }
 void Workspace::applyModelDefaults()
 {
@@ -482,6 +496,7 @@ void Workspace::applyModelDefaults()
     snapshot.insert("shift",m.shift);snapshot.insert("use_adg",false);
     snapshot.insert("cfg_interval_start",0);snapshot.insert("cfg_interval_end",1);
     snapshot.insert("timesteps","");
+    snapshot.insert("infer_method","ode");
     applyProject(snapshot);updateModelTooltip();
 }
 void Workspace::showModelManager()
@@ -743,6 +758,8 @@ void Workspace::applyProject(const QJsonObject &value)
         else if (auto *check = qobject_cast<QCheckBox *>(widget)) check->setChecked(data.toBool(spec.value("default").toBool()));
         else if (auto *line = qobject_cast<QLineEdit *>(widget)) line->setText(data.toString(spec.value("default").toString()));
     }
+    updateModelTooltip();
+    updateSummary();
 }
 
 void Workspace::newProject()
@@ -987,7 +1004,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-stream-budget", streamBudget->value());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
-    updateSummary();
+    updateSummary();updateModelTooltip();
 }
 
 void Workspace::setupWorker()
@@ -1066,6 +1083,16 @@ void Workspace::enqueue()
     for (const auto &entry : schema) {
         const auto key = entry.toObject().value("key").toString();
         params.insert(key, snapshot.value(key));
+    }
+    const auto chosen=params.value("model").toString();
+    const auto modelInfo=modelDefaults(chosen.isEmpty()?engineSettings().value("config").toString():chosen);
+    if(modelInfo.known && !modelInfo.base && (task=="extract"||task=="lego"||task=="complete")){
+        fail("This task requires a Base model.");return;
+    }
+    if(modelInfo.turbo){
+        // Keep the saved project unchanged; normalize unsupported effective inputs.
+        params.insert("guidance_scale",1.0);params.insert("use_adg",false);
+        params.insert("cfg_interval_start",0);params.insert("cfg_interval_end",1);
     }
     if (params.value("cfg_interval_start").toDouble() > params.value("cfg_interval_end").toDouble() ||
         (!params.value("use_random_seed").toBool() && params.value("seed").toInt() < 0) ||

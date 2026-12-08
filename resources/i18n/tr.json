@@ -201,5 +201,7 @@
   "Diagnostics": "Tanılama",
   "Show hardware status": "Donanım durumunu göster",
   "Engine log line limit": "Motor günlüğü satır sınırı",
-  "Choose a writable absolute output directory.": "Yazılabilir mutlak bir çıktı klasörü seç."
+  "Choose a writable absolute output directory.": "Yazılabilir mutlak bir çıktı klasörü seç.",
+  "Turbo uses distilled guidance; this setting is inactive.": "Turbo damıtılmış yönlendirme kullanır; bu ayar etkisizdir.",
+  "This task requires a Base model.": "Bu işlem Base modelini gerektirir."
 }

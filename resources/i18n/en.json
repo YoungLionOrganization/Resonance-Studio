@@ -201,5 +201,7 @@
   "Diagnostics": "Diagnostics",
   "Show hardware status": "Show hardware status",
   "Engine log line limit": "Engine log line limit",
-  "Choose a writable absolute output directory.": "Choose a writable absolute output directory."
+  "Choose a writable absolute output directory.": "Choose a writable absolute output directory.",
+  "Turbo uses distilled guidance; this setting is inactive.": "Turbo uses distilled guidance; this setting is inactive.",
+  "This task requires a Base model.": "This task requires a Base model."
 }

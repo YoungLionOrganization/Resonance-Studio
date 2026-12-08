@@ -201,5 +201,7 @@
   "Diagnostics": "Diaqnostika",
   "Show hardware status": "Avadanlıq vəziyyətini göstər",
   "Engine log line limit": "Mühərrik jurnalının sətir limiti",
-  "Choose a writable absolute output directory.": "Yazıla bilən mütləq çıxış qovluğu seçin."
+  "Choose a writable absolute output directory.": "Yazıla bilən mütləq çıxış qovluğu seçin.",
+  "Turbo uses distilled guidance; this setting is inactive.": "Turbo distillə edilmiş yönləndirmədən istifadə edir; bu parametr aktiv deyil.",
+  "This task requires a Base model.": "Bu əməliyyat Base modelini tələb edir."
 }
