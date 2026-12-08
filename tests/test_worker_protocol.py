@@ -1,0 +1,118 @@
+"""Exercise the real worker protocol without model downloads or a GPU."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from backends.ace_step import local_worker as worker
+from backends.ace_step.config import payload
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "backends/ace_step/local_worker.py"
+
+
+@pytest.fixture
+def fake_engine(tmp_path):
+    repo = tmp_path / "ace"
+    package = repo / "acestep"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "handler.py").write_text("""
+class AceStepHandler:
+    def initialize_service(self, project_root, config_path, device, **kwargs):
+        print("DIT_LOAD " + config_path)
+        self.device = device
+        return "ok", True
+""")
+    (package / "llm_inference.py").write_text("""
+class LLMHandler:
+    def initialize(self, checkpoint_dir, lm_model_path, backend, **kwargs):
+        print("LM_LOAD " + lm_model_path)
+        return "ok", True
+""")
+    (package / "inference.py").write_text("""
+from pathlib import Path
+from types import SimpleNamespace as N
+class GenerationParams:
+    def __init__(self, **kwargs): self.__dict__.update(kwargs)
+class GenerationConfig(GenerationParams): pass
+def create_sample(**kwargs): return N(success=True, caption="draft", lyrics="words")
+def format_sample(**kwargs): return N(success=True, caption="formatted", lyrics="words")
+def generate_music(dit_handler, llm_handler, params, config, save_dir, progress=None):
+    if progress: progress(.5, desc="half")
+    path = Path(save_dir) / "test.wav"
+    path.write_bytes(b"RIFFfake")
+    return N(success=True, audios=[dict(path=str(path), params=dict(seed=params.seed), sample_rate=48000)])
+""")
+    for name in ("acestep-v15-turbo", "acestep-v15-base", "acestep-5Hz-lm-0.6B"):
+        (repo / "checkpoints" / name).mkdir(parents=True)
+    return dict(repo=str(repo), config="acestep-v15-turbo", lm="acestep-5Hz-lm-0.6B",
+                device="cpu", backend="pt", init_llm=True, offload=True,
+                offload_dit=True, flash=False, memory_mode="auto",
+                quantization="auto", oom_retry=True)
+
+
+def test_protocol_reuses_models_and_separates_logs(fake_engine, tmp_path):
+    raw = payload(dict(use_random_seed=False, seed=42), "music", "words", False)
+    base = dict(op="generate", id="first", engine=fake_engine, params=raw,
+                project={}, output=str(tmp_path / "out"))
+    requests = [base, dict(base, id="second"),
+                dict(base, id="third", params=dict(raw, model="acestep-v15-base")),
+                dict(base, id="invalid", params=dict(raw, model="missing")),
+                dict(op="unload"), dict(op="shutdown")]
+    run = subprocess.run([sys.executable, "-u", str(WORKER)], cwd=fake_engine["repo"],
+                         input="".join(json.dumps(r)+"\n" for r in requests),
+                         capture_output=True, text=True, check=True, timeout=40)
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    assert events[0]["event"] == "ready"
+    results = [e["data"] for e in events if e["event"] == "result"]
+    assert len(results) == 4
+    assert all(Path(r[0]["path"]).read_bytes() == b"RIFFfake" for r in results[:3])
+    assert results[0][0]["metas"]["seed"] == 42
+    assert len({r[0]["path"] for r in results[:3]}) == 3
+    assert any(e["event"] == "progress" and e["value"] == .5 for e in events)
+    assert len([e for e in events if e["event"] == "error"]) == 1
+    assert run.stderr.count("DIT_LOAD") == 2
+    assert "DIT_LOAD" not in run.stdout
+
+
+def test_parameter_mapping_and_serial_seed():
+    raw = payload(dict(use_random_seed=False, seed=42, batch_size=2,
+                       timesteps="1,.5,0", key_scale="D Minor"), "music", "", True)
+    params, config = worker.split_params(raw, dict(instrumental=True))
+    assert params["caption"] == "music"
+    assert params["lyrics"] == "[Instrumental]"
+    assert params["keyscale"] == "D Minor"
+    assert params["timesteps"] == [1, .5, 0]
+    assert [x["seeds"] for x in worker.variation_configs(config, True)] == [[42], [43]]
+
+
+def test_oom_recovery_preserves_requested_parameters(fake_engine, monkeypatch):
+    settings = dict(fake_engine, device="cuda")
+    memory = dict(cpu="fake", ram_total=16, ram_free=12, swap_total=8, swap_free=8, cpu_threads=8)
+    monkeypatch.setattr(worker, "system_memory", lambda **kwargs: memory)
+    monkeypatch.setattr(worker, "ram_available", lambda: 12)
+    events = []
+    runtime = worker.Runtime(lambda event, **data: events.append((event, data)))
+    monkeypatch.setattr(runtime, "hardware", lambda settings: (7., 8.))
+    monkeypatch.setattr(runtime, "unload", lambda: None)
+    calls = []
+    def execute(request, profile, attempt):
+        calls.append((dict(request["params"]), dict(profile)))
+        if len(calls) == 1:
+            raise RuntimeError("CUDA out of memory")
+        return ["success"]
+    monkeypatch.setattr(runtime, "execute", execute)
+    raw = payload(dict(audio_duration=120, use_random_seed=False, seed=17,
+                       thinking=False, use_cot_metas=False, use_cot_caption=False,
+                       use_cot_language=False), "music", "", False)
+    req = dict(op="generate", engine=settings, params=raw)
+    assert runtime.handle(req) == ["success"]
+    assert len(calls) == 2
+    assert calls[0][0] == calls[1][0] == raw
+    assert not calls[0][1]["offload_dit"]
+    assert calls[1][1]["offload_dit"]
+    assert runtime.handle(req) == ["success"]
+    assert calls[-1][1]["offload_dit"]
