@@ -116,6 +116,8 @@ private:
     QProcess *worker{};
     QQueue<QJsonObject> pending;
     QJsonObject active;
+    QJsonArray activeTelemetry;
+    void saveJobDiagnostics(const QString &state);
     QByteArray workerBuffer;
     QString workerRepo, workerPython;
     bool workerReady = false, workerStopping = false, paused = false, closing = false;

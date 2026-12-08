@@ -135,3 +135,27 @@ when it fits; use streaming for VRAM-constrained workloads.
 A passing CPU CI run only verifies policy and mock control-flow tests.
 The physical GPU evidence above is separate. The project is still
 unreleased.
+
+
+## Stage-level measurement (development)
+
+The production worker now samples process RSS/swap, host available RAM,
+and current CUDA allocator usage during model loading and generation,
+including observed upstream component contexts and the LM generation
+entry point when available. These sampled extrema are lower bounds for
+peak use, not allocator high-water marks. The sampler does not reset
+CUDA peak counters, synchronize the GPU or change tensor placement.
+The verification report retains stage_metrics events. Desktop generation
+jobs with telemetry also save diagnostics.json alongside outputs,
+including failed jobs; these records contain model/profile metadata and
+memory events, not captions or lyrics. Measurements are not yet used
+to automatically relax memory admission or tune block size.
+
+Re-run a short physical GPU case after changing instrumentation:
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles stream \
+  --lm acestep-5Hz-lm-1.7B --duration 15
+```

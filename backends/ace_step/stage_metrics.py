@@ -100,10 +100,12 @@ class StageTrace:
         try:
             if dit is not None and callable(getattr(dit, "_load_model_context", None)):
                 original = dit._load_model_context
+                @wraps(original)
                 @contextmanager
-                def component(name, *args, **kwargs):
+                def component(*args, **kwargs):
+                    name = args[0] if args else kwargs.get("name", kwargs.get("model_name", "unknown"))
                     with self.stage("component:"+str(name)):
-                        with original(name, *args, **kwargs) as value:
+                        with original(*args, **kwargs) as value:
                             yield value
                 dit._load_model_context = component
                 restored.append((dit, "_load_model_context", original))

@@ -1166,6 +1166,7 @@ void Workspace::startNext()
         return;
     }
     active = pending.dequeue();
+    activeTelemetry = QJsonArray{};
     auto *state = queueTable->item(active.value("row").toInt(), 1);
     state->setData(Qt::UserRole, "Running");
     state->setText(trKey("Running"));
@@ -1247,6 +1248,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             stopWorker();
         }
     } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics") {
+        if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
@@ -1381,6 +1383,27 @@ void Workspace::appendAudio(const QJsonObject &audio)
     refreshLibrary();
 }
 
+void Workspace::saveJobDiagnostics(const QString &state)
+{
+    if(active.isEmpty()||activeTelemetry.isEmpty())return;
+    const auto id=active.value("id").toString();
+    if(id.isEmpty()||QFileInfo(id).fileName()!=id)return;
+    const auto directory=QDir(active.value("output").toString()).filePath(id);
+    if(!QDir().mkpath(directory))return;
+    const auto params=active.value("params").toObject(),engine=active.value("engine").toObject();
+    const QJsonObject document{{"schema_version",1},{"job_id",id},{"status",state},
+        {"recorded_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {"model",params.value("model").toString(engine.value("config").toString())},
+        {"lm",engine.value("lm")},{"lm_enabled",engine.value("init_llm")},
+        {"duration",params.value("audio_duration")},{"steps",params.value("inference_steps")},
+        {"profile",engine.value("memory_mode")},{"device",engine.value("device")},
+        {"events",activeTelemetry},{"event_limit_reached",activeTelemetry.size()>=8192}};
+    QSaveFile file(QDir(directory).filePath("diagnostics.json"));
+    const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Indented);
+    if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())
+        writeLog(trKey("Could not save file.")+": "+file.fileName());
+}
+
 void Workspace::finishJob(const QString &state, const QString &message)
 {
     if (active.isEmpty()) return;
@@ -1390,6 +1413,8 @@ void Workspace::finishJob(const QString &state, const QString &message)
     item->setToolTip(message);
     writeLog(message);
     statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
+    saveJobDiagnostics(state);
+    activeTelemetry=QJsonArray{};
     active = {};
     progress->hide();
     updateQueueActions();
