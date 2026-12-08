@@ -42,18 +42,18 @@ AudioPlayer::AudioPlayer(QMainWindow *window) : QObject(window)
     connect(stopButton, &QPushButton::clicked, &player, &QMediaPlayer::stop);
     connect(volume, &QSlider::valueChanged, this, [this](int v) { audio.setVolume(v / 100.f); });
     connect(seek, &QSlider::sliderMoved, this, [this](int v) { player.setPosition(v); });
-    connect(player, &QMediaPlayer::durationChanged, this, [this](qint64 ms) {
+    connect(&player, &QMediaPlayer::durationChanged, this, [this](qint64 ms) {
         seek->setRange(0, static_cast<int>(qMin<qint64>(ms, std::numeric_limits<int>::max())));
         updateTime();
     });
-    connect(player, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
+    connect(&player, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
         if (!seek->isSliderDown()) seek->setValue(static_cast<int>(qMin<qint64>(pos, std::numeric_limits<int>::max())));
         updateTime();
     });
-    connect(player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
+    connect(&player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
         playButton->setIcon(bar->style()->standardIcon(state == QMediaPlayer::PlayingState ? QStyle::SP_MediaPause : QStyle::SP_MediaPlay));
     });
-    connect(player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
+    connect(&player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
         name->setToolTip(message);
         player.stop();
     });
