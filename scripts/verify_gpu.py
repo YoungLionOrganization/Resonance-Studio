@@ -177,7 +177,13 @@ def tiny_cuda_parity(device):
 
 def run_case(args, model, profile, directory):
     directory.mkdir(parents=True, exist_ok=False)
-    manifests = checkpoint_files(args.ace_repo / "checkpoints" / model)
+    checkpoint_root = args.ace_repo / "checkpoints"
+    manifests = checkpoint_files(checkpoint_root / model)
+    if not (checkpoint_root / model / "silence_latent.pt").is_file():
+        raise ValueError("Missing DiT silence_latent.pt")
+    for auxiliary in ("vae", "Qwen3-Embedding-0.6B"):
+        if not (checkpoint_root / auxiliary).is_dir():
+            raise ValueError(f"Missing shared checkpoint directory: {auxiliary}")
     if args.lm:
         manifests += checkpoint_files(args.ace_repo / "checkpoints" / args.lm)
     turbo = "turbo" in model

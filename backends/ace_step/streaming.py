@@ -193,6 +193,10 @@ class BlockStreamer:
         self.hooks.clear()
         try:
             self.release_group()
+            # Recover even if upstream unexpectedly moved a non-planned block.
+            for block in self.blocks:
+                if any(p.device.type != "cpu" for p in block.parameters()):
+                    block.to("cpu")
             self.move_static(self.model, "cpu")
             self.check_residency(())
         finally:

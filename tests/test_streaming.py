@@ -226,5 +226,6 @@ def test_unexpected_full_gpu_residency_is_rejected(fake_cuda):
     with pytest.raises(StreamingUnsupported, match="Unexpected decoder block"):
         streamer.activate()
     assert not streamer.active
+    assert all(p.device.type == "cpu" for p in model.parameters())
     # Failure is explicit; no forward is reported as successful.
     assert streamer.stats()["completed_forwards"] == 0
