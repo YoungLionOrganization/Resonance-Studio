@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QQueue>
 #include <QProcess>
+#include <memory>
 #include <functional>
 #include <vector>
 
@@ -19,10 +20,13 @@ class QMenu;
 class QAction;
 class QTableWidget;
 class QProgressBar;
+class AudioLibrary;
+class AudioPlayer;
 
 class Workspace final : public QMainWindow {
 public:
     Workspace();
+    ~Workspace() override;
     bool smokeTest();
 
 protected:
@@ -52,6 +56,13 @@ private:
     void stopWorker();
     void updateQueueActions();
     void appendAudio(const QJsonObject &audio);
+    void setupLibrary();
+    void refreshLibrary();
+    void importHistory();
+    QJsonObject selectedAudio() const;
+    void playSelected();
+    void restoreSelected();
+    void exportSelected();
     void writeLog(const QString &message);
     void setupDocks();
     void setupMenus();
@@ -73,6 +84,9 @@ private:
     QCheckBox *instrumental{};
     QLineEdit *sourceAudio{}, *referenceAudio{};
     QTableWidget *queueTable{}, *libraryTable{};
+    QLineEdit *librarySearch{};
+    std::unique_ptr<AudioLibrary> audioLibrary;
+    AudioPlayer *audioPlayer{};
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};

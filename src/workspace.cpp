@@ -1,4 +1,6 @@
 #include "workspace.h"
+#include "audio_library.h"
+#include "audio_player.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -48,12 +50,15 @@ Workspace::Workspace()
     setupDocks();
     setupMenus();
     setupWorker();
+    setupLibrary();
     refreshModels();
     setTheme(settings.value("theme", "dark").toString());
     applyProject(QJsonDocument::fromJson(settings.value("draft").toByteArray()).object());
     restoreGeometry(settings.value("geometry").toByteArray());
     if (!restoreState(settings.value("workspace-v1").toByteArray(), 1)) resetLayout();
 }
+
+Workspace::~Workspace() = default;
 
 QString Workspace::trKey(const QString &key) const
 {
@@ -72,6 +77,7 @@ void Workspace::setLanguage(const QString &code)
     dictionary = QJsonDocument::fromJson(readFile(":/studio/i18n/" + languageCode + ".json")).object();
     settings.setValue("language", languageCode);
     for (const auto &[key, setter] : bindings) setter(trKey(key));
+    if (audioPlayer) audioPlayer->translate(trKey("Play / pause"), trKey("Stop"), trKey("No track selected"), trKey("Volume"));
     if (queueTable) {
         for (int row = 0; row < queueTable->rowCount(); ++row) {
             auto *item = queueTable->item(row, 1);
@@ -234,7 +240,7 @@ void Workspace::setupDocks()
 {
     auto *library = new QWidget;
     auto *libraryLayout = new QVBoxLayout(library);
-    auto *search = new QLineEdit;
+    auto *search = librarySearch = new QLineEdit;
     bind("Search library…", [search](const QString &s) { search->setPlaceholderText(s); });
     libraryLayout->addWidget(search);
     auto *list = libraryTable = makeTable(4);
@@ -244,6 +250,21 @@ void Workspace::setupDocks()
         bind(columns[i], [list, i](const QString &s) { list->horizontalHeaderItem(i)->setText(s); });
     }
     libraryLayout->addWidget(list);
+    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    list->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    list->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    auto *controls = new QHBoxLayout;
+    for (const auto &entry : {std::pair<QString, void (Workspace::*)()>{"Play", &Workspace::playSelected}, {"Restore settings", &Workspace::restoreSelected}, {"Export", &Workspace::exportSelected}}) {
+        auto *button = new QPushButton;
+        bind(entry.first, [button](const QString &s) { button->setText(s); });
+        connect(button, &QPushButton::clicked, this, entry.second);
+        controls->addWidget(button);
+    }
+    controls->addStretch();
+    libraryLayout->addLayout(controls);
+    connect(search, &QLineEdit::textChanged, this, [this] { refreshLibrary(); });
+    connect(list, &QTableWidget::itemDoubleClicked, this, [this] { playSelected(); });
     libraryDock = dock("Library", "libraryDock", library, Qt::RightDockWidgetArea);
     auto *queue = queueTable = makeTable(2);
     for (int i = 0; i < 2; ++i) {
@@ -343,6 +364,7 @@ void Workspace::setupMenus()
     auto *save = action("Save", [this] { saveProject(); });
     save->setShortcut(QKeySequence::Save);
     file->addActions({fresh, open, save});
+    file->addAction(action("Import legacy history", [this] { importHistory(); }));
     file->addSeparator();
     file->addAction(action("Quit", [this] { close(); }));
     auto *generation = menu("Generation");
@@ -827,20 +849,115 @@ void Workspace::workerEvent(const QJsonObject &event)
     }
 }
 
+void Workspace::setupLibrary()
+{
+    const auto dataDir = QCoreApplication::arguments().contains("--smoke-test")
+        ? QFileInfo(settings.fileName()).absolutePath()
+        : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    audioLibrary = std::make_unique<AudioLibrary>(QDir(dataDir).filePath("history.json"));
+    QString error;
+    if (!audioLibrary->load(&error)) writeLog(trKey("Invalid project") + ": " + error);
+    audioPlayer = new AudioPlayer(this);
+    audioPlayer->translate(trKey("Play / pause"), trKey("Stop"), trKey("No track selected"), trKey("Volume"));
+    bind("Player", [this](const QString &s) { audioPlayer->toolbar()->setWindowTitle(s); });
+    refreshLibrary();
+}
+
+void Workspace::refreshLibrary()
+{
+    if (!audioLibrary) return;
+    libraryTable->setRowCount(0);
+    const auto query = librarySearch->text().trimmed();
+    for (const auto &entry : audioLibrary->records()) {
+        const auto record = entry.toObject();
+        const auto name = record.value("title").toString();
+        const auto path = record.value("path").toString();
+        if (!name.contains(query, Qt::CaseInsensitive) && !path.contains(query, Qt::CaseInsensitive)) continue;
+        const auto row = libraryTable->rowCount();
+        libraryTable->insertRow(row);
+        auto *item = new QTableWidgetItem(name.isEmpty() ? QFileInfo(path).baseName() : name);
+        item->setData(Qt::UserRole, record.toVariantMap());
+        item->setToolTip(path);
+        libraryTable->setItem(row, 0, item);
+        libraryTable->setItem(row, 1, new QTableWidgetItem(QFileInfo(path).suffix().toUpper()));
+        libraryTable->setItem(row, 2, new QTableWidgetItem(record.value("date").toString().replace('T', ' ').left(16)));
+        const auto meta = record.value("meta").toObject().value("metas").toObject();
+        libraryTable->setItem(row, 3, new QTableWidgetItem(meta.value("bpm").toVariant().toString()));
+    }
+}
+
+QJsonObject Workspace::selectedAudio() const
+{
+    const auto *item = libraryTable->item(libraryTable->currentRow(), 0);
+    return item ? QJsonObject::fromVariantMap(item->data(Qt::UserRole).toMap()) : QJsonObject{};
+}
+
+void Workspace::playSelected()
+{
+    const auto record = selectedAudio();
+    if (record.isEmpty()) return;
+    const auto path = record.value("path").toString();
+    if (!QFileInfo(path).isFile()) {
+        QMessageBox::warning(this, windowTitle(), trKey("Audio file not found."));
+        return;
+    }
+    audioPlayer->open(path, record.value("title").toString());
+}
+
+void Workspace::restoreSelected()
+{
+    const auto record = selectedAudio();
+    auto snapshot = record.value("project").toObject();
+    if (snapshot.isEmpty()) return;
+    // Earlier Python projects may store the generation fields in a values object.
+    const auto nested = snapshot.value("values").toObject();
+    for (auto it = nested.begin(); it != nested.end(); ++it) snapshot.insert(it.key(), it.value());
+    if (!snapshot.contains("caption")) snapshot.insert("caption", snapshot.value("prompt"));
+    if (QMessageBox::question(this, windowTitle(), trKey("Discard current draft?")) == QMessageBox::Yes) applyProject(snapshot);
+}
+
+void Workspace::exportSelected()
+{
+    const auto path = selectedAudio().value("path").toString();
+    if (path.isEmpty()) return;
+    if (!QFileInfo(path).isFile()) {
+        QMessageBox::warning(this, windowTitle(), trKey("Audio file not found."));
+        return;
+    }
+    const auto target = QFileDialog::getSaveFileName(this, trKey("Export"), QFileInfo(path).fileName());
+    if (target.isEmpty() || QFileInfo(target).absoluteFilePath() == QFileInfo(path).absoluteFilePath()) return;
+    QFile in(path);
+    QSaveFile out(target);
+    bool ok = in.open(QIODevice::ReadOnly) && out.open(QIODevice::WriteOnly);
+    while (ok && !in.atEnd()) {
+        const auto block = in.read(1024*1024);
+        ok = !block.isEmpty() && out.write(block) == block.size();
+    }
+    if (!ok || !out.commit()) QMessageBox::warning(this, windowTitle(), trKey("Could not export file."));
+}
+
+void Workspace::importHistory()
+{
+    const auto path = QFileDialog::getOpenFileName(this, trKey("Import legacy history"), QDir::homePath(), "JSON (*.json)");
+    if (path.isEmpty()) return;
+    QString error;
+    const auto count = audioLibrary->importFile(path, &error);
+    if (count < 0) QMessageBox::warning(this, windowTitle(), trKey("Invalid project") + ": " + error);
+    else { refreshLibrary(); statusBar()->showMessage(trKey("Saved") + ": " + QString::number(count), 5000); }
+}
+
 void Workspace::appendAudio(const QJsonObject &audio)
 {
     const auto snapshot = active.value("project").toObject();
-    const auto meta = audio.value("metas").toObject();
+    auto meta = audio.value("metas").toObject();
+    if (!meta.contains("bpm")) meta.insert("bpm", snapshot.value("bpm"));
     const auto path = audio.value("path").toString();
-    const auto row = libraryTable->rowCount();
-    libraryTable->insertRow(row);
-    auto *item = new QTableWidgetItem(snapshot.value("title").toString().isEmpty() ? QFileInfo(path).baseName() : snapshot.value("title").toString());
-    item->setData(Qt::UserRole, path);
-    item->setData(Qt::UserRole+1, snapshot.toVariantMap());
-    libraryTable->setItem(row, 0, item);
-    libraryTable->setItem(row, 1, new QTableWidgetItem(QFileInfo(path).suffix().toUpper()));
-    libraryTable->setItem(row, 2, new QTableWidgetItem(QDateTime::currentDateTime().toString(Qt::ISODate)));
-    libraryTable->setItem(row, 3, new QTableWidgetItem(QString::number(meta.value("bpm").toInt(snapshot.value("bpm").toInt()))));
+    const QJsonObject record{{"title", snapshot.value("title").toString().isEmpty() ? QFileInfo(path).baseName() : snapshot.value("title").toString()},
+        {"path", path}, {"date", QDateTime::currentDateTime().toString(Qt::ISODate)},
+        {"project", snapshot}, {"meta", QJsonObject{{"metas", meta}}}, {"engine", active.value("engine")}};
+    QString error;
+    if (!audioLibrary->add(record, &error)) writeLog(trKey("Could not save file.") + ": " + path + " " + error);
+    refreshLibrary();
 }
 
 void Workspace::finishJob(const QString &state, const QString &message)
