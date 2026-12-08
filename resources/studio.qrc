@@ -1,0 +1,10 @@
+<RCC>
+  <qresource prefix="/studio">
+    <file>i18n/en.json</file>
+    <file>i18n/tr.json</file>
+    <file>i18n/az.json</file>
+    <file>styles/dark.qss</file>
+    <file>styles/light.qss</file>
+    <file>parameters.json</file>
+  </qresource>
+</RCC>
