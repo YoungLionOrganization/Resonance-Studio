@@ -166,5 +166,9 @@
   "Workspace": "İş sahəsi",
   "Player": "Pleyer",
   "Song idea mode requires a description, vocal generation and New music.": "İdeya rejimi üçün təsvir, vokallı yaratma və Yeni musiqi əməliyyatı tələb olunur.",
-  "Experimental layer streaming": "Eksperimental lay axını"
+  "Experimental layer streaming": "Eksperimental lay axını",
+  "Maximum streamed blocks": "Maksimum ötürülən blok sayı",
+  "Activation memory reserve": "Aktivasiya yaddaş ehtiyatı",
+  "Streamed weight budget": "Ötürülən çəkilərin büdcəsi",
+  "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required.": "Eksperimental axın kvantlaşdırılmamış eager DiT, CPU LM/VAE və sinxron ötürmələrdən istifadə edir. CUDA yoxlaması tələb olunur."
 }

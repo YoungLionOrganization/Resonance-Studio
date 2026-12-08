@@ -166,5 +166,9 @@
   "Workspace": "Çalışma alanı",
   "Player": "Oynatıcı",
   "Song idea mode requires a description, vocal generation and New music.": "Fikir modu için açıklama, vokalli üretim ve Yeni müzik işlemi gerekir.",
-  "Experimental layer streaming": "Deneysel katman streaming"
+  "Experimental layer streaming": "Deneysel katman streaming",
+  "Maximum streamed blocks": "Aktarılan maksimum blok",
+  "Activation memory reserve": "Aktivasyon bellek rezervi",
+  "Streamed weight budget": "Aktarılan ağırlık bütçesi",
+  "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required.": "Deneysel streaming, quantization uygulanmamış eager DiT, CPU LM/VAE ve senkron aktarımlar kullanır. CUDA doğrulaması gereklidir."
 }

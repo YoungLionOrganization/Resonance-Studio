@@ -686,6 +686,9 @@ QJsonObject Workspace::engineSettings() const
         {"device", settings.value("ace-device", "cuda").toString()},
         {"backend", "pt"},
         {"memory_mode", settings.value("ace-memory", "auto").toString()},
+        {"stream_max_blocks", settings.value("ace-stream-blocks", 4).toInt()},
+        {"stream_reserve_mib", settings.value("ace-stream-reserve", 1536).toInt()},
+        {"stream_budget_mib", settings.value("ace-stream-budget", 0).toInt()},
         {"quantization", settings.value("ace-quant", "auto").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
@@ -724,12 +727,42 @@ void Workspace::chooseEngineSettings()
     mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
     form.addRow(trKey("Memory profile"), mode);
+    auto *streamBlocks = new QSpinBox(&dialog);
+    streamBlocks->setRange(1, 64);
+    streamBlocks->setValue(engine.value("stream_max_blocks").toInt(4));
+    form.addRow(trKey("Maximum streamed blocks"), streamBlocks);
+    auto *streamReserve = new QSpinBox(&dialog);
+    streamReserve->setRange(256, 16384);
+    streamReserve->setSingleStep(256);
+    streamReserve->setSuffix(" MiB");
+    streamReserve->setValue(engine.value("stream_reserve_mib").toInt(1536));
+    form.addRow(trKey("Activation memory reserve"), streamReserve);
+    auto *streamBudget = new QSpinBox(&dialog);
+    streamBudget->setRange(0, 65536);
+    streamBudget->setSingleStep(256);
+    streamBudget->setSpecialValueText(trKey("Auto"));
+    streamBudget->setSuffix(" MiB");
+    streamBudget->setValue(engine.value("stream_budget_mib").toInt(0));
+    form.addRow(trKey("Streamed weight budget"), streamBudget);
+    auto *streamNotice = new QLabel(trKey("Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required."), &dialog);
+    streamNotice->setWordWrap(true);
+    form.addRow(streamNotice);
     auto *quant = new QComboBox(&dialog);
     quant->addItem(trKey("Auto"), "auto");
     quant->addItem("INT8", "int8");
     quant->addItem(trKey("Off"), "off");
     quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
     form.addRow(trKey("Quantization"), quant);
+    auto updateStreamControls = [=] {
+        const bool streaming = mode->currentData().toString() == "stream";
+        streamBlocks->setEnabled(streaming);
+        streamReserve->setEnabled(streaming);
+        streamBudget->setEnabled(streaming);
+        streamNotice->setVisible(streaming);
+        quant->setEnabled(!streaming);
+    };
+    connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
+    updateStreamControls();
     auto *enableLm = new QCheckBox(&dialog);
     enableLm->setChecked(engine.value("init_llm").toBool());
     form.addRow(trKey("Enable LM"), enableLm);
@@ -745,6 +778,9 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-lm", lm->currentText());
     settings.setValue("ace-device", device->currentText());
     settings.setValue("ace-memory", mode->currentData().toString());
+    settings.setValue("ace-stream-blocks", streamBlocks->value());
+    settings.setValue("ace-stream-reserve", streamReserve->value());
+    settings.setValue("ace-stream-budget", streamBudget->value());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
     updateSummary();

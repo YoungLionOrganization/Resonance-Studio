@@ -166,5 +166,9 @@
   "Workspace": "Workspace",
   "Player": "Player",
   "Song idea mode requires a description, vocal generation and New music.": "Song idea mode requires a description, vocal generation and New music.",
-  "Experimental layer streaming": "Experimental layer streaming"
+  "Experimental layer streaming": "Experimental layer streaming",
+  "Maximum streamed blocks": "Maximum streamed blocks",
+  "Activation memory reserve": "Activation memory reserve",
+  "Streamed weight budget": "Streamed weight budget",
+  "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required.": "Experimental streaming uses unquantized eager DiT, CPU LM/VAE and synchronous transfers. CUDA validation required."
 }

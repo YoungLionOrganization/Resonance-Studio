@@ -215,7 +215,22 @@ def run_case(args, model, profile, directory):
                 streaming=streams, audio=audio, evidence_dir=str(directory))
 
 
+def gpu_probe(device):
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError("No CUDA GPU in this Python environment; actual test not run")
+    torch.cuda.set_device(torch.device(device))
+    return dict(torch=torch.__version__, cuda=torch.version.cuda,
+                gpu=torch.cuda.get_device_name(device),
+                compute_capability=torch.cuda.get_device_capability(device),
+                total_vram_bytes=torch.cuda.get_device_properties(device).total_memory,
+                tiny_cuda_parity=tiny_cuda_parity(device))
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--internal-gpu-probe":
+        print(json.dumps(gpu_probe(sys.argv[2])))
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ace-repo", type=Path, required=True)
     parser.add_argument("--models", nargs="+", help="Explicit DiT checkpoint names; default discovers all installed DiT directories")
@@ -251,19 +266,12 @@ def main():
         temp.replace(report_path)
     save()
     try:
-        import torch
-        if not torch.cuda.is_available():
-            raise RuntimeError("No CUDA GPU in this Python environment; actual test not run")
-        torch.cuda.set_device(torch.device(args.device))
-        report.update(torch=torch.__version__, cuda=torch.version.cuda,
-                      gpu=torch.cuda.get_device_name(args.device),
-                      compute_capability=torch.cuda.get_device_capability(args.device),
-                      total_vram_bytes=torch.cuda.get_device_properties(args.device).total_memory)
-        report["tiny_cuda_parity"] = tiny_cuda_parity(args.device)
-        # Worker starts with its own CUDA context; avoid holding our test allocations.
-        import gc
-        gc.collect()
-        torch.cuda.empty_cache()
+        # Isolate the CUDA parity probe; its context is gone before model inference.
+        probe = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--internal-gpu-probe", args.device],
+                               capture_output=True, text=True, timeout=120)
+        if probe.returncode:
+            raise RuntimeError(probe.stderr.strip() or "CUDA probe failed")
+        report.update(json.loads(probe.stdout))
         save()
         for model in models:
             for profile in dict.fromkeys(args.profiles):
