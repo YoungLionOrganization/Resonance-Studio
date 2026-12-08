@@ -18,21 +18,29 @@ jobs:
   native-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify and select triggering commit
+      - name: Fetch exact event commit (SHA-1 or SHA-256)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git rev-parse HEAD
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "::error::Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
           if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
-            echo "::error::Trigger commit ${GITHUB_SHA} is absent from the fetched repository ref ${GITHUB_REF}. Check repository/ref synchronization."
-            exit 1
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
           fi
+          unset auth GH_TOKEN
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
       - name: Install Qt development dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
       - name: Configure
@@ -44,21 +52,29 @@ jobs:
   backend-contract:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify and select triggering commit
+      - name: Fetch exact event commit (SHA-1 or SHA-256)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git rev-parse HEAD
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "::error::Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
           if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
-            echo "::error::Trigger commit ${GITHUB_SHA} is absent from the fetched repository ref ${GITHUB_REF}. Check repository/ref synchronization."
-            exit 1
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
           fi
+          unset auth GH_TOKEN
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse --show-object-format
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
