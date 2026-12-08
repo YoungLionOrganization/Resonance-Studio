@@ -17,6 +17,6 @@ The desktop application and its Python backend are being migrated incrementally.
 
 ## Development
 
-See [architecture](docs/architecture.md) and [contribution rules](AGENTS.md).
+See [architecture](docs/architecture.md), [GPU validation and experimental streaming](docs/gpu-validation.md), and [contribution rules](AGENTS.md).
 
 The first public release will be created only after explicit maintainer approval. Source commits on main do not constitute a release.
