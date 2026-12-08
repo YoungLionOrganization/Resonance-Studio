@@ -33,6 +33,8 @@ private:
     QMenu *menu(const QString &key);
     QDockWidget *dock(const QString &key, const QString &id, QWidget *body, Qt::DockWidgetArea area);
     QWidget *parameterPage(const QString &group);
+    void refreshModels();
+    void chooseRepository();
     void setupEditor();
     void setupDocks();
     void setupMenus();

@@ -42,6 +42,7 @@ Workspace::Workspace()
     setupEditor();
     setupDocks();
     setupMenus();
+    refreshModels();
     setTheme(settings.value("theme", "dark").toString());
     applyProject(QJsonDocument::fromJson(settings.value("draft").toByteArray()).object());
     restoreGeometry(settings.value("geometry").toByteArray());
@@ -226,6 +227,57 @@ void Workspace::setupDocks()
     logDock = dock("Engine log", "logDock", log, Qt::BottomDockWidgetArea);
 }
 
+void Workspace::chooseRepository()
+{
+    const auto current = settings.value("ace-repository", QDir::homePath() + "/AI/music/ACE-Step-1.5").toString();
+    const auto path = QFileDialog::getExistingDirectory(this, trKey("ACE-Step repository"), current);
+    if (path.isEmpty()) return;
+    if (!QFileInfo(QDir(path).filePath("checkpoints")).isDir()) {
+        QMessageBox::warning(this, windowTitle(), trKey("Backend or Python environment not found."));
+        return;
+    }
+    settings.setValue("ace-repository", path);
+    refreshModels();
+}
+
+void Workspace::refreshModels()
+{
+    auto *combo = qobject_cast<QComboBox *>(fields.value("model"));
+    if (!combo) return;
+    const auto selected = combo->currentData().toString();
+    const auto root = settings.value("ace-repository", QDir::homePath() + "/AI/music/ACE-Step-1.5").toString();
+    const QDir checkpoints(QDir(root).filePath("checkpoints"));
+    const QSignalBlocker blocker(combo);
+    combo->clear();
+    const auto add = [this, combo](const QString &label, const QString &value) {
+        combo->addItem(trKey(label), value);
+        combo->setItemData(combo->count()-1, label, Qt::UserRole + 1);
+    };
+    add("Default model", "");
+    for (const auto &name : checkpoints.entryList({"acestep-v15*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QDir model(checkpoints.filePath(name));
+        if (!QFileInfo(model.filePath("config.json")).isFile()) continue;
+        const auto weight = QFileInfo(model.filePath("model.safetensors"));
+        bool available = weight.isFile() && weight.size() > 0;
+        if (!available) {
+            const auto index = QJsonDocument::fromJson(readFile(model.filePath("model.safetensors.index.json"))).object();
+            const auto map = index.value("weight_map").toObject();
+            available = !map.isEmpty();
+            for (auto it = map.constBegin(); it != map.constEnd() && available; ++it) {
+                const auto shard = it.value().toString();
+                const auto file = QFileInfo(model.filePath(shard));
+                available = !shard.isEmpty() && QFileInfo(shard).fileName() == shard &&
+                            file.isFile() && file.size() > 0;
+            }
+        }
+        if (available) add(name, name);
+    }
+    // Preserve a project model identifier even if its checkpoint is absent.
+    // The inference backend will validate availability before executing a job.
+    if (!selected.isEmpty() && combo->findData(selected) < 0) add(selected, selected);
+    combo->setCurrentIndex(qMax(0, combo->findData(selected)));
+}
+
 void Workspace::resetLayout()
 {
     for (auto *item : {libraryDock, queueDock, trackDock, advancedDock}) {
@@ -261,6 +313,9 @@ void Workspace::setupMenus()
     generate->setEnabled(false);
     bind("Backend or Python environment not found.", [generate](const QString &s) { generate->setToolTip(s); });
     generation->addAction(generate);
+    auto *engine = menu("Engine");
+    engine->addAction(action("ACE-Step repository", [this] { chooseRepository(); }));
+    engine->addAction(action("Refresh models", [this] { refreshModels(); }));
     auto *view = menu("View");
     auto *bar = addToolBar("Workspace");
     bar->setObjectName("workspaceToolbar");
@@ -340,7 +395,12 @@ void Workspace::applyProject(const QJsonObject &value)
         auto data = value.value(key);
         if (data.isUndefined()) data = spec.value("default");
         if (auto *combo = qobject_cast<QComboBox *>(widget)) {
-            const auto index = combo->findData(data.toString());
+            auto index = combo->findData(data.toString());
+            if (key == "model" && index < 0 && !data.toString().isEmpty()) {
+                combo->addItem(data.toString(), data.toString());
+                combo->setItemData(combo->count()-1, data.toString(), Qt::UserRole + 1);
+                index = combo->count()-1;
+            }
             const auto fallback = combo->findData(spec.value("default").toString());
             combo->setCurrentIndex(index >= 0 ? index : qMax(0, fallback));
         } else if (auto *spin = qobject_cast<QSpinBox *>(widget)) spin->setValue(data.toInt(spec.value("default").toInt()));
@@ -400,6 +460,7 @@ bool Workspace::smokeTest()
     auto snapshot = project();
     snapshot.insert("bpm", 122);
     snapshot.insert("vocal_language", "it");
+    snapshot.insert("model", "acestep-v15-sft");
     applyProject(snapshot);
     for (const auto &code : {"tr", "az", "en"}) {
         setLanguage(QString::fromLatin1(code));
