@@ -47,6 +47,9 @@ private:
     QDockWidget *dock(const QString &key, const QString &id, QWidget *body, Qt::DockWidgetArea area);
     QWidget *parameterPage(const QString &group);
     void refreshModels();
+    void showModelManager();
+    void applyModelDefaults();
+    void updateModelTooltip();
     void chooseRepository();
     void setupEditor();
     void updateSummary();

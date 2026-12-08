@@ -2,6 +2,7 @@
 #include "audio_library.h"
 #include "audio_player.h"
 #include "hardware_monitor.h"
+#include "model_catalog.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -50,6 +51,11 @@ Workspace::Workspace()
     setupEditor();
     setupDocks();
     setupMenus();
+    if (auto *model=qobject_cast<QComboBox *>(fields.value("model")))
+        connect(model,qOverload<int>(&QComboBox::activated),this,[this]{
+            updateModelTooltip();
+            if(settings.value("auto-model-defaults",true).toBool())applyModelDefaults();
+        });
     setupWorker();
     setupLibrary();
     setupHardwareMonitor();
@@ -435,29 +441,94 @@ void Workspace::refreshModels()
         combo->setItemData(combo->count()-1, label, Qt::UserRole + 1);
     };
     add("Default model", "");
-    for (const auto &name : checkpoints.entryList({"acestep-v15*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-        const QDir model(checkpoints.filePath(name));
-        if (!QFileInfo(model.filePath("config.json")).isFile()) continue;
-        const auto weight = QFileInfo(model.filePath("model.safetensors"));
-        bool available = weight.isFile() && weight.size() > 0;
-        if (!available) {
-            const auto index = QJsonDocument::fromJson(readFile(model.filePath("model.safetensors.index.json"))).object();
-            const auto map = index.value("weight_map").toObject();
-            available = !map.isEmpty();
-            for (auto it = map.constBegin(); it != map.constEnd() && available; ++it) {
-                const auto shard = it.value().toString();
-                const auto file = QFileInfo(model.filePath(shard));
-                available = !shard.isEmpty() && QFileInfo(shard).fileName() == shard &&
-                            file.isFile() && file.size() > 0;
-            }
-        }
-        if (available) add(name, name);
-    }
+    for (const auto &model : scanModels(checkpoints.absolutePath()))
+        if (model.family=="DiT" && model.complete) add(model.id, model.id);
     // Preserve a project model identifier even if its checkpoint is absent.
     // The inference backend will validate availability before executing a job.
     if (!selected.isEmpty() && combo->findData(selected) < 0) add(selected, selected);
     combo->setCurrentIndex(qMax(0, combo->findData(selected)));
     updateSummary();
+}
+
+void Workspace::updateModelTooltip()
+{
+    auto *combo=qobject_cast<QComboBox *>(fields.value("model"));
+    if(!combo)return;
+    const auto id=combo->currentData().toString();
+    const auto m=modelDefaults(id.isEmpty()?engineSettings().value("config").toString():id);
+    combo->setToolTip(m.known?QString("%1 · %2 · %3: %4 · CFG: %5 · Shift: %6")
+        .arg(m.id,m.nominal,trKey("Steps")).arg(m.steps).arg(m.cfg).arg(m.shift):m.id);
+}
+void Workspace::applyModelDefaults()
+{
+    auto *combo=qobject_cast<QComboBox *>(fields.value("model"));
+    if(!combo)return;
+    const auto id=combo->currentData().toString();
+    const auto m=modelDefaults(id.isEmpty()?engineSettings().value("config").toString():id);
+    if(!m.known||m.family!="DiT")return;
+    auto snapshot=project();
+    snapshot.insert("inference_steps",m.steps);snapshot.insert("guidance_scale",m.cfg);
+    snapshot.insert("shift",m.shift);snapshot.insert("use_adg",false);
+    snapshot.insert("cfg_interval_start",0);snapshot.insert("cfg_interval_end",1);
+    snapshot.insert("timesteps","");
+    applyProject(snapshot);updateModelTooltip();
+}
+void Workspace::showModelManager()
+{
+    const auto models=scanModels(QDir(engineSettings().value("repo").toString()).filePath("checkpoints"));
+    QDialog dialog(this);dialog.setWindowTitle(trKey("Model manager"));dialog.resize(960,580);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *search=new QLineEdit;search->setPlaceholderText(trKey("Search models"));layout->addWidget(search);
+    auto *table=makeTable(6);table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setHorizontalHeaderLabels({trKey("Model"),trKey("Type"),trKey("Parameters"),trKey("Status"),trKey("Weights"),trKey("Steps")});
+    for(int i=1;i<6;++i)table->horizontalHeader()->setSectionResizeMode(i,QHeaderView::ResizeToContents);
+    layout->addWidget(table,2);
+    auto *details=new QPlainTextEdit;details->setReadOnly(true);layout->addWidget(details,1);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText(trKey("Close"));
+    auto *select=buttons->addButton(trKey("Use selected model"),QDialogButtonBox::ActionRole);
+    select->setEnabled(false);layout->addWidget(buttons);
+    const auto selected=[&]()->int{auto *item=table->item(table->currentRow(),0);return item?item->data(Qt::UserRole).toInt():-1;};
+    const auto fill=[&]{
+        table->setRowCount(0);
+        for(int i=0;i<models.size();++i){
+            const auto &m=models[i];if(!m.id.contains(search->text(),Qt::CaseInsensitive))continue;
+            const int row=table->rowCount();table->insertRow(row);
+            auto *item=new QTableWidgetItem(m.id);item->setData(Qt::UserRole,i);table->setItem(row,0,item);
+            const QStringList cells{m.family,m.nominal.isEmpty()?QString("—"):m.nominal,
+                trKey(m.complete?"Structurally valid":m.installed?"Incomplete checkpoint":"Not installed"),
+                m.complete?QString::number(m.bytes/1073741824.0,'f',2)+" GiB":QString("—"),
+                m.steps?QString::number(m.steps):QString("—")};
+            for(int j=0;j<cells.size();++j)table->setItem(row,j+1,new QTableWidgetItem(cells[j]));
+        }
+        if(table->rowCount())table->selectRow(0);else{details->clear();select->setEnabled(false);}
+    };
+    connect(table,&QTableWidget::itemSelectionChanged,&dialog,[&]{
+        int i=selected();if(i<0||i>=models.size()){details->clear();select->setEnabled(false);return;}
+        const auto &m=models[i];select->setEnabled(m.complete);
+        QStringList lines{m.id,trKey("Parameters")+": "+(m.nominal.isEmpty()?QString("—"):m.nominal)};
+        if(m.complete)lines<<trKey("Stored tensor elements")+": "+QString::number(m.elements)
+            <<trKey("Tensor count")+": "+QString::number(m.tensors)<<trKey("Weight dtype")+": "+m.dtypes.join(", ");
+        if(m.known&&m.family=="DiT"){
+            lines<<trKey("Recommended starting settings")+QString(": %1=%2, CFG=%3, Shift=%4, ODE").arg(trKey("Steps")).arg(m.steps).arg(m.cfg).arg(m.shift);
+            lines<<trKey("Supported tasks")+": text2music, cover, repaint"+(m.base?QString(", extract, lego, complete"):QString{});
+        }else if(m.family=="LM")lines<<trKey("Recommended starting settings")+": Temperature 0.85, LM CFG 2.5, Top K 0, Top P 0.9";
+        for(const auto *key:{"model_type","hidden_size","num_hidden_layers","num_attention_heads","intermediate_size"})
+            if(m.config.contains(key))lines<<QString(key)+": "+m.config.value(key).toVariant().toString();
+        lines<<trKey("Structural validation is not a checksum or a GPU compatibility test.");
+        details->setPlainText(lines.join('\n'));
+    });
+    connect(search,&QLineEdit::textChanged,&dialog,fill);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(select,&QPushButton::clicked,&dialog,[&]{
+        const int i=selected();if(i<0||!models[i].complete)return;
+        const auto &m=models[i];
+        if(m.family=="LM")settings.setValue("ace-lm",m.id);
+        else{auto snapshot=project();snapshot.insert("model",m.id);applyProject(snapshot);
+            if(settings.value("auto-model-defaults",true).toBool())applyModelDefaults();}
+        updateSummary();updateModelTooltip();dialog.accept();
+    });
+    fill();dialog.exec();
 }
 
 void Workspace::resetLayout()
@@ -505,6 +576,8 @@ void Workspace::setupMenus()
     auto *engine = menu("Engine");
     engine->addAction(action("ACE-Step repository", [this] { chooseRepository(); }));
     engine->addAction(action("Refresh models", [this] { refreshModels(); }));
+    engine->addAction(action("Model manager", [this] { showModelManager(); }));
+    engine->addAction(action("Apply model defaults", [this] { applyModelDefaults(); }));
     engine->addAction(action("Engine settings", [this] { chooseEngineSettings(); }));
     engine->addAction(action("Unload model", [this] {
         if (!active.isEmpty()) {
