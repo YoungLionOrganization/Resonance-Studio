@@ -321,8 +321,11 @@ class Runtime:
             raise RuntimeError('Long generation exceeds the recommended LM duration for this VRAM class. Use direct DiT or shorten the track.')
         recovery_key = recovery_signature(settings, request)
         stages = ['safe'] if settings.get('memory_mode') == 'safe' else ['initial']
-        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') == 'stream' and int(settings.get('stream_max_blocks', 4)) > 1:
-            stages.append('stream_single')
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') == 'stream':
+            if int(settings.get('stream_max_blocks', 4)) > 1:
+                stages.append('stream_single')
+            if lm_required and not initial['lm_cpu']:
+                stages.append('stream_cpu_lm')
         if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') != 'stream':
             if not initial['offload_dit'] or not initial['offload']:
                 stages.append('offload')
@@ -338,7 +341,7 @@ class Runtime:
             profile = memory_profile(settings, free, total, stage == 'safe', duration=duration, lm_required=lm_required)
             if stage == 'offload':
                 profile.update(offload=True, offload_dit=True, serial=True, backend='pt')
-            if stage == 'stream_single':
+            if stage in ('stream_single', 'stream_cpu_lm'):
                 profile['stream_max_blocks'] = 1
             profile = adapt_profile(profile, work, memory, free, total, stage)
             available = ram_available()
@@ -347,14 +350,19 @@ class Runtime:
                 available = ram_available()
                 if available is not None and available < 1.5:
                     raise RuntimeError('Critical system RAM pressure; inference not started')
-            if available is not None and available < ram_required(work, profile):
+            estimate = ram_required(work, profile)
+            if profile.get('streaming') and available is not None and available < estimate and self.key is not None:
+                self.unload()
+                available = ram_available()
+            self.emit('memory_plan', stage=stage, available_ram_gib=available,
+                      estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
+                      swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
+                      lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
+                      streaming=bool(profile.get('streaming')), workload=work)
+            if available is not None and available < estimate:
                 self.warn('Host RAM estimate exceeds current available RAM')
                 if profile.get('streaming'):
-                    if self.key is not None:
-                        self.unload()
-                        available = ram_available()
-                    if available is not None and available < ram_required(work, profile):
-                        raise RuntimeError('Insufficient available host RAM for streaming CPU weights; close applications or use a smaller model')
+                    raise RuntimeError(f'Insufficient available host RAM for streaming CPU weights: {available:.2f} GiB available, {estimate:.2f} GiB estimated; close applications or use a smaller model')
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'

@@ -65,6 +65,12 @@ def workload(settings, raw, lm_required, need_dit=True):
                 task=raw.get('task_type', 'text2music'), need_dit=need_dit)
 
 
+def lm_cuda_budget(work):
+    """BF16 checkpoint bytes plus conservative activation/KV/allocator headroom."""
+    duration = work.get('duration') or 180
+    return work['lm_gib'] + 1.5 + min(max(duration, 0), 600)/300
+
+
 def adapt_profile(profile, work, memory, free, total, stage='initial'):
     """Estimate headroom, not a promise of fit. Respect manual first attempt."""
     p = dict(profile, vae_chunk=None)
@@ -78,7 +84,7 @@ def adapt_profile(profile, work, memory, free, total, stage='initial'):
         # Let ACE move the LM to CUDA only for its stage when its weights
         # and estimated KV/activation headroom fit. Otherwise CPU LM.
         p.update(backend='pt', serial=True, offload=True, offload_dit=True)
-        lm_budget = work['lm_gib'] + 1.5 + min(duration,600)/300
+        lm_budget = lm_cuda_budget(work)
         if free < lm_budget or stage in ('cpu_lm','safe'):
             p['lm_cpu'] = True
     if stage == 'cpu_lm':
@@ -91,6 +97,13 @@ def adapt_profile(profile, work, memory, free, total, stage='initial'):
         p['vae_chunk'] = 128 if free < 4 or stage in ('tiled','cpu_lm','safe') else 256
     if stage == 'safe':
         p.update(vae_cpu=True, lm_cpu=True)
+    if p.get('streaming'):
+        # A CPU-only ACE LM defaults to FP32. Prefer ACE's existing CUDA
+        # BF16 component-offload path when the LM itself fits with headroom.
+        # The decoder weights are CPU-resident while LM inference runs.
+        p.update(offload=True, offload_dit=True, serial=True, backend='pt', vae_cpu=True)
+        p['lm_cpu'] = (not work['lm_gib'] or free < lm_cuda_budget(work)
+                       or stage in ('stream_cpu_lm', 'safe'))
     return p
 
 

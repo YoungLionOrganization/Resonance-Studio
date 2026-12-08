@@ -62,3 +62,24 @@ def test_critical_pressure():
     assert not critical_pressure({'ram_free': .5, 'swap_free': 5})
     assert not critical_pressure({'ram_free': 2, 'swap_free': 0})
     assert not critical_pressure({'ram_free': .5, 'swap_free': None})
+
+def test_streaming_uses_cuda_offloaded_lm_when_it_fits(tmp_path):
+    settings = dict(repo=str(tmp_path), config='acestep-v15-base', lm='acestep-5Hz-lm-1.7B')
+    work = workload(settings, dict(audio_duration=15), True)
+    p = profile(memory_mode='stream', streaming=True, lm_cpu=True, quantization=None)
+    selected = adapt_profile(p, work, {'ram_free': 12}, 6.5, 7.58)
+    assert not selected['lm_cpu']
+    assert selected['offload'] and selected['offload_dit'] and selected['vae_cpu']
+    fallback = adapt_profile(p, work, {'ram_free': 12}, 4.0, 7.58)
+    assert fallback['lm_cpu']
+    retry = adapt_profile(p, work, {'ram_free': 12}, 6.5, 7.58, 'stream_cpu_lm')
+    assert retry['lm_cpu']
+    assert abs(ram_required(work, fallback) - ram_required(work, selected) - work['lm_gib']) < 1e-6
+
+
+def test_streaming_direct_dit_unchanged(tmp_path):
+    settings = dict(repo=str(tmp_path), config='acestep-v15-turbo', lm='acestep-5Hz-lm-1.7B')
+    work = workload(settings, dict(audio_duration=15), False)
+    selected = adapt_profile(profile(memory_mode='stream', streaming=True, quantization=None), work, {}, 6.5, 7.58)
+    assert selected['lm_cpu'] and selected['vae_cpu']
+    assert selected['offload_dit'] and selected['serial']
