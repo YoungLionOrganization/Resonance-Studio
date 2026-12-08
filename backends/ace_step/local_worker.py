@@ -1,0 +1,449 @@
+"""Local ACE-Step inference over newline-delimited JSON; no server."""
+import gc
+import inspect
+import importlib
+import json
+import os
+from pathlib import Path
+import sys
+import traceback
+import time
+
+if __package__:
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+else:
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+
+if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
+PARAM_NAMES = {
+    'prompt': 'caption', 'audio_duration': 'duration', 'key_scale': 'keyscale',
+    'time_signature': 'timesignature', 'audio_code_string': 'audio_codes',
+    'constrained_decoding': 'use_constrained_decoding',
+}
+CONFIG_KEYS = {'batch_size', 'audio_format', 'allow_lm_batch', 'use_random_seed', 'constrained_decoding_debug', 'lm_batch_chunk_size'}
+SPECIAL_KEYS = {'model', 'sample_mode', 'sample_query', 'use_format', 'lm_repetition_penalty'}
+
+
+def split_params(raw, project):
+    params, config = {}, {}
+    for key, value in raw.items():
+        if key in SPECIAL_KEYS:
+            continue
+        if key in CONFIG_KEYS:
+            config[key] = value
+        else:
+            params[PARAM_NAMES.get(key, key)] = value
+    if 'timesteps' in params and isinstance(params['timesteps'], str):
+        params['timesteps'] = [float(x) for x in params['timesteps'].split(',')]
+    params['instrumental'] = bool(project.get('instrumental'))
+    if params['instrumental']:
+        params['lyrics'] = '[Instrumental]'
+    if project.get('source'):
+        params['src_audio'] = str(Path(project['source']).expanduser().resolve())
+    if project.get('reference'):
+        params['reference_audio'] = str(Path(project['reference']).expanduser().resolve())
+    if not config.get('use_random_seed', True):
+        config['seeds'] = [params['seed'] + i for i in range(config.get('batch_size', 1))]
+    return params, config
+
+
+def supported_call(fn, kwargs, warn, required=()):
+    sig = inspect.signature(fn)
+    if any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values()):
+        return fn(**kwargs)
+    omitted = set(kwargs) - set(sig.parameters)
+    if omitted & set(required):
+        raise RuntimeError('Unsupported required ACE parameters: ' + ', '.join(sorted(omitted & set(required))))
+    if omitted:
+        warn('Unsupported optional ACE parameters: ' + ', '.join(sorted(omitted)))
+    return fn(**{k: v for k, v in kwargs.items() if k in sig.parameters})
+
+
+def checked(result):
+    if not result.success:
+        raise RuntimeError(str(getattr(result, 'error', None) or getattr(result, 'status_message', None) or 'ACE operation failed'))
+    return result
+
+
+def init_checked(result, kind):
+    if isinstance(result, tuple) and len(result) >= 2:
+        if not result[1]:
+            raise RuntimeError(f'{kind}: {result[0]}')
+    elif result is False:
+        raise RuntimeError(f'{kind} initialization failed')
+
+
+def sample_dict(result):
+    return {k: getattr(result, k, None) for k in ('caption', 'lyrics', 'bpm', 'duration', 'keyscale', 'timesignature', 'language', 'instrumental')}
+
+
+def sample_params(raw):
+    return dict(temperature=raw.get('lm_temperature', .85), top_k=raw.get('lm_top_k') or None, top_p=raw.get('lm_top_p', .9), repetition_penalty=raw.get('lm_repetition_penalty', 1.), use_constrained_decoding=raw.get('constrained_decoding', True), constrained_decoding_debug=raw.get('constrained_decoding_debug', False))
+
+
+def needs_lm(op, raw):
+    if op in ('sample', 'format') or raw.get('sample_mode') or raw.get('use_format'):
+        return True
+    if raw.get('task_type') in ('cover', 'repaint', 'extract'):
+        return False
+    return any(raw.get(k, True) for k in ('thinking', 'use_cot_metas', 'use_cot_caption', 'use_cot_language'))
+
+
+def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_required=False):
+    p = dict(settings)
+    mode = p.get('memory_mode', 'auto')
+    cuda = p['device'].startswith('cuda')
+    auto = mode != 'manual' and cuda
+    constrained = total < 12 or free < 9
+    safe = cuda and (mode == 'safe' or recovery)
+    if auto or safe:
+        p.update(offload=total < 20 or free < 16 or safe, offload_dit=constrained or safe)
+        if constrained or safe:
+            p['backend'] = 'pt'
+        if (mode in ('auto', 'gpu') and not safe and total >= 7.5 and free >= 6.5
+                and p.get('quantization', 'auto') != 'off'
+                and (duration is not None and 0 < duration <= (300 if mode == 'gpu' else 180) and not lm_required
+                     or mode == 'gpu' and duration is None and not lm_required)):
+            p.update(offload_dit=False, offload=True)
+    quant = p.get('quantization', 'auto')
+    p['quantization'] = 'int8_weight_only' if cuda and (quant == 'int8' or (quant == 'auto' and (total < 20 or free < 16))) else None
+    p.update(serial=safe or (auto and constrained), vae_cpu=safe, lm_cpu=safe)
+    return p
+
+
+def recovery_signature(settings, request):
+    raw = request.get('params', {})
+    fields = ('model', 'audio_duration', 'inference_steps', 'batch_size', 'task_type',
+              'thinking', 'use_cot_metas', 'use_cot_caption', 'use_cot_language',
+              'sample_mode', 'use_format', 'guidance_scale', 'use_adg', 'timesteps')
+    return json.dumps([settings, request['op'], {k: raw.get(k) for k in fields}], sort_keys=True)
+
+
+def variation_configs(config, serial):
+    if not serial:
+        return [config]
+    result = []
+    for i in range(config.get('batch_size', 1)):
+        c = dict(config, batch_size=1, allow_lm_batch=False)
+        if config.get('seeds'):
+            c['seeds'] = [config['seeds'][i]]
+        result.append(c)
+    return result
+
+
+def is_oom(exc):
+    message = str(exc).lower()
+    return isinstance(exc, MemoryError) or any(x in message for x in ('out of memory', 'outofmemory', 'cublas_status_alloc_failed', 'cuda_error_out_of_memory', 'cannot allocate memory', "can't allocate memory", 'defaultcpuallocator'))
+
+
+def ram_available():
+    return system_memory(include_cpu=False)['ram_free']
+
+
+class Runtime:
+    def __init__(self, emit):
+        self.emit = emit
+        self.dit = self.lm = self.key = None
+        self.original_vae_cpu = os.environ.get('ACESTEP_VAE_ON_CPU')
+        self.recovery_profiles = {}
+        self.probed_devices = set()
+
+    def status(self, message):
+        self.emit('status', message=str(message))
+
+    def warn(self, message):
+        self.emit('log', message=str(message))
+
+    def unload(self):
+        self.key = None
+        lm, self.lm = self.lm, None
+        self.dit = None
+        if lm is not None and callable(getattr(lm, 'unload', None)):
+            try:
+                lm.unload()
+            except Exception as exc:
+                self.warn(f'LM cleanup: {exc}')
+        del lm
+        gc.collect()
+        torch = sys.modules.get('torch')
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def probe_cuda(self, settings):
+        import torch
+        device = settings['device']
+        if device in self.probed_devices:
+            return
+        try:
+            a = torch.ones((128, 128), device=device, dtype=torch.bfloat16)
+            b = a @ a
+            torch.cuda.synchronize(device)
+            if float(b[0, 0].item()) != 128.0:
+                raise RuntimeError('Incorrect CUDA matmul result')
+            capability = torch.cuda.get_device_capability(device)
+            self.warn(f'CUDA BF16 kernel verified | SM {capability[0]}.{capability[1]} | {device}')
+            self.probed_devices.add(device)
+        except Exception as exc:
+            raise RuntimeError(f'CUDA kernel test failed: {exc}. Check compatible PyTorch/CUDA; no silent CPU fallback.') from exc
+
+    def hardware(self, settings):
+        device = settings['device']
+        if device == 'auto' or device.startswith('cuda'):
+            import torch
+            if torch.cuda.is_available():
+                settings['device'] = 'cuda' if device == 'auto' else device
+                torch.cuda.set_device(settings['device'] if settings['device'] != 'cuda' else 0)
+                self.probe_cuda(settings)
+                free, total = torch.cuda.mem_get_info(settings['device'])
+                reserved = torch.cuda.memory_reserved(settings['device'])
+                self.warn(f"GPU: {torch.cuda.get_device_name(settings['device'])} | free {free/1024**3:.2f}/{total/1024**3:.2f} GiB | torch {torch.__version__}, CUDA {torch.version.cuda}")
+                return min(free + reserved, total)/1024**3, total/1024**3
+            if device.startswith('cuda'):
+                raise RuntimeError('CUDA is unavailable; check the ACE Python environment. No CPU fallback.')
+            settings['device'] = 'cpu'
+        return 0, 0
+
+    def load(self, settings, model, need_dit=True):
+        repo = Path(settings['repo']).expanduser().resolve()
+        checkpoints = repo / 'checkpoints'
+        model = model or settings['config']
+        for name in ([model] if need_dit else []) + ([settings['lm']] if settings['init_llm'] else []):
+            if not name or Path(name).name != name or not (checkpoints / name).is_dir():
+                raise RuntimeError(f'Local checkpoint not found: {checkpoints / name}')
+        key = (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
+               settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
+               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'))
+        if self.key == key:
+            return
+        self.unload()
+        from acestep.handler import AceStepHandler
+        from acestep.llm_inference import LLMHandler
+        try:
+            if need_dit:
+                self.status('Loading DiT: ' + model)
+                self.dit = AceStepHandler()
+                quant = settings['quantization']
+                if quant:
+                    try:
+                        importlib.import_module('torchao')
+                    except Exception as exc:
+                        self.warn(f'INT8 unavailable: {exc}. Using offload.')
+                        quant = None
+                if settings.get('memory_mode') in ('gpu', 'auto') and not quant and settings.get('quantization') and not settings['offload_dit']:
+                    settings['offload_dit'] = True
+                opts = dict(project_root=str(repo), config_path=model, device='cuda' if settings['device'].startswith('cuda') else settings['device'],
+                            offload_to_cpu=settings['offload'], offload_dit_to_cpu=settings['offload_dit'],
+                            use_flash_attention=settings['flash'], quantization=quant, compile_model=bool(quant))
+                init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
+                chunk = settings.get('vae_chunk')
+                if chunk:
+                    applied = cap_vae_chunks(self.dit, chunk)
+                    self.warn(f'VAE chunk {chunk}: {", ".join(applied)}' if applied else 'Native VAE chunk policy retained')
+                actual = str(getattr(self.dit, 'device', settings['device']))
+                if settings['device'].startswith('cuda') and not actual.startswith('cuda'):
+                    raise RuntimeError(f'ACE selected {actual} instead of CUDA')
+                self.warn(f"DiT: device={actual}, quantization={getattr(self.dit, 'quantization', quant)}, offload={settings['offload_dit']}")
+                model_obj = getattr(self.dit, 'model', None)
+                if model_obj is not None and hasattr(model_obj, 'parameters'):
+                    parameter = next(iter(model_obj.parameters()), None)
+                    if parameter is not None:
+                        self.warn(f'DiT idle weights: {parameter.device}, {parameter.dtype}')
+                        if settings['device'].startswith('cuda') and not settings['offload_dit'] and parameter.device.type != 'cuda':
+                            raise RuntimeError('DiT GPU residency was not verified')
+            self.lm = LLMHandler()
+            if settings['init_llm']:
+                self.status('Loading 5Hz LM: ' + settings['lm'])
+                opts = dict(checkpoint_dir=str(checkpoints), lm_model_path=settings['lm'], backend=settings['backend'],
+                            device='cpu' if settings['lm_cpu'] else ('cuda' if settings['device'].startswith('cuda') else settings['device']),
+                            offload_to_cpu=settings['offload'] and not settings['lm_cpu'])
+                init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
+            self.key = key
+            self.status('Models ready')
+        except BaseException:
+            self.unload()
+            raise
+
+    def handle(self, request):
+        op = request['op']
+        if op == 'unload':
+            self.unload()
+            return {}
+        if op not in ('generate', 'sample', 'format', 'load', 'diagnose'):
+            raise ValueError('Unknown operation')
+        settings = dict(request['engine'])
+        repo = str(Path(settings['repo']).expanduser().resolve())
+        if not (Path(repo) / 'acestep').is_dir():
+            raise ValueError('ACE-Step source directory not found')
+        if repo not in sys.path:
+            sys.path.insert(0, repo)
+        free, total = self.hardware(settings)
+        raw = request.get('params', {})
+        duration = raw.get('audio_duration')
+        lm_required = settings['init_llm'] and (op == 'load' or needs_lm('generate' if op == 'diagnose' and raw else op, raw))
+        memory = system_memory()
+        work = workload(settings, raw, lm_required, op not in ('sample', 'format'))
+        initial = adapt_profile(memory_profile(settings, free, total, duration=duration, lm_required=lm_required), work, memory, free, total)
+        estimate = ram_required(work, initial)
+        self.warn(f"Hardware: {memory['cpu']} | RAM free {memory['ram_free']} GiB | swap free {memory['swap_free']} GiB")
+        self.warn(f"Workload: {work['model']} ({work['dit_gib']} GiB) | LM {work['lm']} ({work['lm_gib']} GiB) | estimated host RAM {estimate:.1f} GiB")
+        if op == 'diagnose':
+            return dict(device=settings['device'], free_gib=round(free, 2), total_gib=round(total, 2),
+                        kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2))
+        cuda = settings['device'].startswith('cuda')
+        if op == 'generate' and cuda and 0 < total <= 12 and lm_required and duration and duration > 480:
+            raise RuntimeError('Long generation exceeds the recommended LM duration for this VRAM class. Use direct DiT or shorten the track.')
+        recovery_key = recovery_signature(settings, request)
+        stages = ['safe'] if settings.get('memory_mode') == 'safe' else ['initial']
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True):
+            if not initial['offload_dit'] or not initial['offload']:
+                stages.append('offload')
+            if initial.get('vae_chunk') and initial['vae_chunk'] > 128:
+                stages.append('tiled')
+            if work['large_lm'] and not initial['lm_cpu']:
+                stages.append('cpu_lm')
+            stages.append('safe')
+        remembered = self.recovery_profiles.get(recovery_key)
+        if settings.get('memory_mode', 'auto') in ('auto', 'gpu') and remembered and remembered[0] in stages and abs(free-remembered[1]) < 1.0:
+            stages = stages[stages.index(remembered[0]):]
+        for index, stage in enumerate(stages):
+            profile = memory_profile(settings, free, total, stage == 'safe', duration=duration, lm_required=lm_required)
+            if stage == 'offload':
+                profile.update(offload=True, offload_dit=True, serial=True, backend='pt')
+            profile = adapt_profile(profile, work, memory, free, total, stage)
+            available = ram_available()
+            if available is not None and available < 1.5:
+                self.unload()
+                available = ram_available()
+                if available is not None and available < 1.5:
+                    raise RuntimeError('Critical system RAM pressure; inference not started')
+            if available is not None and available < ram_required(work, profile):
+                self.warn('Host RAM estimate exceeds current available RAM')
+            self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
+            if profile['vae_cpu']:
+                os.environ['ACESTEP_VAE_ON_CPU'] = '1'
+            elif self.original_vae_cpu is None:
+                os.environ.pop('ACESTEP_VAE_ON_CPU', None)
+            else:
+                os.environ['ACESTEP_VAE_ON_CPU'] = self.original_vae_cpu
+            try:
+                result = self.execute(request, profile, index)
+            except Exception as exc:
+                if not is_oom(exc):
+                    raise
+                message = str(exc)
+                exc.__traceback__ = None
+            else:
+                if stage != 'initial' and settings.get('memory_mode', 'auto') in ('auto', 'gpu'):
+                    if len(self.recovery_profiles) >= 32:
+                        self.recovery_profiles.pop(next(iter(self.recovery_profiles)))
+                    self.recovery_profiles[recovery_key] = (stage, free)
+                if (available := ram_available()) is not None and available < 2:
+                    self.unload()
+                return result
+            self.unload()
+            remaining = ram_available()
+            if index == len(stages)-1 or (remaining is not None and remaining < 1):
+                raise RuntimeError(f'Out of memory: {message}')
+            self.status('OOM: retrying with a lower-memory profile')
+            self.warn(f'OOM: {message} | retry: {stages[index+1]}')
+        raise RuntimeError('No inference profile succeeded')
+
+    def execute(self, request, settings, attempt=0):
+        raw = request.get('params', {})
+        project = request.get('project', {})
+        op = request['op']
+        model = raw.get('model') or settings['config']
+        if op == 'generate' and raw.get('task_type') in ('lego', 'extract', 'complete'):
+            if 'base' not in model.lower():
+                raise RuntimeError('This operation requires a Base checkpoint')
+            if not raw.get('instruction'):
+                raise RuntimeError('An instrument instruction is required')
+        if not settings['init_llm'] and (op in ('sample', 'format') or raw.get('sample_mode') or raw.get('use_format') or raw.get('thinking')):
+            raise RuntimeError('Enable the LM or disable LM planning')
+        settings = dict(settings, init_llm=settings['init_llm'] and (op == 'load' or needs_lm(op, raw)))
+        self.load(settings, model, need_dit=op not in ('sample', 'format'))
+        if op == 'load':
+            return {'model': model}
+        from acestep.inference import GenerationParams, GenerationConfig, generate_music, create_sample, format_sample
+        if op in ('sample', 'format') or raw.get('sample_mode') or raw.get('use_format'):
+            opts = sample_params(raw)
+            if op == 'sample' or raw.get('sample_mode'):
+                query = raw.get('sample_query') or raw.get('prompt') or 'An original expressive song'
+                sample = checked(supported_call(create_sample, dict(llm_handler=self.lm, query=query, instrumental=project.get('instrumental', False), vocal_language=raw.get('vocal_language'), **opts), self.warn))
+            else:
+                sample = checked(supported_call(format_sample, dict(llm_handler=self.lm, caption=raw.get('prompt', ''), lyrics='[Instrumental]' if project.get('instrumental') else raw.get('lyrics', ''), **opts), self.warn))
+            data = sample_dict(sample)
+            if op != 'generate':
+                return data
+            raw = dict(raw)
+            for key, field in [('caption','prompt'), ('lyrics','lyrics'), ('bpm','bpm'), ('duration','audio_duration'), ('keyscale','key_scale'), ('timesignature','time_signature'), ('language','vocal_language')]:
+                if data.get(key) is not None and (key in ('caption', 'lyrics') or not raw.get(field)):
+                    raw[field] = data[key]
+        params, config = split_params(raw, project)
+        if not settings['init_llm']:
+            params.update(thinking=False, use_cot_caption=False, use_cot_language=False, use_cot_metas=False)
+        if raw.get('lm_repetition_penalty', 1.) != 1. and not (raw.get('sample_mode') or raw.get('use_format')):
+            self.warn('LM repetition penalty only applies to draft/format operations')
+        p = supported_call(GenerationParams, params, self.warn, ('caption','lyrics','task_type','src_audio','reference_audio','duration','timesteps','instrumental'))
+        job_id = request['id']
+        if not isinstance(job_id, str) or not job_id or Path(job_id).name != job_id or job_id in ('.', '..'):
+            raise ValueError('Invalid job identifier')
+        out = Path(request['output']).expanduser().resolve() / job_id
+        batches = variation_configs(config, settings['serial'])
+        audios = []
+        for i, batch in enumerate(batches):
+            folder = out / f'attempt-{attempt+1:02d}-variant-{i+1:02d}'
+            folder.mkdir(parents=True, exist_ok=True)
+            if batch.get('seeds'):
+                p = supported_call(GenerationParams, dict(params, seed=batch['seeds'][0]), self.warn, ('caption', 'lyrics'))
+            c = supported_call(GenerationConfig, batch, self.warn, ('batch_size','audio_format','seeds','use_random_seed'))
+            self.status(f'Generating music {i+1}/{len(batches)}')
+            started = time.monotonic()
+            def progress(value=None, desc=None, **kwargs):
+                if isinstance(value, (int, float)) and 0 <= value <= 1:
+                    self.emit('progress', value=(i+float(value))/len(batches), message=str(desc or 'Generating'))
+                elif desc:
+                    self.status(desc)
+            result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+            self.warn(f'Generation and output: {time.monotonic()-started:.1f}s')
+            for audio in result.audios:
+                path = Path(audio.get('path') or '').resolve()
+                if not path.is_file() or not path.stat().st_size:
+                    raise RuntimeError(f'Generated file not found: {path}')
+                ap = audio.get('params') or {}
+                meta = {k:v for k,v in ap.items() if k in ('seed','bpm','duration','keyscale','timesignature','caption','lyrics','vocal_language') and isinstance(v,(str,int,float,bool,type(None)))}
+                audios.append(dict(path=str(path), metas=meta, sample_rate=audio.get('sample_rate'), key=str(audio.get('key',''))))
+            del result
+            gc.collect()
+        if not audios:
+            raise RuntimeError('ACE returned no audio files')
+        return audios
+
+
+def main():
+    wire = os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', buffering=1)
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.stdout = sys.stderr
+    def emit(event, **data):
+        wire.write(json.dumps(dict(event=event, **data), ensure_ascii=False, default=str)+'\n')
+        wire.flush()
+    runtime = Runtime(emit)
+    emit('ready')
+    try:
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+                if request['op'] == 'shutdown':
+                    break
+                emit('result', data=runtime.handle(request))
+            except Exception as exc:
+                traceback.print_exc(file=sys.stderr)
+                emit('error', message=str(exc))
+    finally:
+        runtime.unload()
+
+
+if __name__ == '__main__':
+    main()
