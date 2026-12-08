@@ -217,3 +217,14 @@ def test_gpu_evidence_cannot_pass_without_complete_cuda_audit():
     events[3]["max_resident_blocks"] = 5
     with pytest.raises(ValueError, match="partial"):
         validate_events(events, "stream")
+
+def test_unexpected_full_gpu_residency_is_rejected(fake_cuda):
+    model, _ = fake_cuda
+    streamer = BlockStreamer(model, "cuda:0", reserve_mib=256, max_blocks=2)
+    # Emulate an upstream component that moved an entire decoder unexpectedly.
+    model.decoder.layers._children[4].to(Device("cuda:0"))
+    with pytest.raises(StreamingUnsupported, match="Unexpected decoder block"):
+        streamer.activate()
+    assert not streamer.active
+    # Failure is explicit; no forward is reported as successful.
+    assert streamer.stats()["completed_forwards"] == 0

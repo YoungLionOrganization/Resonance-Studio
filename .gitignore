@@ -10,3 +10,6 @@ outputs/
 .env
 .env.*
 !.env.example
+
+# Local inference verification evidence (audio, model paths, logs)
+gpu-validation/

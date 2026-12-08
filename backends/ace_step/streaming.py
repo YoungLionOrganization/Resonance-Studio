@@ -89,6 +89,20 @@ class BlockStreamer:
         self.bytes_moved = 0
         self.excluded = {id(x) for x in self.blocks}
 
+    def check_residency(self, expected):
+        expected = set(expected)
+        observed = set()
+        for index, block in enumerate(self.blocks):
+            devices = {str(p.device) for p in block.parameters()}
+            target = self.device if index in expected else self.torch.device("cpu")
+            if any(p.device != target for p in block.parameters()):
+                raise StreamingUnsupported(f"Unexpected decoder block {index} residency: {devices}")
+            if index in expected:
+                observed.add(index)
+        if observed != expected:
+            raise StreamingUnsupported("Decoder block residency mismatch")
+        return len(observed)
+
     def move_static(self, module, target):
         if id(module) in self.excluded:
             return
@@ -102,7 +116,9 @@ class BlockStreamer:
             raise StreamingUnsupported("Nested streamed DiT context")
         self.active = True
         try:
+            self.check_residency(())
             self.move_static(self.model, self.device)
+            self.check_residency(())
             for index, block in enumerate(self.blocks):
                 self.hooks.append(block.register_forward_pre_hook(self.prehook(index)))
                 self.hooks.append(block.register_forward_hook(self.posthook(index), always_call=True))
@@ -141,7 +157,7 @@ class BlockStreamer:
                     self.blocks[i].to(self.device)
                     self.bytes_moved += self.sizes[i]
                 self.group_loads += 1
-                self.max_resident = max(self.max_resident, len(self.resident))
+                self.max_resident = max(self.max_resident, self.check_residency(self.resident))
             if any(p.device != self.device for p in module.parameters()):
                 raise RuntimeError("Streamed block was not resident on CUDA")
             self.calls[index] += 1
@@ -178,6 +194,7 @@ class BlockStreamer:
         try:
             self.release_group()
             self.move_static(self.model, "cpu")
+            self.check_residency(())
         finally:
             self.active = False
             self.emit(**self.stats())

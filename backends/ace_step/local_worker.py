@@ -350,7 +350,11 @@ class Runtime:
             if available is not None and available < ram_required(work, profile):
                 self.warn('Host RAM estimate exceeds current available RAM')
                 if profile.get('streaming'):
-                    raise RuntimeError('Insufficient available host RAM for streaming CPU weights; close applications or use a smaller model')
+                    if self.key is not None:
+                        self.unload()
+                        available = ram_available()
+                    if available is not None and available < ram_required(work, profile):
+                        raise RuntimeError('Insufficient available host RAM for streaming CPU weights; close applications or use a smaller model')
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'
