@@ -444,9 +444,14 @@ class Runtime:
             if settings['device'].startswith('cuda'):
                 import torch
                 torch.cuda.reset_peak_memory_stats(settings['device'])
+            before_stream = self.streamer.completed_forwards if self.streamer is not None else 0
+            if settings.get('streaming') and self.streamer is None:
+                raise StreamingUnsupported('Streaming profile was not installed')
             audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
             with audit if audit is not None else nullcontext():
                 result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+                if settings.get('streaming'):
+                    self.streamer.require_progress(before_stream)
                 if audit is not None:
                     self.emit('cuda_audit', **audit.result())
             if settings['device'].startswith('cuda'):

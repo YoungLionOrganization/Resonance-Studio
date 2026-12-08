@@ -229,3 +229,18 @@ def test_unexpected_full_gpu_residency_is_rejected(fake_cuda):
     assert all(p.device.type == "cpu" for p in model.parameters())
     # Failure is explicit; no forward is reported as successful.
     assert streamer.stats()["completed_forwards"] == 0
+
+def test_streaming_requires_observed_partial_forward(fake_cuda):
+    model, _ = fake_cuda
+    streamer = BlockStreamer(model, "cuda:0", reserve_mib=256, max_blocks=64)
+    assert streamer.max_blocks == 4
+    with pytest.raises(StreamingUnsupported, match="No complete"):
+        streamer.require_progress(0)
+    streamer.activate()
+    try:
+        assert model.decoder(0) == 5
+        streamer.require_progress(0)
+        with pytest.raises(StreamingUnsupported, match="No complete"):
+            streamer.require_progress(1)
+    finally:
+        streamer.deactivate()

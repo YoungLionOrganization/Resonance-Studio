@@ -59,6 +59,8 @@ class BlockStreamer:
         if self.device.type != "cuda":
             raise StreamingUnsupported("Streaming requires CUDA")
         self.decoder, self.blocks = decoder_blocks(model)
+        if len(self.blocks) < 2:
+            raise StreamingUnsupported("Streaming requires at least two decoder blocks")
         self.sizes = [module_bytes(block) for block in self.blocks]
         if not all(self.sizes):
             raise StreamingUnsupported("Empty decoder block")
@@ -76,7 +78,7 @@ class BlockStreamer:
             raise StreamingUnsupported("Streaming requires CPU-resident initial weights")
         self.reserve = max(256, int(reserve_mib))*MIB
         self.cap = max(0, int(budget_mib))*MIB
-        self.max_blocks = max(1, min(64, int(max_blocks)))
+        self.max_blocks = max(1, min(64, len(self.blocks)-1, int(max_blocks)))
         self.emit = emit or (lambda **_: None)
         self.hooks = []
         self.active = False
@@ -181,6 +183,10 @@ class BlockStreamer:
             if any(self.forward_calls[i] != 1 for i in range(len(self.blocks))):
                 raise StreamingUnsupported("Decoder forward did not execute every block exactly once")
             self.completed_forwards += 1
+
+    def require_progress(self, before):
+        if self.completed_forwards <= before or not 0 < self.max_resident < len(self.blocks):
+            raise StreamingUnsupported("No complete partial-residency decoder forward was observed")
 
     def stats(self):
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
