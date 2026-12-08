@@ -54,6 +54,8 @@ class BlockStreamer:
         self.torch = torch
         self.model = model
         self.device = torch.device(device)
+        if self.device.type == "cuda" and self.device.index is None:
+            self.device = torch.device("cuda", torch.cuda.current_device())
         if self.device.type != "cuda":
             raise StreamingUnsupported("Streaming requires CUDA")
         self.decoder, self.blocks = decoder_blocks(model)
@@ -80,6 +82,8 @@ class BlockStreamer:
         self.active = False
         self.resident = []
         self.calls = Counter()
+        self.forward_calls = Counter()
+        self.completed_forwards = 0
         self.group_loads = 0
         self.max_resident = 0
         self.bytes_moved = 0
@@ -102,6 +106,7 @@ class BlockStreamer:
             for index, block in enumerate(self.blocks):
                 self.hooks.append(block.register_forward_pre_hook(self.prehook(index)))
                 self.hooks.append(block.register_forward_hook(self.posthook(index), always_call=True))
+            self.hooks.append(self.decoder.register_forward_pre_hook(self.begin_forward))
             self.hooks.append(self.decoder.register_forward_hook(self.end_forward, always_call=True))
         except BaseException:
             self.deactivate()
@@ -137,10 +142,10 @@ class BlockStreamer:
                     self.bytes_moved += self.sizes[i]
                 self.group_loads += 1
                 self.max_resident = max(self.max_resident, len(self.resident))
-            if any(p.device != self.device and not (self.device.index is None and p.device.type == "cuda")
-                   for p in module.parameters()):
+            if any(p.device != self.device for p in module.parameters()):
                 raise RuntimeError("Streamed block was not resident on CUDA")
             self.calls[index] += 1
+            self.forward_calls[index] += 1
         return before
 
     def posthook(self, index):
@@ -150,12 +155,20 @@ class BlockStreamer:
                 self.release_group()
         return after
 
+    def begin_forward(self, module, args):
+        self.release_group()
+        self.forward_calls.clear()
+
     def end_forward(self, module, args, output):
         self.release_group()
+        if output is not None:
+            if any(self.forward_calls[i] != 1 for i in range(len(self.blocks))):
+                raise StreamingUnsupported("Decoder forward did not execute every block exactly once")
+            self.completed_forwards += 1
 
     def stats(self):
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
-                    block_calls=sum(self.calls.values()), groups=self.group_loads,
+                    block_calls=sum(self.calls.values()), completed_forwards=self.completed_forwards, groups=self.group_loads,
                     max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved)
 
     def deactivate(self):

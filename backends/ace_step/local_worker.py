@@ -1,5 +1,6 @@
 """Local ACE-Step inference over newline-delimited JSON; no server."""
 import gc
+from contextlib import nullcontext
 import inspect
 import importlib
 import json
@@ -12,9 +13,11 @@ import time
 if __package__:
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
     from .streaming import install_streaming, StreamingUnsupported
+    from .cuda_audit import CudaExecutionAudit
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
     from streaming import install_streaming, StreamingUnsupported
+    from cuda_audit import CudaExecutionAudit
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -310,12 +313,16 @@ class Runtime:
             return dict(device=settings['device'], free_gib=round(free, 2), total_gib=round(total, 2),
                         kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2))
         cuda = settings['device'].startswith('cuda')
+        if settings.get('verify_cuda') and not cuda:
+            raise RuntimeError('CUDA verification requires CUDA; no CPU fallback')
         if settings.get('memory_mode') == 'stream' and not cuda:
             raise StreamingUnsupported('Streaming requires CUDA; no CPU fallback')
         if op == 'generate' and cuda and 0 < total <= 12 and lm_required and duration and duration > 480:
             raise RuntimeError('Long generation exceeds the recommended LM duration for this VRAM class. Use direct DiT or shorten the track.')
         recovery_key = recovery_signature(settings, request)
         stages = ['safe'] if settings.get('memory_mode') == 'safe' else ['initial']
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') == 'stream' and int(settings.get('stream_max_blocks', 4)) > 1:
+            stages.append('stream_single')
         if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') != 'stream':
             if not initial['offload_dit'] or not initial['offload']:
                 stages.append('offload')
@@ -331,6 +338,8 @@ class Runtime:
             profile = memory_profile(settings, free, total, stage == 'safe', duration=duration, lm_required=lm_required)
             if stage == 'offload':
                 profile.update(offload=True, offload_dit=True, serial=True, backend='pt')
+            if stage == 'stream_single':
+                profile['stream_max_blocks'] = 1
             profile = adapt_profile(profile, work, memory, free, total, stage)
             available = ram_available()
             if available is not None and available < 1.5:
@@ -431,7 +440,11 @@ class Runtime:
             if settings['device'].startswith('cuda'):
                 import torch
                 torch.cuda.reset_peak_memory_stats(settings['device'])
-            result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+            audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
+            with audit if audit is not None else nullcontext():
+                result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+                if audit is not None:
+                    self.emit('cuda_audit', **audit.result())
             if settings['device'].startswith('cuda'):
                 torch.cuda.synchronize(settings['device'])
                 self.emit('metrics', device=settings['device'],
