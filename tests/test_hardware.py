@@ -1,0 +1,64 @@
+from backends.ace_step.hardware import system_memory, weight_gib, workload, adapt_profile, cap_vae_chunks, ram_required, critical_pressure
+
+
+def profile(**kwargs):
+    return dict(dict(device='cuda', memory_mode='auto', offload=False,
+                     offload_dit=False, quantization='int8', serial=False,
+                     backend='pt', lm_cpu=False, vae_cpu=False), **kwargs)
+
+
+def test_scan(tmp_path):
+    file = tmp_path/'meminfo'
+    file.write_text('MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\nSwapTotal: 4194304 kB\nSwapFree: 2097152 kB\n')
+    data = system_memory(file)
+    assert data['ram_total'] == 16 and data['ram_free'] == 8 and data['swap_free'] == 2
+
+
+def test_checkpoint_sizes(tmp_path):
+    folder = tmp_path/'model'
+    folder.mkdir()
+    with (folder/'weights.safetensors').open('wb') as f:
+        f.truncate(1024**3)
+    (folder/'weights.safetensors.part').write_bytes(b'partial')
+    assert weight_gib(tmp_path,'model') == 1
+    assert weight_gib(tmp_path,'../model') == 0
+    assert weight_gib(tmp_path,'..') == 0
+
+
+def test_large_lm(tmp_path):
+    s = dict(repo=str(tmp_path), config='acestep-v15-base', lm='acestep-5Hz-lm-1.7B')
+    w = workload(s, dict(audio_duration=60), True)
+    fast = adapt_profile(profile(), w, {}, 7, 8)
+    assert fast['offload_dit'] and not fast['lm_cpu']
+    safe = adapt_profile(profile(), w, {}, 4, 8, 'safe')
+    assert safe['lm_cpu'] and safe['vae_cpu'] and safe['vae_chunk'] == 128
+    assert ram_required(w, safe) > w['dit_gib']
+
+
+def test_manual_and_small_model(tmp_path):
+    s = dict(repo=str(tmp_path), config='acestep-v15-turbo', lm='acestep-5Hz-lm-0.6B')
+    w = workload(s, dict(audio_duration=60), False)
+    fast = adapt_profile(profile(), w, {}, 7, 8)
+    assert not fast['offload_dit'] and fast['vae_chunk'] is None
+    manual = adapt_profile(profile(memory_mode='manual'), w, {}, 3, 8)
+    assert not manual['offload_dit'] and manual['vae_chunk'] is None
+
+
+def test_native_chunk_cap():
+    class Handler:
+        def tiled_decode(self, latents, chunk_size=None, overlap=64):
+            return latents,chunk_size,overlap
+        def tiled_encode(self, audio, chunk_size=None):
+            return audio,chunk_size
+    h=Handler()
+    assert cap_vae_chunks(h,128)==['tiled_decode','tiled_encode']
+    assert h.tiled_decode('x',512,32)==('x',128,32)
+    assert h.tiled_decode('x',64)==('x',64,64)
+    assert h.tiled_encode('x')==('x',288000)
+
+
+def test_critical_pressure():
+    assert critical_pressure({'ram_free': .5, 'swap_free': .5})
+    assert not critical_pressure({'ram_free': .5, 'swap_free': 5})
+    assert not critical_pressure({'ram_free': 2, 'swap_free': 0})
+    assert not critical_pressure({'ram_free': .5, 'swap_free': None})

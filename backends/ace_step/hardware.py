@@ -1,0 +1,150 @@
+"""Conservative hardware planning. No torch import and no checkpoint mutation."""
+import os
+import platform
+from pathlib import Path
+
+GIB = 1024**3
+
+
+def system_memory(path='/proc/meminfo', *, include_cpu=True):
+    values = {}
+    try:
+        for line in Path(path).read_text().splitlines():
+            key, value = line.split(':', 1)
+            if key in ('MemTotal', 'MemAvailable', 'SwapTotal', 'SwapFree'):
+                values[key] = round(int(value.split()[0]) / 1024**2, 3)
+    except (OSError, ValueError, IndexError):
+        pass
+    cpu = platform.processor() or platform.machine()
+    if include_cpu:
+        try:
+            for line in Path('/proc/cpuinfo').read_text().splitlines():
+                if line.startswith('model name'):
+                    cpu = line.split(':', 1)[1].strip()
+                    break
+        except OSError:
+            pass
+    return dict(cpu=cpu, ram_total=values.get('MemTotal'), ram_free=values.get('MemAvailable'),
+                swap_total=values.get('SwapTotal'), swap_free=values.get('SwapFree'),
+                cpu_threads=os.cpu_count(), platform=platform.system())
+
+
+def weight_gib(root, name):
+    """Count final weight files, never partial downloads or duplicate hard links."""
+    if not name or Path(name).name != name or name in ('.', '..'):
+        return 0.0
+    folder = Path(root) / name
+    seen = set()
+    sizes = {'safe': 0, 'other': 0}
+    for file in folder.rglob('*'):
+        if file.suffix not in ('.safetensors', '.bin', '.pt', '.pth'):
+            continue
+        try:
+            stat = file.stat()
+            identity = (stat.st_dev, stat.st_ino)
+            if not file.is_file() or identity in seen:
+                continue
+            seen.add(identity)
+            sizes['safe' if file.suffix == '.safetensors' else 'other'] += stat.st_size
+        except OSError:
+            continue
+    return (sizes['safe'] or sizes['other']) / GIB
+
+
+def workload(settings, raw, lm_required, need_dit=True):
+    root = Path(settings['repo']).expanduser() / 'checkpoints'
+    model = raw.get('model') or settings['config']
+    lm = settings['lm']
+    xl = 'xl' in model.lower()
+    dit = (weight_gib(root, model) or (8.5 if xl else 4.4)) if need_dit else 0
+    lm_size = (weight_gib(root, lm) or (7.5 if '4b' in lm.lower() else 3.5 if '1.7b' in lm.lower() else 1.2)) if lm_required else 0
+    aux = sum(weight_gib(root, name) for name in ('vae', 'Qwen3-Embedding-0.6B')) if need_dit else 0
+    return dict(model=model, lm=lm if lm_required else None, dit_gib=round(dit, 2),
+                lm_gib=round(lm_size, 2), aux_gib=round(aux or (1.5 if need_dit else 0), 2),
+                xl=xl and need_dit, large_lm=lm_size > 2.5, duration=raw.get('audio_duration'),
+                task=raw.get('task_type', 'text2music'), need_dit=need_dit)
+
+
+def adapt_profile(profile, work, memory, free, total, stage='initial'):
+    """Estimate headroom, not a promise of fit. Respect manual first attempt."""
+    p = dict(profile, vae_chunk=None)
+    if not p['device'].startswith('cuda') or (p.get('memory_mode') == 'manual' and stage == 'initial'):
+        return p
+    duration = work['duration'] or 180
+    heavy = work['xl'] or work['dit_gib'] > 6 or work['task'] in ('extract','lego','complete','repaint','cover')
+    if heavy and (free < 12 or total < 16):
+        p.update(offload=True, offload_dit=True, serial=True, backend='pt')
+    if work['large_lm'] and (free < 12 or total < 16):
+        # Let ACE move the LM to CUDA only for its stage when its weights
+        # and estimated KV/activation headroom fit. Otherwise CPU LM.
+        p.update(backend='pt', serial=True, offload=True, offload_dit=True)
+        lm_budget = work['lm_gib'] + 1.5 + min(duration,600)/300
+        if free < lm_budget or stage in ('cpu_lm','safe'):
+            p['lm_cpu'] = True
+    if stage == 'cpu_lm':
+        p.update(lm_cpu=True, offload=True, offload_dit=True, serial=True, backend='pt')
+    if memory.get('ram_free') is not None and memory['ram_free'] < 4:
+        p['serial'] = True
+    if stage in ('tiled', 'cpu_lm', 'safe'):
+        p.update(offload=True, offload_dit=True, serial=True, backend='pt')
+    if free < 6 or duration > 240 or heavy or work['large_lm'] or stage in ('tiled','cpu_lm','safe'):
+        p['vae_chunk'] = 128 if free < 4 or stage in ('tiled','cpu_lm','safe') else 256
+    if stage == 'safe':
+        p.update(vae_cpu=True, lm_cpu=True)
+    return p
+
+
+def ram_required(work, profile):
+    """Heuristic estimate for host-resident weights, plus headroom; not a peak prediction."""
+    if not profile['device'].startswith('cuda'):
+        return work['dit_gib'] + work['lm_gib'] + work['aux_gib'] + 1.5
+    return (work['dit_gib'] if profile['offload_dit'] else 0) * (0.65 if profile['quantization'] else 1) + (work['aux_gib'] if profile['offload'] else 0) + (work['lm_gib'] * (2 if profile['lm_cpu'] else 1) if profile['lm_cpu'] or profile['offload'] else 0) + 1.5
+
+
+def cap_vae_chunks(handler, limit):
+    """Use ACE's own overlap-aware VAE routines, never splice generated songs."""
+    import inspect
+    from functools import wraps
+    applied = []
+    if not limit:
+        return applied
+    for name in ('tiled_decode', 'tiled_encode'):
+        fn = getattr(handler, name, None)
+        if not callable(fn):
+            continue
+        try:
+            sig = inspect.signature(fn)
+        except (TypeError, ValueError):
+            continue
+        if 'chunk_size' not in sig.parameters:
+            continue
+        def capped(original, signature, method):
+            @wraps(original)
+            def call(*args, **kwargs):
+                bound = signature.bind(*args, **kwargs)
+                size = bound.arguments.get('chunk_size')
+                # Decode is measured in latent frames; encode in PCM samples.
+                # ACE 1.5's encoder uses 48 kHz audio and a 2-second overlap.
+                ceiling = limit if method == 'tiled_decode' else 48000 * (6 if limit <= 128 else 10)
+                if size is None and method == 'tiled_decode':
+                    auto = getattr(handler, '_get_auto_decode_chunk_size', None)
+                    if callable(auto):
+                        size = auto()
+                chosen = min(size, ceiling) if isinstance(size, int) and size > 0 else ceiling
+                if method == 'tiled_encode':
+                    overlap = bound.arguments.get('overlap')
+                    overlap = 96000 if overlap is None else overlap
+                    if chosen <= 2 * overlap:
+                        return original(*args, **kwargs)
+                bound.arguments['chunk_size'] = chosen
+                return original(*bound.args, **bound.kwargs)
+            return call
+        setattr(handler, name, capped(fn, sig, name))
+        applied.append(name)
+    return applied
+
+
+def critical_pressure(memory):
+    """Require low physical RAM AND exhausted swap; unknown metrics are not evidence."""
+    ram, swap = memory.get('ram_free'), memory.get('swap_free')
+    return ram is not None and swap is not None and ram < 0.75 and swap < 1.0
