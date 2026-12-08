@@ -87,10 +87,51 @@ VRAM usage.
 The six LM+stream cases were rejected by the host RAM preflight before
 inference, not by a CUDA OOM. The follow-up changes select CUDA-offloaded LM
 when its independent budget fits, retain the host RAM guard, and record
-memory-plan events even for failed cases. Revalidation of LM+stream is
-pending. The original report with zero completed cases is not counted as
+memory-plan events even for failed cases. The follow-up LM+stream validation is recorded below. The original report with zero completed cases is not counted as
 a completed inference case.
 
+### Adaptive LM placement follow-up (Resonance 6c8f0d0)
+
+Both follow-up reports use the same ACE revision, GPU, CUDA and PyTorch
+environment. All six 15-second LM-assisted streaming cases passed with
+11.024–11.355 GiB available host RAM, 5.842–5.867 GiB free VRAM and the
+10.83 GiB estimated host-RAM admission threshold. Every case planned
+CUDA BF16 LM offloading, executed all 24 DiT decoder blocks on CUDA,
+and observed at most four resident blocks. The decoded 48 kHz stereo
+outputs passed the finite/non-silent audio checks.
+
+| Model | LM + Auto, previous revision (s) | LM + Stream, follow-up (s) |
+|---|---:|---:|
+| Base | 71.88 | 157.95 |
+| SFT | 56.82 | 139.53 |
+| Turbo | 57.33 | 74.52 |
+| Turbo Continuous | 54.62 | 90.24 |
+| Turbo Shift 1 | 68.54 | 92.60 |
+| Turbo Shift 3 | 71.40 | 86.88 |
+
+Peak PyTorch allocation was 3.554 GiB in every passing LM+stream case,
+versus 4.823 GiB in the earlier LM+auto matrix (26.3% lower). These are
+observational measurements across separate runs and revisions, not a
+controlled benchmark or a total-device memory measurement.
+
+A second follow-up matrix with 9.877–9.914 GiB available host RAM rejected
+all six cases at the 10.83 GiB preflight threshold. No model inference
+was executed in those cases. This confirms the admission guard operates;
+it does not prove that the model actually requires 10.83 GiB of RAM.
+Do not count the rejected trials as successful generations or bypass
+the guard solely because swap is available.
+
+All 24 distinct combinations of the six tested 2B DiTs and four
+profile/LM configurations have now passed at least once across the
+reported revisions. The original five critical acceptance items
+(layer offloading, adaptive block streaming, real CUDA inference,
+checkpoint integration and NVIDIA validation) are satisfied for
+this scoped 15-second matrix. LM placement is recorded as the planned
+policy, not independent layer-by-layer LM execution evidence.
+XL checkpoints, low-host-RAM generation, longer durations and broader
+hardware/runtime compatibility remain unqualified. Auto is preferred
+when it fits; use streaming for VRAM-constrained workloads.
+
 A passing CPU CI run only verifies policy and mock control-flow tests.
-Do not mark the real CUDA/checkpoint acceptance criteria complete until
-a real hardware report succeeds. The project is still unreleased.
+The physical GPU evidence above is separate. The project is still
+unreleased.
