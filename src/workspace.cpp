@@ -1257,7 +1257,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache") {
         if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {

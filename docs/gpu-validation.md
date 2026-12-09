@@ -227,3 +227,44 @@ decoder transfer_bytes, CUDA VAE audit, process RSS/swap, and elapsed
 time. Optional nvidia-smi samples report device-wide utilization and
 VRAM including other processes. Average utilization includes startup
 and model loading; it is not the kernel-only utilization or SM occupancy.
+
+
+### Physical GPU priority validation (a24ff7a, 9 December 2026)
+
+One 15-second Turbo + 1.7B LM case per profile passed on RTX 5060.
+GPU priority observed all 24 decoder blocks resident, eight complete
+forwards and six CUDA VAE decode calls. The independent small CUDA
+parity probe also passed two forwards with one full-decoder load.
+
+| Metric | Checkpoint stream | GPU priority + checkpoint backing |
+|---|---:|---:|
+| Total elapsed (s) | 61.85 | 56.20 |
+| Cold model load (s) | 28.87 | 31.53 |
+| Generation (s) | 28.13 | 20.32 |
+| Final observed model context (s) | 5.82 | 2.37 |
+| Final observed VAE context (s) | 8.68 | 1.42 |
+| Cumulative decoder H2D (GiB) | 22.51 | 8.44 |
+| Peak allocated CUDA (GiB) | 3.55 | 4.82 |
+| Device-wide mean GPU utilization (%) | 12.47 | 12.54 |
+| Device-wide max sampled GPU utilization (%) | 89 | 98 |
+| Sampled peak process RSS (GiB) | 15.10 | 13.82 |
+| Sampled peak process swap (GiB) | 5.69 | 6.68 |
+
+GPU priority loaded the full decoder once per upstream model context,
+three times total, not just once per entire job. Startup and idle time
+are included in device-wide samples. These are single observations,
+not repeated controlled benchmarks. Initial available RAM differed
+(11.606 vs 11.320 GiB); sampled RSS includes mapped pages and is not
+unique physical memory consumption.
+
+Cold loading is now the largest measured latency component. The
+follow-up code records separate load:dit_and_aux, load:checkpoint_backing
+and load:lm stages and model_cache events. For an exact compatible
+already-loaded configuration, a duration-dependent additional-workspace
+guard replaces the cold-weight admission estimate. Incompatible models
+or real memory pressure still cause eviction; the critical RAM guard
+remains. This warm admission heuristic and actual warm-job speed
+require physical validation. No claim of a new cold-start RAM saving
+is made. Test two successive generations with the same model, profile
+and LM in the desktop application without unloading, then inspect
+diagnostics.json for model_cache_hit and the model_load duration.
