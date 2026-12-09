@@ -21,7 +21,10 @@ def proc_bytes(path, keys):
             if key in keys:
                 fields = value.split()
                 if len(fields) == 2 and fields[1] == 'kB':
-                    amount = int(fields[0])
+                    try:
+                        amount = int(fields[0])
+                    except ValueError:
+                        continue
                     if amount >= 0:
                         values[key] = amount * 1024
     except (OSError, ValueError, IndexError):
@@ -39,6 +42,9 @@ def portable_memory():
         values.update(SwapTotal=swap.total, SwapFree=swap.free)
     except (ImportError, OSError, RuntimeError):
         pass
+    except Exception as exc:
+        if not isinstance(exc, getattr(sys.modules.get('psutil'), 'Error', ())):
+            raise
     if 'MemAvailable' not in values and platform.system() == 'Windows':
         # GlobalMemoryStatusEx is available without optional packages.
         # Its pagefile fields describe commit limits, not actual free swap.
@@ -105,7 +111,7 @@ def process_memory(*, detailed=True):
             pass
         except Exception as exc:
             # Some psutil platforms report permission failures as psutil.Error.
-            if not isinstance(exc, psutil.Error):
+            if not isinstance(exc, getattr(sys.modules.get('psutil'), 'Error', ())):
                 raise
     memory = memory_bytes()
     if 'MemAvailable' in memory:
@@ -150,6 +156,21 @@ def process_resource_counters():
                           process_major_faults=usage.ru_majflt)
         except (ImportError, OSError):
             pass
+    else:
+        # Windows and other psutil platforms may count cached I/O. Keep
+        # those counters separate from Linux physical storage bytes.
+        try:
+            import psutil
+            io = psutil.Process().io_counters()
+            for key in ('read_bytes','write_bytes','read_count','write_count'):
+                value = getattr(io,key,None)
+                if isinstance(value,int) and value >= 0:
+                    result['process_io_accounted_'+key] = value
+        except (ImportError, AttributeError, OSError, NotImplementedError):
+            pass
+        except Exception as exc:
+            if not isinstance(exc,getattr(sys.modules.get('psutil'),'Error',())):
+                raise
     return result
 
 
