@@ -74,6 +74,18 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   the derived codebook in FP32 and casting afterwards. This is a
   targeted candidate fix; require a new physical exact parity run.
 
+- Physical verify run at `cffc3596`, same ACE revision and RTX 5060:
+  passed exact latent parity and all 38/38 fingerprints (zero differences).
+  Batch cache recorded one miss and one hit (48,000 bytes each).
+  Valid 15 s stereo 48 kHz WAV; wall time 36.434 s, generation 30.460 s,
+  peak CUDA allocation 3,815,822,336 bytes. Two full DiT materializations
+  (one native reference and one diffusion), 24/24 decoder blocks, eight
+  complete forwards and 24,166,465,536 H2D streamed bytes.
+  Next qualify split-only with exactly one full DiT materialization.
+  Do not treat verify-mode timing as a controlled performance benchmark.
+- Keep all physical verification outputs in the default `gpu-validation`
+  directory; each run creates a unique timestamp/UUID subdirectory.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
@@ -84,7 +96,9 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   code-to-latent reuse implemented experimentally. Verify exact native
   parity on the installed ACE revision, cache-hit evidence, one full DiT
   materialization, actual latency and memory improvements before defaulting
-  to split. The native route remains the default.
+  to split. Exact parity and cache hit now verified for the reported runtime;
+  split-only materialization and controlled benchmarks remain pending.
+  The native route remains the default.
 - [ ] P0: Reproducible benchmark matrix, including 15/60/180 s, repeated
   jobs, cold/warm cache, different memory pressures, automatic and explicit
   modes, quality/seed parity and real desktop responsiveness.
