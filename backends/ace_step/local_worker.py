@@ -191,7 +191,7 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), settings.get('audio_codec','native'), bool(settings.get('verify_cuda')) if settings.get('effective_lifecycle','offloading')!='offloading' else False, (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_cache_mib',0), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), settings.get('audio_codec','native'), bool(settings.get('verify_cuda')) if settings.get('effective_lifecycle','offloading')!='offloading' else False, (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
 
     def component_guard(self, settings, work, name, phase, size=None):
         root=Path(settings['repo']).expanduser()/'checkpoints'
@@ -465,6 +465,8 @@ class Runtime:
                 raise RuntimeError('Unknown audio codec mode')
             if settings.get('audio_codec','native')!='native' and (profile.get('effective_lifecycle')!='unloading_lazy' or op!='generate' or work['model']!='acestep-v15-turbo'):
                 raise RuntimeError('Split audio codec requires Turbo unloading_lazy generation')
+            if settings.get('stream_cache_mib',0) and (not profile.get('streaming') or not profile.get('stream_checkpoint_backing') or profile.get('effective_lifecycle')!='unloading_lazy' or settings.get('audio_codec')!='split'):
+                raise RuntimeError('Layer cache requires split codec, unloading_lazy and checkpoint-backed partial streaming')
             if profile.get('desktop_policy') and rejection:
                 raise RuntimeError('Adaptive admission rejected: '+rejection)
             if profile.get('policy_error'):
@@ -545,7 +547,7 @@ class Runtime:
                 raise RuntimeError(f'Sequential {stage}: {usable:.3f} GiB VRAM available, {required:.3f} GiB required')
         self.unload()
         lm_settings = dict(settings, offload=False, offload_dit=False, streaming=False,
-                           backed_whole=False, stream_checkpoint_backing=False, sequential=False,
+                           backed_whole=False, stream_checkpoint_backing=False, stream_cache_mib=0, sequential=False,
                            init_llm=True, effective_lifecycle='offloading')
         require_ram(lm_load_ram_required(work,lm_settings)+reserve, 'sequential_lm')
         require_vram(lm_cuda_budget(work),'sequential_lm_vram')
