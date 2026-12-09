@@ -237,6 +237,26 @@ No new physical GPU evidence; preserve all previously qualified results.
   performance claims. Native CI and visual review at normal and
   narrow window sizes remain required.
 
+## Interaction states and transfer accounting — 2026-12-10
+
+- Both custom QSS themes now distinguish combo popup hover, selected,
+  selected-hover and disabled rows; checkbox checked, unchecked, mixed,
+  hover, pressed and disabled states use two small shared XPM glyphs.
+  Horizontal audio sliders and table hover receive matching styling.
+  Native System theme remains unchanged; spin/scrollbar geometry stays native.
+- Workspace smoke test renders distinct checkbox states in both themes
+  and checks the embedded glyph resources. Real popup hover, DPI and
+  desktop visual review remain pending.
+- Preserve the saved LM loader when disabling LM or selecting CPU;
+  send auto for incompatible requests rather than overwriting the preference.
+  GPU-only settings are disabled for explicit CPU mode.
+- Decoder block transfer accounting now exposes estimated h2d_bytes,
+  d2h_bytes and their sum transfer_bytes. These count logical tensor
+  movement, not PCIe hardware counters, and exclude static model
+  tensors. Benchmark summaries no longer mislabel old bidirectional
+  totals as H2D. Cache avoided H2D and checkpoint avoided return bytes
+  remain separate. No new physical performance evidence.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
