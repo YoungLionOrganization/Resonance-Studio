@@ -356,7 +356,9 @@ class Runtime:
         if settings.get('verify_cuda') and not cuda:
             raise RuntimeError('CUDA verification requires CUDA; no CPU fallback')
         if settings.get('memory_mode') == 'adaptive' and not cuda and request['engine'].get('device') != 'cpu':
-            raise RuntimeError('Adaptive mode: CUDA unavailable; select CPU explicitly to permit CPU computation')
+            if request['engine'].get('device') != 'auto' or not settings.get('allow_cpu_fallback', True):
+                raise RuntimeError('Adaptive mode: CUDA unavailable; select CPU explicitly to permit CPU computation')
+            self.warn('Adaptive mode: no CUDA device; using CPU if host memory admission passes')
         if settings.get('memory_mode') == 'gpu_stage' and not cuda:
             raise RuntimeError('GPU priority requires CUDA; no CPU fallback')
         if initial.get('gpu_stage_lm_over_budget') and not initial.get('desktop_policy'):
@@ -428,7 +430,8 @@ class Runtime:
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
-                      desktop_strategy=profile.get('desktop_strategy'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
+                      desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
+                      policy_error=profile.get('policy_error'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
                       desktop_vram_reserve_gib=profile.get('desktop_vram_reserve_gib'), desktop_usable_vram_gib=profile.get('desktop_usable_vram_gib'),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
@@ -436,6 +439,8 @@ class Runtime:
                       streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
                       vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
                       dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)
+            if profile.get('policy_error'):
+                raise RuntimeError(profile['policy_error'])
             if profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget'):
                 raise RuntimeError('Adaptive mode: LM exceeds available desktop VRAM budget; choose a smaller LM or retry later')
             if profile.get('desktop_policy') and available is None:
@@ -445,6 +450,8 @@ class Runtime:
                 if guarded:
                     label = 'GPU/offload weights' if profile.get('gpu_stage') else 'streaming CPU weights'
                     raise RuntimeError(f'Insufficient available host RAM for {label}: {available:.2f} GiB available, {admission:.2f} GiB estimated; close applications or use a smaller model')
+            if profile.get('desktop_policy'):
+                self.status('Selected memory placement: ' + profile['desktop_strategy'])
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'

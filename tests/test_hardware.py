@@ -134,3 +134,23 @@ def test_adaptive_manual_desktop_reserve(tmp_path):
     p=adapt_profile(profile(memory_mode='adaptive',desktop_ram_reserve_mib=4096,desktop_vram_reserve_mib=1024),w,{'ram_total':32},6,8)
     assert p['desktop_ram_reserve_gib']==4 and p['desktop_usable_vram_gib']==5
     assert p['streaming']
+
+def test_adaptive_ram_rich_vram_poor_and_manual_strategies(tmp_path):
+    from backends.ace_step.hardware import desktop_admission
+    w=workload(dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B'),dict(audio_duration=15),True)
+    p=profile(memory_mode='adaptive',stream_checkpoint_backing=True)
+    rich={'ram_total':64,'ram_free':40}
+    scarce={'ram_total':16,'ram_free':8}
+    hybrid=adapt_profile(p,w,rich,4,8)
+    assert hybrid['desktop_strategy']=='hybrid' and hybrid['lm_cpu'] and hybrid['vae_cpu']
+    assert hybrid['streaming'] and not hybrid['gpu_stage']
+    assert desktop_admission(w,hybrid)<40
+    assert adapt_profile(p,w,scarce,4,8)['gpu_stage_lm_over_budget']
+    assert adapt_profile(p,w,rich,1,8)['policy_error']
+    for mode in ('resident','staged','stream','hybrid'):
+        selected=adapt_profile(dict(p,placement_policy=mode),w,rich,18,24)
+        assert selected['desktop_strategy']==mode and not selected['policy_error']
+        assert adapt_profile(dict(p,placement_policy=mode),w,rich,18,24,'gpu_stage_single')['desktop_strategy']==mode
+    assert adapt_profile(dict(p,placement_policy='resident'),w,rich,5,8)['policy_error']
+    assert adapt_profile(dict(p,placement_policy='staged'),w,rich,4,8)['policy_error']
+    assert adapt_profile(dict(p,device='cpu'),w,rich,0,0)['desktop_strategy']=='cpu'

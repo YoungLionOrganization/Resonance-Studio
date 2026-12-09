@@ -96,36 +96,66 @@ def desktop_reserves(profile, memory, total):
 
 
 def desktop_profile(profile, work, memory, free, total, stage):
+    """Choose a feasible placement, not just the smallest VRAM footprint."""
     p = dict(profile, vae_chunk=256, serial=True, backend='pt', quantization=None)
+    requested = p.get('placement_policy', 'auto')
+    if requested not in ('auto', 'resident', 'staged', 'stream', 'hybrid'):
+        raise ValueError('Unknown placement policy: '+str(requested))
     ram_reserve, vram_reserve = desktop_reserves(p, memory, total)
     usable = max(0, free-vram_reserve)
     p.update(desktop_ram_reserve_gib=ram_reserve, desktop_vram_reserve_gib=vram_reserve,
-             desktop_usable_vram_gib=usable, desktop_policy=True)
+             desktop_usable_vram_gib=usable, desktop_policy=True,
+             placement_policy=requested, gpu_stage_lm_over_budget=False,
+             policy_error=None, backed_whole=False)
     if not p['device'].startswith('cuda'):
-        # CPU is a deliberate device selection, not a surprise GPU fallback.
         p.update(offload=False, offload_dit=False, streaming=False, lm_cpu=True, vae_cpu=True,
-                 desktop_strategy='cpu', gpu_stage=False)
+                 desktop_strategy='cpu', gpu_stage=False, stream_checkpoint_backing=False)
+        if requested not in ('auto', 'hybrid'):
+            p['policy_error']='Selected placement requires CUDA'
         return p
     combined = dit_cuda_budget(work) + work['aux_gib'] + (
         lm_cuda_budget(work) if work['lm_gib'] else 0)
-    resident = stage == 'initial' and usable >= combined
+    lm_fits = not work['lm_gib'] or usable >= lm_cuda_budget(work)
+    dit_fits = not work['need_dit'] or usable >= dit_cuda_budget(work)
+    # A minimum streaming workspace is a heuristic, not a guarantee.
+    min_gpu = 2.5 if work['need_dit'] else 0
+    available = memory.get('ram_free')
+    hybrid_ram = work['dit_gib'] + 2*work['lm_gib'] + work['aux_gib'] + 1.5 + ram_reserve
+    hybrid_fits = available is not None and available >= hybrid_ram
+    strategy = requested
+    if requested == 'auto':
+        if stage == 'initial' and usable >= combined:
+            strategy = 'resident'
+        elif lm_fits and dit_fits and stage not in ('gpu_stage_stream','gpu_stage_single'):
+            strategy = 'staged'
+        elif lm_fits and usable >= min_gpu:
+            strategy = 'stream'
+        elif hybrid_fits and usable >= min_gpu and not p.get('verify_cuda_lm'):
+            strategy = 'hybrid'
+        else:
+            strategy = 'stream'
+    resident = strategy == 'resident'
+    hybrid = strategy == 'hybrid'
+    stream = work['need_dit'] and (strategy == 'stream' or (hybrid and not dit_fits))
     p.update(offload=not resident, offload_dit=not resident,
-             lm_cpu=False, vae_cpu=False, gpu_stage=True,
-             desktop_strategy='resident' if resident else 'staged',
-             streaming=False, backed_whole=False)
+             lm_cpu=hybrid, vae_cpu=hybrid, gpu_stage=not hybrid,
+             desktop_strategy=strategy, streaming=stream,
+             backed_whole=bool(work['need_dit'] and strategy=='staged' and p.get('stream_checkpoint_backing')))
+    p['stream_checkpoint_backing'] = bool((stream or p['backed_whole']) and p.get('stream_checkpoint_backing'))
     if not resident:
-        stream = work['need_dit'] and (usable < dit_cuda_budget(work)
-                    or stage in ('gpu_stage_stream','gpu_stage_single'))
-        p.update(streaming=stream, desktop_strategy='stream' if stream else 'staged',
-                 backed_whole=bool(work['need_dit'] and not stream and p.get('stream_checkpoint_backing')))
-        # Respect desktop VRAM reserve even in the live block allocator.
         p['stream_reserve_mib'] = max(256, int(p.get('stream_reserve_mib',1536))) + int(vram_reserve*1024)
-        if stage == 'gpu_stage_single':
-            p['stream_max_blocks'] = 1
-        if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single'):
-            p['vae_chunk'] = 128
-    p['stream_checkpoint_backing'] = bool(not resident and work['need_dit'] and p.get('stream_checkpoint_backing'))
-    p['gpu_stage_lm_over_budget'] = bool(work['lm_gib'] and usable < lm_cuda_budget(work))
+    if stage == 'gpu_stage_single':
+        p['stream_max_blocks'] = 1
+    if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single') or hybrid:
+        p['vae_chunk'] = 128
+    if resident and usable < combined:
+        p['policy_error']='Resident GPU placement exceeds available VRAM budget'
+    elif strategy == 'staged' and not dit_fits:
+        p['policy_error']='Whole-component GPU placement exceeds available VRAM budget'
+    elif not hybrid and not lm_fits:
+        p['gpu_stage_lm_over_budget'] = True
+    elif usable < min_gpu:
+        p['policy_error']='Insufficient VRAM for estimated decoder streaming workspace'
     return p
 
 
@@ -139,6 +169,9 @@ def desktop_admission(work, profile, cache_hit=False):
     if profile['desktop_strategy'] == 'resident':
         # Cold load can still require host staging, even for resident CUDA.
         return max(work['dit_gib'], work['lm_gib'], work['aux_gib']) + 1.5 + reserve
+    if profile['desktop_strategy'] == 'hybrid':
+        # CPU LM and VAE, GPU DiT: account for full FP32 LM host storage.
+        return ram_required(work, profile) + reserve
     if profile.get('stream_checkpoint_backing'):
         return staged_ram_required(work, profile) + reserve
     return ram_required(work, profile) + reserve
