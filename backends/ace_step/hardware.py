@@ -159,6 +159,34 @@ def desktop_profile(profile, work, memory, free, total, stage):
     return p
 
 
+def select_lm_loader(profile, work):
+    """Separate checkpoint loading from runtime device placement."""
+    p = dict(profile)
+    requested = p.get('lm_loader_policy')
+    if requested is None:  # preserve old clients and --low-memory-lm
+        requested = 'bf16_host' if p.get('low_memory_lm') else 'standard'
+    if requested not in ('auto','standard','bf16_host','direct_gpu'):
+        raise ValueError('Unknown LM loader policy: '+str(requested))
+    cuda_lm = p['device'].startswith('cuda') and not p['lm_cpu'] and p['backend']=='pt'
+    root = Path(p['repo']).expanduser()/'checkpoints'/p['lm']
+    safe = (root/'model.safetensors').is_file() or (root/'model.safetensors.index.json').is_file()
+    effective = requested
+    if not work['lm_gib']:
+        effective = 'standard'
+    elif requested == 'auto':
+        # Prefer the physically validated low-memory host loader. Direct
+        # GPU placement remains opt-in until checkpoint tests pass.
+        effective = 'bf16_host' if cuda_lm and safe else 'standard'
+    if effective in ('bf16_host','direct_gpu') and not (cuda_lm and safe):
+        p['policy_error'] = 'Selected LM loader requires CUDA PyTorch and local safetensors'
+    if effective == 'direct_gpu' and p['offload']:
+        p['policy_error'] = 'Direct GPU LM loading requires resident GPU placement (no LM CPU offload)'
+    p.update(lm_loader_policy=requested, effective_lm_loader=effective,
+             low_memory_lm=effective in ('bf16_host','direct_gpu'),
+             direct_gpu_lm=effective=='direct_gpu')
+    return p
+
+
 def desktop_admission(work, profile, cache_hit=False):
     reserve = profile['desktop_ram_reserve_gib']
     if cache_hit:

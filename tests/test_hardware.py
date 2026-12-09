@@ -154,3 +154,21 @@ def test_adaptive_ram_rich_vram_poor_and_manual_strategies(tmp_path):
     assert adapt_profile(dict(p,placement_policy='resident'),w,rich,5,8)['policy_error']
     assert adapt_profile(dict(p,placement_policy='staged'),w,rich,4,8)['policy_error']
     assert adapt_profile(dict(p,device='cpu'),w,rich,0,0)['desktop_strategy']=='cpu'
+
+
+def test_lm_loader_policy_respects_residency(tmp_path):
+    from backends.ace_step.hardware import select_lm_loader
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    folder=tmp_path/'checkpoints'/s['lm']
+    folder.mkdir(parents=True)
+    (folder/'model.safetensors').touch()
+    work=workload(s,dict(audio_duration=15),True)
+    p=profile(**s,memory_mode='adaptive',lm_loader_policy='auto')
+    resident=adapt_profile(p,work,{'ram_total':32,'ram_free':20},18,24)
+    assert select_lm_loader(resident,work)['effective_lm_loader']=='bf16_host'
+    direct=select_lm_loader(dict(resident,lm_loader_policy='direct_gpu'),work)
+    assert direct['direct_gpu_lm'] and not direct['policy_error']
+    staged=adapt_profile(p,work,{'ram_total':32,'ram_free':20},7,8)
+    assert select_lm_loader(dict(staged,lm_loader_policy='direct_gpu'),work)['policy_error']
+    hybrid=adapt_profile(p,work,{'ram_total':64,'ram_free':40},4,8)
+    assert select_lm_loader(hybrid,work)['effective_lm_loader']=='standard'

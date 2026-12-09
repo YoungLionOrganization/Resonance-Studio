@@ -45,3 +45,25 @@ def test_wrong_checkpoint_rejected(tmp_path):
         with low_memory_lm(None,tmp_path,"bf16",lambda *a,**kw:None,module=module):
             module.AutoModelForCausalLM.from_pretrained(tmp_path/"other")
     assert module.AutoModelForCausalLM is original
+
+
+def test_direct_gpu_loader_requires_exact_device(tmp_path):
+    (tmp_path/"model.safetensors").touch()
+    calls,events=[],[]
+    p=Parameter()
+    p.device="cuda:0"
+    model=SimpleNamespace(parameters=lambda:[p])
+    def load(path,**kwargs):
+        calls.append(kwargs)
+        return model
+    original=SimpleNamespace(from_pretrained=load)
+    module=SimpleNamespace(AutoModelForCausalLM=original)
+    with low_memory_lm(None,tmp_path,"bf16",lambda event,**data:events.append(data),module=module,device="cuda:0"):
+        module.AutoModelForCausalLM.from_pretrained(tmp_path)
+    assert calls[0]["device_map"]=={"":"cuda:0"}
+    assert events[0]["mode"]=="direct_gpu_bf16"
+    p.device="cpu"
+    with pytest.raises(RuntimeError,match="not fully resident"):
+        with low_memory_lm(None,tmp_path,"bf16",lambda *a,**kw:None,module=module,device="cuda:0"):
+            module.AutoModelForCausalLM.from_pretrained(tmp_path)
+    assert module.AutoModelForCausalLM is original

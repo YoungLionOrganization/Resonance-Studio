@@ -11,14 +11,14 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
     from .lm_loading import low_memory_lm
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -233,7 +233,7 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), settings.get('low_memory_lm'))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), settings.get('low_memory_lm'), settings.get('direct_gpu_lm'))
 
     def load(self, settings, model, need_dit=True, trace=None):
         def stage(name):
@@ -315,9 +315,16 @@ class Runtime:
                     import torch
                     opts['dtype'] = torch.bfloat16
                 with stage('load:lm'):
-                    context = low_memory_lm(self.lm, checkpoints/settings['lm'], torch.bfloat16, self.emit) if direct else nullcontext()
+                    target = str(torch.device(settings['device'])) if direct and settings.get('direct_gpu_lm') else None
+                    if target == 'cuda':
+                        target = f'cuda:{torch.cuda.current_device()}'
+                    context = low_memory_lm(self.lm, checkpoints/settings['lm'], torch.bfloat16, self.emit, device=target) if direct else nullcontext()
                     with context:
                         init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
+                if settings.get('direct_gpu_lm'):
+                    model_params = list(self.lm.llm.parameters())
+                    if not model_params or any(str(p.device) != target for p in model_params):
+                        raise RuntimeError('Direct GPU LM: upstream moved weights away from requested device')
                 if direct:
                     trim_host_allocator()
             self.key = key
@@ -346,6 +353,7 @@ class Runtime:
         memory = system_memory()
         work = workload(settings, raw, lm_required, op not in ('sample', 'format'))
         initial = adapt_profile(memory_profile(settings, free, total, duration=duration, lm_required=lm_required), work, memory, free, total)
+        initial = select_lm_loader(initial, work)
         estimate = ram_required(work, initial)
         self.warn(f"Hardware: {memory['cpu']} | RAM free {memory['ram_free']} GiB | swap free {memory['swap_free']} GiB")
         self.warn(f"Workload: {work['model']} ({work['dit_gib']} GiB) | LM {work['lm']} ({work['lm_gib']} GiB) | estimated host RAM {estimate:.1f} GiB")
@@ -396,7 +404,7 @@ class Runtime:
                 profile.update(offload=True, offload_dit=True, serial=True, backend='pt')
             if stage in ('stream_single', 'stream_cpu_lm'):
                 profile['stream_max_blocks'] = 1
-            profile = adapt_profile(profile, work, memory, free, total, stage)
+            profile = select_lm_loader(adapt_profile(profile, work, memory, free, total, stage), work)
             available = ram_available()
             if available is not None and available < 1.5:
                 self.unload()
@@ -423,6 +431,7 @@ class Runtime:
                     memory = system_memory()
                     profile = adapt_profile(memory_profile(settings, free, total,
                         duration=duration, lm_required=lm_required), work, memory, free, total, stage)
+                    profile = select_lm_loader(profile, work)
                     estimate = ram_required(work, profile)
                     cold_admission = desktop_admission(work, profile)
                     available = ram_available()
@@ -431,11 +440,12 @@ class Runtime:
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
-                      policy_error=profile.get('policy_error'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
+                      policy_error=profile.get('policy_error'), lm_loader_policy=profile.get('lm_loader_policy'),
+                      effective_lm_loader=profile.get('effective_lm_loader'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
                       desktop_vram_reserve_gib=profile.get('desktop_vram_reserve_gib'), desktop_usable_vram_gib=profile.get('desktop_usable_vram_gib'),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
-                      lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
+                      lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'direct_gpu_bf16' if profile.get('direct_gpu_lm') else 'cuda'),
                       streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
                       vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
                       dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)

@@ -9,7 +9,7 @@ import inspect
 
 
 @contextmanager
-def low_memory_lm(handler, checkpoint, dtype, emit, *, module=None):
+def low_memory_lm(handler, checkpoint, dtype, emit, *, module=None, device=None):
     checkpoint = Path(checkpoint).resolve()
     if not ((checkpoint / "model.safetensors").is_file() or
             (checkpoint / "model.safetensors.index.json").is_file()):
@@ -33,12 +33,16 @@ def low_memory_lm(handler, checkpoint, dtype, emit, *, module=None):
                 kwargs.pop(key, None)
             kwargs.update(torch_dtype=dtype, low_cpu_mem_usage=True,
                           use_safetensors=True, local_files_only=True)
+            if device is not None:
+                kwargs['device_map'] = {'': device}
             model = original.from_pretrained(path, *args, **kwargs)
             params = list(model.parameters())
             if not params or any(p.is_meta or (p.is_floating_point() and p.dtype != dtype) for p in params):
                 raise RuntimeError("Low-memory LM: loaded parameter dtype or materialization check failed")
+            if device is not None and any(str(p.device) != device for p in params):
+                raise RuntimeError('Direct GPU LM: weights not fully resident on requested device')
             calls += 1
-            emit("lm_loader", mode="direct_bf16", parameters=sum(p.numel() for p in params),
+            emit("lm_loader", mode="direct_gpu_bf16" if device else "direct_bf16", parameters=sum(p.numel() for p in params),
                  weight_bytes=sum(p.numel()*p.element_size() for p in params))
             return model
 
