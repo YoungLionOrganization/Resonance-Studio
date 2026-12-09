@@ -213,5 +213,7 @@
   "Desktop VRAM reserve": "Desktop VRAM reserve",
   "Release idle cache after": "Release idle cache after",
   "Idle model cache released to protect desktop resources.": "Idle model cache released to protect desktop resources.",
-  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback."
+  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.",
+  "Low-memory LM loading": "Low-memory LM loading",
+  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Experimental local BF16 LM loading; requires CUDA and compatible Transformers."
 }

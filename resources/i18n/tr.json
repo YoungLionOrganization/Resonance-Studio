@@ -213,5 +213,7 @@
   "Desktop VRAM reserve": "Masaüstü VRAM rezervi",
   "Release idle cache after": "Boştaki modeli boşaltma süresi",
   "Idle model cache released to protect desktop resources.": "Masaüstü kaynaklarını korumak için boştaki model belleği boşaltıldı.",
-  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Uyarlanabilir masaüstü sistem belleği ayırır, CUDA'yı tercih eder ve boştaki modelleri boşaltır. Kapasite yetersizse zorunlu CPU fallback yerine üretim durur."
+  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Uyarlanabilir masaüstü sistem belleği ayırır, CUDA'yı tercih eder ve boştaki modelleri boşaltır. Kapasite yetersizse zorunlu CPU fallback yerine üretim durur.",
+  "Low-memory LM loading": "Düşük RAM'li LM yükleme",
+  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Deneysel yerel BF16 LM yükleme; CUDA ve uyumlu Transformers gerekir."
 }

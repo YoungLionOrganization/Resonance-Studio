@@ -309,3 +309,45 @@ Keep ordinary desktop applications open for this test. If it refuses the
 job, inspect memory_plan events before adjusting reserves; do not disable
 safety merely to make a test pass. True low-RAM initial model loading and
 live mid-job memory migration are separate optimization work.
+
+
+### Adaptive physical validation, 9 December 2026 (f3fa9e3)
+
+One of two 15-second Turbo + 1.7B LM cases passed. Both selected partial
+decoder streaming with the 2.1795 GiB desktop RAM reserve and 0.6062 GiB
+VRAM reserve. The first started at 9.566 GiB available RAM and stopped
+at the second admission check (6.734 available versus 7.63 required).
+The second started at 10.994 GiB and passed that check (7.694 available).
+It produced valid 48 kHz stereo audio in 53.743 seconds, all 24 decoder
+blocks, eight forwards and six CUDA VAE decodes. Peak allocated CUDA
+memory was 3.554 GiB. LM loading took 24.973 seconds, with sampled peak
+RSS 13.883 GiB, peak swap 5.561 GiB and minimum host available RAM
+2.514 GiB. Only about 8.1 MiB of PyTorch CUDA allocation was observed
+during LM loading. RSS and swap maxima need not coincide; mapped file
+pages can inflate RSS without equally reducing available RAM.
+
+The current upstream main LM loader calls from_pretrained before
+converting to the target dtype. The exact locally tested ACE revision
+could not be retrieved remotely; compatibility with that revision is
+not assumed. The opt-in low-memory LM adapter scopes the loader
+override to the selected local safetensors checkpoint, supplies BF16
+and low_cpu_mem_usage to Transformers, checks materialized parameter
+dtype, emits lm_loader evidence, and restores the upstream module
+binding even on failure. It leaves ACE tokenization, constrained
+decoding and generation intact. No numerical parity or actual memory
+improvement is claimed before testing. The existing admission
+thresholds and default profile behavior are unchanged. Some Transformers
+versions may require Accelerate for low_cpu_mem_usage.
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing --low-memory-lm
+```
+
+First compare under an already-admissible initial memory state; the
+6.734 GiB staged admission rejection remains intentional until actual
+loading measurements justify revising the estimate. Check lm_loaders
+and load:lm stage memory/time. This adapter does not guarantee browser
+responsiveness, eliminate LM offload, or solve all low-memory cases.

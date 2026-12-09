@@ -213,5 +213,7 @@
   "Desktop VRAM reserve": "Masaüstü VRAM ehtiyatı",
   "Release idle cache after": "Boş modelin azad edilmə müddəti",
   "Idle model cache released to protect desktop resources.": "Masaüstü resurslarını qorumaq üçün boş model yaddaşı azad edildi.",
-  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptiv masaüstü sistem yaddaşı ayırır, CUDA-ya üstünlük verir və boş modelləri azad edir. Tutum çatmadıqda məcburi CPU keçidi əvəzinə yaratma dayanır."
+  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptiv masaüstü sistem yaddaşı ayırır, CUDA-ya üstünlük verir və boş modelləri azad edir. Tutum çatmadıqda məcburi CPU keçidi əvəzinə yaratma dayanır.",
+  "Low-memory LM loading": "Az RAM ilə LM yükləmə",
+  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Eksperimental yerli BF16 LM yükləmə; CUDA və uyğun Transformers tələb olunur."
 }

@@ -848,6 +848,7 @@ QJsonObject Workspace::engineSettings() const
         {"stream_checkpoint_backing", settings.value("ace-stream-backing", false).toBool()},
         {"quantization", settings.value("ace-quant", "auto").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
+        {"low_memory_lm", settings.value("ace-low-memory-lm", false).toBool()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
     };
 }
@@ -1036,6 +1037,16 @@ void Workspace::chooseEngineSettings()
     auto *enableLm = new QCheckBox(&dialog);
     enableLm->setChecked(engine.value("init_llm").toBool());
     form.addRow(trKey("Enable LM"), enableLm);
+    auto *lowMemoryLm=new QCheckBox(&dialog);
+    lowMemoryLm->setChecked(engine.value("low_memory_lm").toBool());
+    lowMemoryLm->setToolTip(trKey("Experimental local BF16 LM loading; requires CUDA and compatible Transformers."));
+    form.addRow(trKey("Low-memory LM loading"),lowMemoryLm);
+    auto updateLmControls=[=]{
+        lowMemoryLm->setEnabled(enableLm->isChecked() && device->currentText()!="cpu");
+    };
+    connect(enableLm,&QCheckBox::toggled,&dialog,updateLmControls);
+    connect(device,&QComboBox::currentTextChanged,&dialog,updateLmControls);
+    updateLmControls();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(trKey("OK"));
     buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
@@ -1057,6 +1068,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-stream-backing", backing->isChecked());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
+    settings.setValue("ace-low-memory-lm", lowMemoryLm->isEnabled() && lowMemoryLm->isChecked());
     updateSummary();updateModelTooltip();
 }
 
@@ -1302,7 +1314,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader") {
         if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
