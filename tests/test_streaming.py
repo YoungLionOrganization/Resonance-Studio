@@ -286,3 +286,25 @@ def test_gpu_utilization_parser_and_summary():
     report=summarize([{"devices":devices},{"devices":[second]}])
     assert report[0]["mean_utilization_percent"]==80
     assert report[0]["peak_memory_used_mib"]==6500
+
+
+def test_deactivate_releases_cache_and_static_after_group_error(fake_cuda, monkeypatch):
+    model, _ = fake_cuda
+    streamer = BlockStreamer(model, "cuda:0", reserve_mib=256, max_blocks=2)
+    streamer.activate()
+    streamer.load_group(0,1)
+    streamer.cached,streamer.resident=streamer.resident,[]
+    streamer.load_group(1,2)
+    original=streamer.release_group
+    calls=[]
+    def fail_once():
+        original()
+        calls.append(True)
+        if len(calls)==1:
+            raise RuntimeError('simulated group release failure')
+    monkeypatch.setattr(streamer,'release_group',fail_once)
+    with pytest.raises(RuntimeError,match='simulated group release failure'):
+        streamer.deactivate()
+    assert not streamer.active and not streamer.cached and not streamer.resident
+    assert all(p.device.type=='cpu' for p in model.parameters())
+    assert not streamer.hooks
