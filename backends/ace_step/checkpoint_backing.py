@@ -37,7 +37,7 @@ def rebind_checkpoint(model, blocks, folder, *, reclaim_mib=512, emit=None):
         previous = selected.get(id(param))
         if previous is not None and (previous[0] is not module or previous[1] != key):
             raise RuntimeError("Checkpoint backing: shared decoder parameter slots")
-    del param
+    param = None
     names = {name: selected[id(p)] for name,p in model.named_parameters() if id(p) in selected}
     if len(names) != len(selected) or not names:
         raise RuntimeError("Checkpoint backing: ambiguous decoder parameter names")
@@ -51,6 +51,18 @@ def rebind_checkpoint(model, blocks, folder, *, reclaim_mib=512, emit=None):
             if not shard or Path(shard).name != shard or shard in (".", ".."):
                 raise RuntimeError("Checkpoint backing: missing decoder weight "+name)
             sources.setdefault(shard, []).append(name)
+    # Validate shard coverage and tensor metadata before replacing any slot.
+    for shard, keys in sources.items():
+        with safe_open(str(folder/shard), framework="pt", device="cpu") as handle:
+            available = set(handle.keys())
+            for name in keys:
+                if name not in available:
+                    raise RuntimeError("Checkpoint backing: missing decoder weight "+name)
+                module,key = names[name]
+                old = module._parameters[key]
+                if old.device.type != "cpu" or old.requires_grad or tuple(handle.get_slice(name).get_shape()) != tuple(old.shape):
+                    raise RuntimeError("Checkpoint backing: transformed or incompatible weight "+name)
+    old = None
     total = 0
     reclaimed_at = 0
     interval = max(1, int(reclaim_mib))*1024**2
