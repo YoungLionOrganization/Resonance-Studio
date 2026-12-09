@@ -24,6 +24,9 @@ QJsonObject Workspace::engineSettings() const
         {"stream_reserve_mib", settings.value("ace-stream-reserve", 1536).toInt()},
         {"stream_budget_mib", settings.value("ace-stream-budget", 0).toInt()},
         {"stream_checkpoint_backing", settings.value("ace-stream-backing", false).toBool()},
+        {"stream_cache_mib", settings.value("ace-layer-cache-mib", 0).toInt()},
+        {"audio_codec", settings.value("ace-audio-codec", "native").toString()},
+        {"cpu_threads", settings.value("ace-cpu-threads", 0).toInt()},
         {"quantization", settings.value("ace-quant", "auto").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
         {"lm_loader_policy", settings.value("ace-lm-loader-policy", settings.contains("ace-low-memory-lm") && settings.value("ace-low-memory-lm").toBool() ? QString("bf16_host") : QString("auto")).toString()},
@@ -132,6 +135,26 @@ void Workspace::chooseEngineSettings()
     backing->setChecked(engine.value("stream_checkpoint_backing").toBool());
     backing->setToolTip(trKey("Experimental: reuse exact checkpoint weights and check RAM before loading the LM."));
     form.addRow(trKey("Checkpoint-backed streaming"), backing);
+    auto *codec = new QComboBox(&dialog);
+    codec->addItem(trKey("Native codec"), "native");
+    codec->addItem(trKey("Split codec (experimental)"), "split");
+    codec->addItem(trKey("Verify codec parity (experimental)"), "verify");
+    codec->setCurrentIndex(qMax(0, codec->findData(engine.value("audio_codec").toString())));
+    form.addRow(trKey("Audio codec"), codec);
+    auto *layerCache = new QSpinBox(&dialog);
+    layerCache->setRange(0,8192);layerCache->setSingleStep(256);
+    layerCache->setSpecialValueText(trKey("Off"));layerCache->setSuffix(" MiB");
+    layerCache->setValue(engine.value("stream_cache_mib").toInt());
+    form.addRow(trKey("GPU layer cache budget"),layerCache);
+    auto *codecNotice = new QLabel(trKey("Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing."), &dialog);
+    codecNotice->setWordWrap(true);
+    form.addRow(codecNotice);
+    auto *cpuThreads = new QSpinBox(&dialog);
+    cpuThreads->setRange(0,256);
+    cpuThreads->setSpecialValueText(trKey("Auto"));
+    cpuThreads->setValue(engine.value("cpu_threads").toInt());
+    cpuThreads->setToolTip(trKey("Limit PyTorch intra-op threads for this job. Auto preserves the runtime default."));
+    form.addRow(trKey("CPU inference threads"),cpuThreads);
     auto *streamNotice = new QLabel(trKey("Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."), &dialog);
     streamNotice->setWordWrap(true);
     form.addRow(streamNotice);
@@ -158,6 +181,22 @@ void Workspace::chooseEngineSettings()
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
     updateStreamControls();
+    auto updateCodecControls = [=] {
+        const bool compatible = mode->currentData().toString()=="adaptive" &&
+            lifecycle->currentData().toString()=="unloading_lazy" && device->currentText()!="cpu" &&
+            (placement->currentData().toString()=="auto" || placement->currentData().toString()=="stream" ||
+             placement->currentData().toString()=="staged" || placement->currentData().toString()=="sequential");
+        codec->setEnabled(compatible);
+        if (!compatible) codec->setCurrentIndex(0);
+        const bool cacheCompatible = compatible && codec->currentData().toString()=="split" &&
+            placement->currentData().toString()=="stream" && backing->isChecked();
+        layerCache->setEnabled(cacheCompatible);
+        if (!cacheCompatible) layerCache->setValue(0);
+    };
+    for (auto *combo : {mode, lifecycle, placement, device, codec})
+        connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateCodecControls);
+    connect(backing, &QCheckBox::toggled, &dialog, updateCodecControls);
+    updateCodecControls();
     auto *enableLm = new QCheckBox(&dialog);
     enableLm->setChecked(engine.value("init_llm").toBool());
     form.addRow(trKey("Enable LM"), enableLm);
@@ -196,6 +235,9 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-stream-reserve", streamReserve->value());
     settings.setValue("ace-stream-budget", streamBudget->value());
     settings.setValue("ace-stream-backing", backing->isChecked());
+    settings.setValue("ace-audio-codec", codec->currentData().toString());
+    settings.setValue("ace-layer-cache-mib", layerCache->value());
+    settings.setValue("ace-cpu-threads", cpuThreads->value());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
     settings.setValue("ace-lm-loader-policy", lmLoader->isEnabled() ? lmLoader->currentData().toString() : QString("auto"));
