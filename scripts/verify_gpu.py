@@ -230,6 +230,7 @@ def run_case(args, model, profile, directory):
                   quantization="off" if profile in ("stream","gpu_stage","adaptive") else args.quantization,
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
                   stream_checkpoint_backing=args.checkpoint_backing,
+                  low_memory_lm=args.low_memory_lm,
                   desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
                   desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
@@ -253,10 +254,13 @@ def run_case(args, model, profile, directory):
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
     if profile in ('gpu_stage','adaptive') and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
         raise ValueError('No successful CUDA VAE decode evidence')
+    lm_loaders = report_events(directory, 'lm_loader')
+    if args.low_memory_lm and args.lm and not any(e.get('mode') == 'direct_bf16' for e in lm_loaders):
+        raise ValueError('No direct BF16 LM load evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
-                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device, checkpoint_backing=False):
@@ -284,6 +288,7 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--low-memory-lm", action="store_true", help="Experimental direct BF16 safetensors LM loading")
     parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)
     parser.add_argument("--desktop-vram-reserve-mib", type=int, default=0)
     parser.add_argument("--max-blocks", type=int, default=4)
@@ -329,7 +334,7 @@ def main():
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
                     case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)

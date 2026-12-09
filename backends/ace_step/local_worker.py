@@ -16,12 +16,14 @@ if __package__:
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
+    from .lm_loading import low_memory_lm
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace
+    from lm_loading import low_memory_lm
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -231,7 +233,7 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), settings.get('low_memory_lm'))
 
     def load(self, settings, model, need_dit=True, trace=None):
         def stage(name):
@@ -306,8 +308,18 @@ class Runtime:
                 opts = dict(checkpoint_dir=str(checkpoints), lm_model_path=settings['lm'], backend=settings['backend'],
                             device='cpu' if settings['lm_cpu'] else ('cuda' if settings['device'].startswith('cuda') else settings['device']),
                             offload_to_cpu=settings['offload'] and not settings['lm_cpu'])
+                direct = bool(settings.get('low_memory_lm'))
+                if direct:
+                    if settings['lm_cpu'] or settings['backend'] != 'pt' or not settings['device'].startswith('cuda'):
+                        raise RuntimeError('Low-memory LM requires the CUDA PyTorch LM backend')
+                    import torch
+                    opts['dtype'] = torch.bfloat16
                 with stage('load:lm'):
-                    init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
+                    context = low_memory_lm(self.lm, checkpoints/settings['lm'], torch.bfloat16, self.emit) if direct else nullcontext()
+                    with context:
+                        init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
+                if direct:
+                    trim_host_allocator()
             self.key = key
             self.status('Models ready')
         except BaseException:
