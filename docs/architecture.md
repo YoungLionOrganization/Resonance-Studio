@@ -1,9 +1,57 @@
-# Native migration
+# Architecture
 
-The scope of 0.1.0 is the native workspace and existing backend integration. Keep inference independent of Qt. The user interface owns editor state, queue, persistent history and playback. The Python worker owns model initialization, tensor execution and memory plans. Only JSON messages and file paths cross the process boundary. Do not introduce a web service for local work.
+Resonance Studio is a native desktop client for local inference. The first
+backend is ACE-Step. The goal is independence from a particular operating
+system, GPU vendor, model installation path, and GUI service, not a
+premature rewrite of the model implementation.
 
-Protocol: a single pending command per worker, newline-delimited UTF-8 JSON, `ready`, `status`, `log`, `progress`, `result`, `error` events. Commands: `generate`, `sample`, `format`, `diagnose`, `shutdown`. Restart on interpreter or repository changes. Cancelling kills only the worker. Waiting jobs keep their generation parameters and engine settings as snapshots.
+## Current boundaries
 
-Default workspace: central track editor, right-side tabified Library / Queue / Track settings / Advanced settings docks (Library initially active), bottom Engine log, playback toolbar and status bar.
+- `src/workspace.cpp`: editor, shell, menus, layout and workspace state.
+- `src/workspace_settings.cpp`: engine settings and runtime preferences.
+- `src/workspace_queue.cpp`: job queue, worker process, JSON events and diagnostics.
+- `src/workspace_library.cpp`: history, audio library and playback integration.
+- `src/runtime_paths.*`: relocatable worker and configured interpreter discovery.
+- `src/hardware_monitor.*`: OS memory status and optional NVIDIA status.
+- `backends/ace_step/local_worker.py`: ACE request execution and adapter.
+- `backends/ace_step/hardware.py`: checkpoint sizing, memory budgets, pure policy selection.
+- `backends/ace_step/system_probe.py`: platform-specific host memory measurements.
+- `backends/ace_step/component_lifecycle.py`, `streaming.py`,
+  `lm_loading.py`, `sequential.py`: ACE-specific inference mechanisms.
+- `backends/ace_step/stage_metrics.py` and `cuda_audit.py`: measurements
+  and verification, not model selection.
 
-Next: build and smoke-test on the real workstation, verify generation against each checkpoint, add backend capability metadata and model-specific defaults, then port additional audio tools. More aggressive GPU memory optimizations should follow real hardware measurements.
+The user interface owns editor state, queue, persistent history and
+playback. Python owns model initialization and tensor execution.
+Only JSON messages and file paths cross the process boundary. Do not
+introduce a web service for local work.
+
+## Process contract
+
+A single pending command per worker; newline-delimited UTF-8 JSON.
+Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
+Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
+optional diagnostic events. Waiting jobs retain their request snapshots.
+Restart on interpreter or repository changes; cancelling terminates the
+worker, not other applications. The wire keys remain stable and
+language-neutral. A future independent backend must implement this
+contract; do not create a speculative registry or second backend.
+
+The native build copies the worker next to the executable; the install
+layout resolves it relative to the executable under `share/resonance-studio`.
+No compiled-in absolute source directory is needed.
+`RESONANCE_WORKER_DIR` can explicitly override the worker directory.
+The interpreter can be an explicit executable or an environment directory.
+
+## Limits
+
+ACE-Step and its Python environment remain runtime dependencies. Its
+private model hooks remain an adapter compatibility risk. CUDA inference
+is physically qualified only for the reported combinations. CPU is an
+existing route, not evidence of acceptable speed. Apple Metal/MPS,
+AMD ROCm, Intel accelerators and packaged runtime provisioning are not
+qualified by this refactor. Windows and macOS CI target compilation and
+backend contract tests, not actual audio inference.
+
+See [runtime priorities](runtime-priorities.md) for measured results,
+open work and release blockers.

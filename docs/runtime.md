@@ -15,12 +15,18 @@ Gradio UI, Ollama, separate desktop AI application or cloud API is required.
 | Backend implementation | ACE-Step source checkout, configured in engine settings |
 | Models | Local DiT, VAE, text encoder and optional LM checkpoints |
 | NVIDIA acceleration | Compatible NVIDIA driver and CUDA-enabled PyTorch; CUDA toolkit is not inherently needed for prebuilt wheels |
-| Hardware status | Optional nvidia-smi; Linux RAM sampling uses procfs |
+| Hardware status | Linux procfs; Windows native memory API; macOS native memory estimate in desktop. Python uses optional psutil for portable telemetry, with a native Windows RAM fallback. NVIDIA status is optional. |
 | Audio | Qt Multimedia platform backend and codecs; ACE audio dependencies vary by requested format |
 
-Default Linux paths are ~/AI/music/ACE-Step-1.5 and ~/AI/.envs/ace,
-both configurable. The app starts the selected environment's bin/python
-(or Scripts/python.exe on Windows), not an arbitrary system interpreter.
+Default development paths are ~/AI/music/ACE-Step-1.5 and ~/AI/.envs/ace,
+both configurable. The app accepts an explicit Python executable or an
+environment directory (venv or supported Conda layout). It does not require
+the source checkout used to compile the desktop. To stage the app and
+worker, use `cmake --install build --config Release --prefix stage`.
+This is not a complete installer: Qt libraries/plugins and the Python
+runtime still need to be provided. On macOS install psutil in the worker
+environment for host admission telemetry. Unsupported/unknown memory
+values stay unknown rather than being reported as zero.
 HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are set for desktop worker startup.
 The worker can retain loaded models between jobs; use Engine > Unload model
 to release them. Closing the app terminates the worker.

@@ -1,0 +1,59 @@
+# Runtime priorities — persistent engineering ledger
+
+Updated 2026-12-09. This is the handoff for every Resonance Studio development
+conversation. Update evidence, not status labels based on speculation.
+
+## Measured baseline
+
+Revision `d94a810`, ACE revision `f36ff660abc7b03aba2d88524f42638e2826793b`,
+RTX 5060, PyTorch 2.10.0+cu128, 15 s Turbo + 1.7B LM, explicit
+`unloading_lazy`, automatic placement and LM loader, checkpoint backing.
+
+- Successful 48 kHz stereo WAV, 15 s, 41.867 s wall time; worker generation 35.819 s.
+- 24/24 decoder blocks, 8 full forwards, 192 calls, 6 CUDA VAE decode calls.
+- Peak sampled RSS 8.81 GiB, peak process swap 641 MiB, minimum available host RAM 6.28 GiB.
+- Peak PyTorch allocated CUDA 3.55 GiB; request end 17.25 MiB.
+- Device-wide sampled mean GPU utilization 15.56%; max 90%. Not kernel occupancy.
+- LM load 16.889 s. Three DiT materializations; first two had zero decoder forwards.
+- 22.51 GiB streamed decoder H2D and equal reported avoided return bytes.
+- Deferred/released lifecycle evidence for DiT, text encoder, VAE, and LM release.
+  Weak-reference evidence does not prove all aliased storage or page cache is gone.
+
+Earlier timings were 79.82/65.00/56.20/53.74/48.89 s across different
+profiles and initial conditions. These are not controlled benchmarks.
+The user report validated this specific combination, not automatic lifecycle,
+all tasks, long audio, repeated generation, other GPUs or desktop responsiveness.
+
+## Open work (priority order)
+
+- [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
+  qualify native builds and runtime installation on Linux, Windows, macOS.
+- [ ] P0: Version/qualify the ACE private-hook adapter; preserve the known
+  successful route. Separate concerns without inventing a second backend.
+- [ ] P0: Independent quantizer/detokenizer loading, or reuse existing
+  code-to-latent output; remove two unnecessary full DiT materializations.
+- [ ] P0: Reproducible benchmark matrix, including 15/60/180 s, repeated
+  jobs, cold/warm cache, different memory pressures, automatic and explicit
+  modes, quality/seed parity and real desktop responsiveness.
+- [ ] P1: GPU layer residency/cache based on actual safe budget; avoid
+  unnecessary PCIe transfers. No unvalidated full-GPU claim.
+- [ ] P1: Direct GPU + lazy loading; validate supported checkpoint paths.
+- [ ] P1: Measured memory planner with bounded history; current estimates
+  are heuristics. Collect RSS/PSS when available, swap activity, I/O and
+  CPU/GPU metrics before claiming resource savings.
+- [ ] P1: Bounded component cache and keep-alive; never load across
+  unverified released references.
+- [ ] P2: Asynchronous prefetch and pinned memory only after profiling
+  proves transfer-bound execution; do not add a complex scheduler first.
+- [ ] P2: BF16/FP8/INT8/INT4 qualification and audio quality parity.
+- [ ] P2: Process isolation if actual memory recovery needs it.
+- [ ] P0 release gate: managed runtime, pinned dependencies, verified
+  checkpoint acquisition, compatibility and packaging; no publication
+  without explicit maintainer authorization.
+
+## Reminder for conversation endings
+
+Report remaining: unnecessary DiT reloads, GPU transfer/cache, measured
+scheduler, direct GPU lazy loading, portability/adapter qualification,
+and full benchmark/quality validation. Keep it short and mark new
+measurements or completions only when verified.
