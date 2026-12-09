@@ -97,6 +97,10 @@ def process_memory():
                 pass
         except (ImportError, OSError, RuntimeError):
             pass
+        except Exception as exc:
+            # Some psutil platforms report permission failures as psutil.Error.
+            if not isinstance(exc, psutil.Error):
+                raise
     available = memory_bytes().get('MemAvailable')
     if available is not None:
         result['host_available_bytes'] = available

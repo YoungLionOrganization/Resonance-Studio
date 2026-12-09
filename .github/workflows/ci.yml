@@ -15,68 +15,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-linux:
-    runs-on: ubuntu-24.04
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Fetch exact event commit (SHA-1 or SHA-256)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          case "${#GITHUB_SHA}" in
-            40) format=sha1 ;;
-            64) format=sha256 ;;
-            *) echo "::error::Unsupported commit hash length"; exit 1 ;;
-          esac
-          git init --object-format="$format" .
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          echo "::add-mask::$auth"
-          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
-          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
-            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
-          fi
-          unset auth GH_TOKEN
-          git checkout --detach "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git rev-parse --show-object-format
-      - name: Install Qt development dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-      - name: Build
-        run: cmake --build build --parallel 2
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-  backend-contract:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Fetch exact event commit (SHA-1 or SHA-256)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          case "${#GITHUB_SHA}" in
-            40) format=sha1 ;;
-            64) format=sha256 ;;
-            *) echo "::error::Unsupported commit hash length"; exit 1 ;;
-          esac
-          git init --object-format="$format" .
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          echo "::add-mask::$auth"
-          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
-          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
-            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
-          fi
-          unset auth GH_TOKEN
-          git checkout --detach "$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git rev-parse --show-object-format
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest
+      - name: Fetch exact event commit (SHA-1 or SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) echo "::error::Unsupported commit hash length"; exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
+          fi
+          unset auth GH_TOKEN
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Linux Qt dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
+      - name: Install macOS Qt dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install qt
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix qt)" >> "$GITHUB_ENV"
+      - name: Install Windows Qt dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtmultimedia -O "$env:RUNNER_TEMP/qt"
+          $qt = "$env:RUNNER_TEMP/qt/6.8.3/msvc2022_64"
+          "CMAKE_PREFIX_PATH=$qt" >> $env:GITHUB_ENV
+          "$qt/bin" >> $env:GITHUB_PATH
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel 2
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify staged installation
+        run: cmake --install build --config Release --prefix stage
+      - name: Verify portable backend contracts
+        run: python -m pip install pytest psutil
       - run: python -m pytest -q

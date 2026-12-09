@@ -57,6 +57,11 @@ int main(int argc, char **argv)
     CHECK(!corrupted.add(QJsonObject{{"path", path}}));
     CHECK(invalid.open(QIODevice::ReadOnly));
     CHECK(invalid.readAll() == "not JSON");
+    const auto system = HardwareMonitor::readSystem();
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    CHECK(system.ramTotalMiB > 0);
+    CHECK(system.ramAvailableMiB >= 0 && system.ramAvailableMiB <= system.ramTotalMiB);
+#endif
     HardwareSample sample;
     CHECK(HardwareMonitor::parseNvidia("RTX 5060, 78, 2345, 8151\n", sample));
     CHECK(sample.gpuUtilization == 78 && sample.vramUsedMiB == 2345 && sample.vramTotalMiB == 8151);

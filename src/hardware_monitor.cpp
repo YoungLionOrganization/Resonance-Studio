@@ -2,6 +2,12 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <utility>
+#if defined(Q_OS_WIN)
+#include <windows.h>
+#elif defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#endif
 
 HardwareMonitor::HardwareMonitor(QObject *parent, std::function<void(const HardwareSample &)> callback)
     : QObject(parent), notify(std::move(callback))
@@ -48,6 +54,31 @@ HardwareSample HardwareMonitor::readSystem()
             else if (parts[0] == "SwapFree:") result.swapAvailableMiB = value / 1024;
         }
     }
+#elif defined(Q_OS_WIN)
+    MEMORYSTATUSEX state{};
+    state.dwLength = sizeof(state);
+    if (GlobalMemoryStatusEx(&state)) {
+        result.ramTotalMiB = qint64(state.ullTotalPhys / (1024*1024));
+        result.ramAvailableMiB = qint64(state.ullAvailPhys / (1024*1024));
+        // Pagefile/commit headroom is not a measurement of free swap.
+    }
+#elif defined(Q_OS_MACOS)
+    uint64_t physical = 0;
+    size_t size = sizeof(physical);
+    if (sysctlbyname("hw.memsize", &physical, &size, nullptr, 0) == 0)
+        result.ramTotalMiB = qint64(physical / (1024*1024));
+    const auto host = mach_host_self();
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    vm_size_t pageSize = 0;
+    if (host_page_size(host, &pageSize) == KERN_SUCCESS &&
+        host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS) {
+        // Free + inactive pages are an estimate of reclaimable memory, not a hard reservation.
+        const auto available = (quint64(vm.free_count) + quint64(vm.inactive_count)) * pageSize;
+        result.ramAvailableMiB = qint64(available / (1024*1024));
+        if (result.ramTotalMiB >= 0) result.ramAvailableMiB = qMin(result.ramAvailableMiB, result.ramTotalMiB);
+    }
+    mach_port_deallocate(mach_task_self(), host);
 #endif
     return result;
 }
