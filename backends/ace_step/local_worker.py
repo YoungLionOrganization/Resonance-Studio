@@ -233,7 +233,7 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), settings.get('low_memory_lm'), settings.get('direct_gpu_lm'))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')))
 
     def load(self, settings, model, need_dit=True, trace=None):
         def stage(name):

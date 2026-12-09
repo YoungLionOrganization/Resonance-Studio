@@ -351,3 +351,45 @@ First compare under an already-admissible initial memory state; the
 loading measurements justify revising the estimate. Check lm_loaders
 and load:lm stage memory/time. This adapter does not guarantee browser
 responsiveness, eliminate LM offload, or solve all low-memory cases.
+
+
+## Configurable placement and LM loading policies
+
+Adaptive desktop now has a separate resource placement selector:
+automatic, resident GPU, stage-wise GPU, GPU block streaming, or hybrid
+CPU LM/VAE + GPU DiT. Automatic prefers resident, then whole-component
+GPU, then streaming, then hybrid when VRAM is insufficient for the LM
+but the conservative host RAM estimate fits. Explicit strategies are
+not silently replaced with another strategy. CPU-only inference can
+be selected via Device; with Device Auto and no CUDA, CPU admission is
+allowed unless disabled by the caller. The CUDA verifier still requires
+GPU DiT. Physical results for hybrid and automatic CPU fallback are
+pending. The policy uses live available memory per job and retry, not
+continuous migration, and retains reserve and admission checks.
+
+LM loading is independently configurable: automatic (validated BF16
+host loader for compatible local CUDA safetensors, otherwise native),
+native ACE, BF16 host, or experimental direct GPU BF16. Direct GPU
+uses a full device map and validates every LM parameter at loading
+and after initialization. It is only allowed without LM CPU offload
+(e.g. resident GPU); it does not implement SSD-to-GPU DMA or lazy
+stage-wise LM eviction. The automatic loader deliberately does not
+select unvalidated direct GPU loading yet. Existing explicit memory
+profiles remain selectable. New GUI configurations default to adaptive
+automatic placement and automatic loader. The direct GPU path requires
+a compatible Transformers/Accelerate stack and physical validation.
+
+Example automatic test (keeps normal desktop applications open):
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing \
+  --placement auto --lm-loader auto
+```
+
+On a GPU with sufficient VRAM for all components, use
+`--placement resident --lm-loader direct_gpu` to qualify direct
+LM loading. Do not expect that combination to fit the RTX 5060 8 GB
+with the 1.7B LM and Turbo simultaneously.

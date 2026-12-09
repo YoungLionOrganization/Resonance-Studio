@@ -215,5 +215,21 @@
   "Idle model cache released to protect desktop resources.": "Masaüstü resurslarını qorumaq üçün boş model yaddaşı azad edildi.",
   "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptiv masaüstü sistem yaddaşı ayırır, CUDA-ya üstünlük verir və boş modelləri azad edir. Tutum çatmadıqda məcburi CPU keçidi əvəzinə yaratma dayanır.",
   "Low-memory LM loading": "Az RAM ilə LM yükləmə",
-  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Eksperimental yerli BF16 LM yükləmə; CUDA və uyğun Transformers tələb olunur."
+  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Eksperimental yerli BF16 LM yükləmə; CUDA və uyğun Transformers tələb olunur.",
+  "Automatic (adaptive desktop)": "Avtomatik (adaptiv masaüstü)",
+  "Legacy automatic": "Əvvəlki avtomatik",
+  "Automatic placement": "Avtomatik yerləşdirmə",
+  "Resident GPU": "Tam GPU yerləşdirməsi",
+  "Stage-wise GPU": "Mərhələli GPU",
+  "GPU block streaming": "GPU blok axını",
+  "Hybrid RAM + GPU": "Hibrid RAM + GPU",
+  "Resource placement": "Resurs yerləşdirməsi",
+  "Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory.": "Hibrid LM və VAE-ni CPU-da, DiT-ni GPU-da işlədir. Avtomatik seçim cari yaddaşa əsaslanır.",
+  "Automatic placement prefers GPU, uses hybrid execution when RAM permits, and preserves desktop memory reserves.": "Avtomatik yerləşdirmə GPU-ya üstünlük verir, RAM imkan verəndə hibrid işləyir və masaüstü yaddaş ehtiyatlarını qoruyur.",
+  "Automatic loader": "Avtomatik yükləyici",
+  "Native ACE loader": "Native ACE yükləyici",
+  "Low-memory BF16 host loader": "Az RAM-li BF16 yükləyici",
+  "Direct GPU BF16 (experimental)": "Birbaşa GPU BF16 (eksperimental)",
+  "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.": "Birbaşa GPU tam GPU yerləşdirməsi və uyğun Transformers tələb edir. Avtomatik rejim uyğun olduqda təsdiqlənmiş BF16 yükləyicisini istifadə edir.",
+  "LM loading method": "LM yükləmə üsulu"
 }

@@ -837,9 +837,10 @@ QJsonObject Workspace::engineSettings() const
         {"env", settings.value("ace-env", QDir::homePath()+"/AI/.envs/ace").toString()},
         {"config", settings.value("ace-dit", "acestep-v15-turbo").toString()},
         {"lm", settings.value("ace-lm", "acestep-5Hz-lm-0.6B").toString()},
-        {"device", settings.value("ace-device", "cuda").toString()},
+        {"device", settings.value("ace-device", "auto").toString()},
         {"backend", "pt"},
         {"memory_mode", settings.value("ace-memory", "adaptive").toString()},
+        {"placement_policy", settings.value("ace-placement-policy", "auto").toString()},
         {"desktop_ram_reserve_mib", settings.value("desktop-ram-reserve", 0).toInt()},
         {"desktop_vram_reserve_mib", settings.value("desktop-vram-reserve", 0).toInt()},
         {"stream_max_blocks", settings.value("ace-stream-blocks", 4).toInt()},
@@ -848,7 +849,7 @@ QJsonObject Workspace::engineSettings() const
         {"stream_checkpoint_backing", settings.value("ace-stream-backing", false).toBool()},
         {"quantization", settings.value("ace-quant", "auto").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
-        {"low_memory_lm", settings.value("ace-low-memory-lm", false).toBool()},
+        {"lm_loader_policy", settings.value("ace-lm-loader-policy", settings.contains("ace-low-memory-lm") && settings.value("ace-low-memory-lm").toBool() ? QString("bf16_host") : QString("auto")).toString()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
     };
 }
@@ -969,14 +970,23 @@ void Workspace::chooseEngineSettings()
     device->setCurrentText(engine.value("device").toString());
     form.addRow(trKey("Device"), device);
     auto *mode = new QComboBox(&dialog);
-    mode->addItem(trKey("Adaptive desktop"), "adaptive");
-    mode->addItem(trKey("Auto"), "auto");
+    mode->addItem(trKey("Automatic (adaptive desktop)"), "adaptive");
+    mode->addItem(trKey("Legacy automatic"), "auto");
     mode->addItem(trKey("GPU preferred"), "gpu");
     mode->addItem(trKey("GPU priority (stage-wise)"), "gpu_stage");
     mode->addItem(trKey("Safe"), "safe");
     mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
     form.addRow(trKey("Memory profile"), mode);
+    auto *placement=new QComboBox(&dialog);
+    placement->addItem(trKey("Automatic placement"),"auto");
+    placement->addItem(trKey("Resident GPU"),"resident");
+    placement->addItem(trKey("Stage-wise GPU"),"staged");
+    placement->addItem(trKey("GPU block streaming"),"stream");
+    placement->addItem(trKey("Hybrid RAM + GPU"),"hybrid");
+    placement->setCurrentIndex(qMax(0,placement->findData(engine.value("placement_policy").toString())));
+    placement->setToolTip(trKey("Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory."));
+    form.addRow(trKey("Resource placement"),placement);
     auto *ramReserve=new QSpinBox(&dialog);
     ramReserve->setRange(0,65536);ramReserve->setSingleStep(256);ramReserve->setSpecialValueText(trKey("Auto"));ramReserve->setSuffix(" MiB");
     ramReserve->setValue(engine.value("desktop_ram_reserve_mib").toInt());
@@ -1023,13 +1033,14 @@ void Workspace::chooseEngineSettings()
         const bool adaptive=mode->currentData().toString()=="adaptive";
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
         const bool streaming = mode->currentData().toString() == "stream" || gpuStage || adaptive;
+        placement->setEnabled(adaptive);
         ramReserve->setEnabled(adaptive);vramReserve->setEnabled(adaptive);idleTimeout->setEnabled(adaptive);
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
         streamBudget->setEnabled(streaming);
         backing->setEnabled(streaming);
         streamNotice->setVisible(streaming);
-        streamNotice->setText(trKey(adaptive ? "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback." : gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
+        streamNotice->setText(trKey(adaptive ? "Automatic placement prefers GPU, uses hybrid execution when RAM permits, and preserves desktop memory reserves." : gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
         quant->setEnabled(!streaming);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
@@ -1037,12 +1048,16 @@ void Workspace::chooseEngineSettings()
     auto *enableLm = new QCheckBox(&dialog);
     enableLm->setChecked(engine.value("init_llm").toBool());
     form.addRow(trKey("Enable LM"), enableLm);
-    auto *lowMemoryLm=new QCheckBox(&dialog);
-    lowMemoryLm->setChecked(engine.value("low_memory_lm").toBool());
-    lowMemoryLm->setToolTip(trKey("Experimental local BF16 LM loading; requires CUDA and compatible Transformers."));
-    form.addRow(trKey("Low-memory LM loading"),lowMemoryLm);
+    auto *lmLoader=new QComboBox(&dialog);
+    lmLoader->addItem(trKey("Automatic loader"),"auto");
+    lmLoader->addItem(trKey("Native ACE loader"),"standard");
+    lmLoader->addItem(trKey("Low-memory BF16 host loader"),"bf16_host");
+    lmLoader->addItem(trKey("Direct GPU BF16 (experimental)"),"direct_gpu");
+    lmLoader->setCurrentIndex(qMax(0,lmLoader->findData(engine.value("lm_loader_policy").toString())));
+    lmLoader->setToolTip(trKey("Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable."));
+    form.addRow(trKey("LM loading method"),lmLoader);
     auto updateLmControls=[=]{
-        lowMemoryLm->setEnabled(enableLm->isChecked() && device->currentText()!="cpu");
+        lmLoader->setEnabled(enableLm->isChecked() && device->currentText()!="cpu");
     };
     connect(enableLm,&QCheckBox::toggled,&dialog,updateLmControls);
     connect(device,&QComboBox::currentTextChanged,&dialog,updateLmControls);
@@ -1062,13 +1077,14 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-lm", lm->currentText());
     settings.setValue("ace-device", device->currentText());
     settings.setValue("ace-memory", mode->currentData().toString());
+    settings.setValue("ace-placement-policy", placement->currentData().toString());
     settings.setValue("ace-stream-blocks", streamBlocks->value());
     settings.setValue("ace-stream-reserve", streamReserve->value());
     settings.setValue("ace-stream-budget", streamBudget->value());
     settings.setValue("ace-stream-backing", backing->isChecked());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
-    settings.setValue("ace-low-memory-lm", lowMemoryLm->isEnabled() && lowMemoryLm->isChecked());
+    settings.setValue("ace-lm-loader-policy", lmLoader->isEnabled() ? lmLoader->currentData().toString() : QString("auto"));
     updateSummary();updateModelTooltip();
 }
 

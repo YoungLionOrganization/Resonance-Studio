@@ -215,5 +215,21 @@
   "Idle model cache released to protect desktop resources.": "Idle model cache released to protect desktop resources.",
   "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.",
   "Low-memory LM loading": "Low-memory LM loading",
-  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Experimental local BF16 LM loading; requires CUDA and compatible Transformers."
+  "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.": "Experimental local BF16 LM loading; requires CUDA and compatible Transformers.",
+  "Automatic (adaptive desktop)": "Automatic (adaptive desktop)",
+  "Legacy automatic": "Legacy automatic",
+  "Automatic placement": "Automatic placement",
+  "Resident GPU": "Resident GPU",
+  "Stage-wise GPU": "Stage-wise GPU",
+  "GPU block streaming": "GPU block streaming",
+  "Hybrid RAM + GPU": "Hybrid RAM + GPU",
+  "Resource placement": "Resource placement",
+  "Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory.": "Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory.",
+  "Automatic placement prefers GPU, uses hybrid execution when RAM permits, and preserves desktop memory reserves.": "Automatic placement prefers GPU, uses hybrid execution when RAM permits, and preserves desktop memory reserves.",
+  "Automatic loader": "Automatic loader",
+  "Native ACE loader": "Native ACE loader",
+  "Low-memory BF16 host loader": "Low-memory BF16 host loader",
+  "Direct GPU BF16 (experimental)": "Direct GPU BF16 (experimental)",
+  "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.": "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.",
+  "LM loading method": "LM loading method"
 }

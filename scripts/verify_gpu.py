@@ -231,6 +231,8 @@ def run_case(args, model, profile, directory):
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
                   stream_checkpoint_backing=args.checkpoint_backing,
                   low_memory_lm=args.low_memory_lm,
+                  lm_loader_policy=args.lm_loader or ("bf16_host" if args.low_memory_lm else "auto" if profile == "adaptive" else "standard"),
+                  placement_policy=args.placement,
                   desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
                   desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
@@ -252,11 +254,15 @@ def run_case(args, model, profile, directory):
     if args.checkpoint_backing and (profile in ('stream','gpu_stage') or (profile == 'adaptive' and planned_backing)) and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
         raise ValueError('No checkpoint-backed streaming evidence')
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
-    if profile in ('gpu_stage','adaptive') and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
+    plans = [e for e in memory_plans(directory) if e.get('stage') != 'before_lm_load']
+    final_plan = plans[-1] if plans else {}
+    if (profile == 'gpu_stage' or (profile == 'adaptive' and final_plan.get('vae_placement') != 'cpu')) and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
         raise ValueError('No successful CUDA VAE decode evidence')
     lm_loaders = report_events(directory, 'lm_loader')
-    if args.low_memory_lm and args.lm and not any(e.get('mode') == 'direct_bf16' for e in lm_loaders):
+    if (args.low_memory_lm or args.lm_loader == 'bf16_host') and args.lm and not any(e.get('mode') == 'direct_bf16' for e in lm_loaders):
         raise ValueError('No direct BF16 LM load evidence')
+    if args.lm_loader == 'direct_gpu' and args.lm and not any(e.get('mode') == 'direct_gpu_bf16' for e in lm_loaders):
+        raise ValueError('No direct GPU LM load evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
@@ -288,6 +294,8 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid"), default="auto", help="Placement policy for adaptive mode")
+    parser.add_argument("--lm-loader", choices=("auto","standard","bf16_host","direct_gpu"), default=None)
     parser.add_argument("--low-memory-lm", action="store_true", help="Experimental direct BF16 safetensors LM loading")
     parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)
     parser.add_argument("--desktop-vram-reserve-mib", type=int, default=0)
