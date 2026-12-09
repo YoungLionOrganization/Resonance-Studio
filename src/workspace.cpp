@@ -947,6 +947,46 @@ bool Workspace::smokeTest()
         setLanguage(QString::fromLatin1(code));
         if (dictionary.isEmpty() || project() != snapshot) return false;
     }
+    // Exercise the popup with actual mouse-move events, not merely a QSS
+    // selector check. Hover must highlight the row without committing it.
+    const auto checkPopup = [this] {
+        StudioComboBox combo(this);
+        combo.addItems({"First","Second","Third"});
+        combo.setCurrentIndex(0);
+        combo.resize(240,36);
+        combo.move(12,12);
+        combo.show();
+        combo.showPopup();
+        QCoreApplication::processEvents();
+        auto *view = combo.view();
+        auto *viewport = view->viewport();
+        const auto accent = qApp->palette().color(QPalette::Link);
+        const auto moveTo = [&](int row) {
+            const auto rect = view->visualRect(combo.model()->index(row,0));
+            const QPoint pos = rect.center();
+            QMouseEvent event(QEvent::MouseMove, QPointF(pos),
+                QPointF(viewport->mapToGlobal(pos)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(viewport,&event);
+            QCoreApplication::processEvents();
+        };
+        const auto hasAccent = [&](int row) {
+            const auto rect = view->visualRect(combo.model()->index(row,0));
+            const auto pixmap = viewport->grab();
+            const auto image = pixmap.toImage();
+            const QPoint sample(rect.right()-8, rect.center().y());
+            const QPoint physical(qRound(sample.x()*pixmap.devicePixelRatio()),
+                                  qRound(sample.y()*pixmap.devicePixelRatio()));
+            return rect.isValid() && image.rect().contains(physical) &&
+                   image.pixelColor(physical).rgb()==accent.rgb();
+        };
+        if (!view->isVisible()) return false;
+        moveTo(1);
+        if (!hasAccent(1) || hasAccent(0) || combo.currentIndex()!=0) return false;
+        moveTo(2);
+        if (!hasAccent(2) || hasAccent(1) || combo.currentIndex()!=0) return false;
+        combo.hidePopup();
+        return combo.currentIndex()==0;
+    };
     setTheme("light");
     if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#ffffff")) return false;
     if (grab().isNull()) return false;
@@ -967,10 +1007,10 @@ bool Workspace::smokeTest()
         return !unchecked.isNull() && !checked.isNull() && !mixed.isNull() &&
                !disabled.isNull() && unchecked!=checked && checked!=mixed && mixed!=disabled;
     };
-    if (!checkRendering()) return false;
+    if (!checkRendering() || !checkPopup()) return false;
     setTheme("dark");
     if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#17191c")) return false;
-    if (grab().isNull() || !checkRendering()) return false;
+    if (grab().isNull() || !checkRendering() || !checkPopup()) return false;
     const auto saved=project();
     auto turbo = saved;
     turbo.insert("model","acestep-v15-turbo");
