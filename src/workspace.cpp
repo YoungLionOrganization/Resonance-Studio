@@ -30,6 +30,7 @@ QTableWidget *makeTable(int columns)
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setAlternatingRowColors(true);
+    table->setMouseTracking(true);
     table->setShowGrid(false);
     table->verticalHeader()->hide();
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -266,6 +267,7 @@ void Workspace::setupEditor()
     header->addWidget(heading);
     header->addStretch();
     inputMode = new QComboBox;
+    inputMode->view()->setMouseTracking(true);
     inputMode->addItem(trKey("Manual"), "manual");
     inputMode->addItem(trKey("Song from idea"), "idea");
     bind("Manual", [this](const QString &s) { inputMode->setItemText(0, s); });
@@ -325,6 +327,7 @@ QWidget *Workspace::parameterPage(const QString &group)
         QWidget *widget = nullptr;
         if (kind == "combo") {
             auto *combo = new QComboBox;
+            combo->view()->setMouseTracking(true);
             for (const auto &option : options) {
                 const auto pair = option.toArray();
                 const auto name = option.isArray() ? pair.at(0).toString() : option.toString();
@@ -948,9 +951,27 @@ bool Workspace::smokeTest()
     setTheme("light");
     if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#ffffff")) return false;
     if (grab().isNull()) return false;
+    const auto checkRendering = [] {
+        if (QPixmap(":/studio/styles/checkmark.xpm").isNull() ||
+            QPixmap(":/studio/styles/checkmixed.xpm").isNull()) return false;
+        QCheckBox check;
+        check.setTristate(true);
+        check.ensurePolished();
+        check.resize(check.sizeHint());
+        const auto unchecked = check.grab().toImage();
+        check.setCheckState(Qt::Checked);
+        const auto checked = check.grab().toImage();
+        check.setCheckState(Qt::PartiallyChecked);
+        const auto mixed = check.grab().toImage();
+        check.setEnabled(false);
+        const auto disabled = check.grab().toImage();
+        return !unchecked.isNull() && !checked.isNull() && !mixed.isNull() &&
+               !disabled.isNull() && unchecked!=checked && checked!=mixed && mixed!=disabled;
+    };
+    if (!checkRendering()) return false;
     setTheme("dark");
     if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#17191c")) return false;
-    if (grab().isNull()) return false;
+    if (grab().isNull() || !checkRendering()) return false;
     const auto saved=project();
     auto turbo = saved;
     turbo.insert("model","acestep-v15-turbo");
