@@ -23,6 +23,8 @@ def main():
     parser.add_argument("--ace-repo", type=Path, required=True)
     parser.add_argument("--build-dir", type=Path, default=Path("build-device-validation"))
     parser.add_argument("--parallel", type=int, default=2)
+    parser.add_argument("--native-only", action="store_true", help="Repeat build, desktop and Python checks without GPU inference")
+    parser.add_argument("--test-python", type=Path, help="Existing interpreter with pytest installed")
     parser.add_argument("--timeout", type=int, default=1800, help="Timeout per GPU inference case")
     args = parser.parse_args()
     if args.parallel < 1 or args.timeout < 1:
@@ -35,7 +37,8 @@ def main():
     suite = output / ("device-" + stamp)
     suite.mkdir(parents=True)
     summary = {"schema": 1, "status": "running", "started_utc": stamp,
-               "python": sys.executable, "ace_repo": str(ace), "cases": []}
+               "python": sys.executable, "ace_repo": str(ace),
+               "scope": "native" if args.native_only else "full", "cases": []}
     reports = []
     def save():
         temp = suite / "device-report.tmp"
@@ -58,9 +61,10 @@ def main():
                 stream.write("$ " + shlex.join(command) + "\n")
                 stream.flush()
                 result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                                        env=env, check=False)
+                                        env=env, check=False,
+                                        timeout=120 if name in ("wayland-smoke","xcb-smoke") else None)
                 code = result.returncode
-        except OSError as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             error = str(exc)
             with log.open("a", encoding="utf-8") as stream:
                 stream.write(error + "\n")
@@ -122,6 +126,7 @@ def main():
             run("install", ["cmake","--install",build,"--config","Release","--prefix",suite/"stage"])
             executable = build / "resonance-studio"
             if os.environ.get("WAYLAND_DISPLAY"):
+                summary["desktop_popup_coverage"] = "offscreen_automated; real Wayland pointer input requires manual verification"
                 run("wayland-smoke", [executable,"--smoke-test"], env=dict(os.environ,QT_QPA_PLATFORM="wayland"))
             elif os.environ.get("DISPLAY"):
                 run("xcb-smoke", [executable,"--smoke-test"], env=dict(os.environ,QT_QPA_PLATFORM="xcb"))
@@ -130,13 +135,16 @@ def main():
         else:
             skip("ctest-install-desktop","Native build unavailable")
         # Do not modify the inference environment just to install pytest.
-        candidates = [sys.executable, shutil.which("python3")]
+        candidates = ([str(args.test_python.expanduser().resolve())] if args.test_python else
+                      [sys.executable, shutil.which("python3")])
         test_python = next((p for p in dict.fromkeys(candidates) if p and
             subprocess.run([p,"-c","import pytest"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0),None)
         if test_python:
             run("python-tests",[test_python,"-m","pytest","-q","-rs","tests"])
         else:
             skip("python-tests","pytest unavailable in existing ACE/system Python")
+        if args.native_only:
+            return finalize()
         cuda = run("ace-runtime",[sys.executable,"-c",
             "import torch, soundfile, safetensors, numpy; print(torch.__version__, torch.version.cuda); "
             "assert torch.cuda.is_available(), 'CUDA unavailable'; print(torch.cuda.get_device_name(0))"])
