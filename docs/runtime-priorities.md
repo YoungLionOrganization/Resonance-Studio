@@ -278,6 +278,25 @@ and not all file RSS is checkpoint storage). Independently sampled
 peaks need not add to total peak RSS. Admission thresholds, loader
 defaults and model quality remain unchanged.
 
+## Library and player interaction — 2026-12-10
+
+Development CI #168 passed on Linux, Windows and macOS, including the
+explicit popup highlight smoke test. Real KDE/Wayland hover verification
+remains deferred.
+
+- Library search now filters existing rows instead of rebuilding table
+  items on each keystroke. Search includes the displayed title and path,
+  with a native clear button. Hidden selections cannot be played/exported;
+  a record refresh restores the previous visible selection by path.
+  Record mutations still rebuild the table; no speculative model layer.
+- Player handles slider value changes from keyboard, wheel and mouse,
+  blocks position-update feedback, disables seek when unavailable, and
+  disables playback controls on media errors. Missing titles fall back
+  to the filename. Actual media playback requires desktop verification.
+- Native smoke test exercises isolated library records, item reuse,
+  hidden selection and refresh restoration. No new dependency or
+  physical inference performance claim.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
