@@ -55,7 +55,7 @@ def module_bytes(module):
 
 
 class BlockStreamer:
-    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None, reuse_cpu=False, whole=False):
+    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None, reuse_cpu=False, whole=False, cache_mib=0):
         import torch
         self.torch = torch
         self.model = model
@@ -90,6 +90,15 @@ class BlockStreamer:
         self.hooks = []
         self.active = False
         self.resident = []
+        self.cached = []
+        self.cache_cap = max(0, int(cache_mib))*MIB
+        if self.cache_cap and (not reuse_cpu or whole):
+            raise StreamingUnsupported('Layer cache requires partial checkpoint-backed streaming')
+        self.cache_seen = set()
+        self.cache_hits = 0
+        self.cache_saved_bytes = 0
+        self.cache_peak_bytes = 0
+        self.cache_evictions = 0
         self.calls = Counter()
         self.forward_calls = Counter()
         self.completed_forwards = 0
@@ -160,7 +169,7 @@ class BlockStreamer:
         if failure is not None:
             raise failure
 
-    def load_group(self, index, required_end=None):
+    def available_budget(self):
         free, _ = self.torch.cuda.mem_get_info(self.device)
         cache = max(0, self.torch.cuda.memory_reserved(self.device) -
                     self.torch.cuda.memory_allocated(self.device))
@@ -168,7 +177,45 @@ class BlockStreamer:
         # Weight budget only limits the constrained block-stream fallback.
         if self.cap and not self.whole:
             budget = min(budget, self.cap)
+        if self.cap and not self.whole:
+            budget = min(budget, max(0, self.cap-sum(self.sizes[i] for i in self.cached)))
+        return budget
+
+    def release_cache(self):
+        if not self.cached:
+            return
+        self.release_group()
+        self.resident, self.cached = self.cached, []
+        self.cache_seen.clear()
+        self.cache_evictions += 1
+        self.release_group()
+
+    def prepare_cache(self):
+        # Reserve room for a normal streaming group as well as activations.
+        # Never retain weights across component contexts or jobs.
+        if not self.cache_cap:
+            return
+        transient = sum(sorted(self.sizes, reverse=True)[:self.max_blocks])
+        if self.cached and self.available_budget() < transient:
+            self.release_cache()
+        if self.cached:
+            return
+        budget = min(self.cache_cap, max(0, self.available_budget()-transient))
+        end, used = 0, 0
+        while end < len(self.blocks)-1 and used+self.sizes[end] <= budget:
+            used += self.sizes[end]
+            end += 1
+        if end:
+            self.load_group(0, end)
+            self.cached, self.resident = self.resident, []
+            self.cache_peak_bytes = max(self.cache_peak_bytes, used)
+
+    def load_group(self, index, required_end=None):
+        budget = self.available_budget()
         required = sum(self.sizes[index:required_end]) if required_end is not None else self.sizes[index]
+        if required > budget and self.cached:
+            self.release_cache()
+            budget = self.available_budget()
         if required > budget:
             raise RuntimeError("CUDA out of memory: decoder weights exceed available activation-safe budget")
         end = required_end if required_end is not None else group_end(self.sizes, index, budget, self.max_blocks)
@@ -180,13 +227,18 @@ class BlockStreamer:
                 self.backings[i].load(self.device)
             self.bytes_moved += self.sizes[i]
         self.group_loads += 1
-        self.max_resident = max(self.max_resident, self.check_residency(self.resident))
+        self.max_resident = max(self.max_resident, self.check_residency(self.cached+self.resident))
 
     def prehook(self, index):
         def before(module, args):
             if not self.active or self.torch.is_grad_enabled():
                 raise StreamingUnsupported("Streamed forward requires no_grad/inference_mode")
-            if index not in self.resident:
+            if index in self.cached:
+                if index in self.cache_seen:
+                    self.cache_hits += 1
+                    self.cache_saved_bytes += self.sizes[index]
+                self.cache_seen.add(index)
+            elif index not in self.resident:
                 self.release_group()
                 self.load_group(index)
             if any(p.device != self.device for p in module.parameters()):
@@ -205,6 +257,7 @@ class BlockStreamer:
     def begin_forward(self, module, args):
         if not self.whole:
             self.release_group()
+        self.prepare_cache()
         self.forward_calls.clear()
 
     def end_forward(self, module, args, output):
@@ -224,7 +277,10 @@ class BlockStreamer:
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
                     block_calls=sum(self.calls.values()), completed_forwards=self.completed_forwards, groups=self.group_loads,
                     max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved,
-                    avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes, whole_component=self.whole)
+                    avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes, whole_component=self.whole,
+                    cache_budget_bytes=self.cache_cap, cache_peak_bytes=self.cache_peak_bytes,
+                    cache_hits=self.cache_hits, cache_saved_h2d_bytes=self.cache_saved_bytes,
+                    cache_evictions=self.cache_evictions)
 
     def deactivate(self):
         for hook in self.hooks:
@@ -232,6 +288,7 @@ class BlockStreamer:
         self.hooks.clear()
         try:
             self.release_group()
+            self.release_cache()
             # Recover even if upstream unexpectedly moved a non-planned block.
             for block in self.blocks:
                 if any(p.device.type != "cpu" for p in block.parameters()):
@@ -267,7 +324,8 @@ def install_streaming(handler, settings, emit):
     streamer = BlockStreamer(model, settings["device"], reserve_mib=settings.get("stream_reserve_mib", 1536),
                             max_blocks=settings.get("stream_max_blocks", 4),
                             budget_mib=settings.get("stream_budget_mib", 0), emit=emit,
-                            reuse_cpu=bool(mapped_bytes), whole=bool(settings.get('backed_whole')))
+                            reuse_cpu=bool(mapped_bytes), whole=bool(settings.get('backed_whole')),
+                            cache_mib=settings.get('stream_cache_mib', 0))
     streamer.checkpoint_backed_bytes = mapped_bytes
 
     @contextmanager
