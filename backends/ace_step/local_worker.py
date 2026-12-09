@@ -11,7 +11,7 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -20,7 +20,7 @@ if __package__:
     from .sequential import SequentialDispatch
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -248,10 +248,11 @@ class Runtime:
         root=Path(settings['repo']).expanduser()/'checkpoints'
         size=work['dit_gib'] if name=='model' else weight_gib(root,'vae' if name=='vae' else 'Qwen3-Embedding-0.6B') or work['aux_gib']
         reserve=settings.get('desktop_ram_reserve_gib',2)
-        available=ram_available()
         required=reserve+(size+1.5 if name=='model' else 2*size+1.5) if phase=='load' else reserve
+        samples=settled_ram(required,ram_available,trim_host_allocator,time.sleep)
+        available=samples[-1]
         self.emit('memory_plan',stage='component:'+name+':'+phase,available_ram_gib=available,
-                  admission_ram_gib=round(required,3))
+                  admission_ram_gib=round(required,3),ram_samples_gib=samples)
         if available is None or available<required:
             raise RuntimeError(f'Component {name} {phase}: {available} GiB RAM available, {required:.3f} GiB required')
         if phase=='execute':
@@ -585,9 +586,10 @@ class Runtime:
         work = workload(settings, request['params'], True)
         reserve = settings['desktop_ram_reserve_gib']
         def require_ram(required, stage):
-            available = ram_available()
+            samples=settled_ram(required,ram_available,trim_host_allocator,time.sleep)
+            available=samples[-1]
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
-                      admission_ram_gib=round(required,3))
+                      admission_ram_gib=round(required,3),ram_samples_gib=samples)
             if available is None or available < required:
                 raise RuntimeError(f'Sequential {stage}: {available} GiB RAM available, {required:.3f} GiB required')
         def require_vram(required, stage):

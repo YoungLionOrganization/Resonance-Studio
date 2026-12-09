@@ -492,3 +492,29 @@ Use `--lifecycle auto`, `offloading`, `lazy`, or `unloading`
 to compare. The verifier requires actual deferred/released evidence
 for the selected lifecycle, decoder CUDA execution and CUDA VAE.
 No real checkpoint result for the new lifecycles is claimed yet.
+
+
+### First independent lifecycle hardware run (c90cd65)
+
+The unloading_lazy request started with 8.711 GiB available RAM and
+5.118 GiB usable VRAM after reserve. The LM phase passed: BF16 host
+loading took 13.454 seconds, sampled peak RSS was 4.824 GiB,
+peak process swap zero, peak allocated CUDA 3.551 GiB during LM
+generation. LM release was recorded and CUDA allocation returned to
+8.1 MiB at lazy DiT initialization. All three DiT-side components
+were deferred. The job failed later, in an upstream VAE conditioning
+scope, when DiT load admission saw 8.136 versus 8.139 GiB required.
+No completed music, DiT diffusion or VAE decode was verified.
+
+ACE target conditioning can enter a VAE scope for semantic-code
+conversion using DiT, or for silence latents that do not require
+VAE weights. In unloading_lazy the VAE scope now defers allocation
+until a real VAE attribute/method access. A scope that never touches
+VAE weights emits unused_context; actual decode still uses the
+native component loader and CUDA audit. Truly overlapping active
+components cannot be discarded. Marginal RAM admission shortfalls
+(up to 128 MiB) now trigger own-heap cleanup and up to four
+quarter-second rechecks. The threshold and desktop reserve are
+unchanged; if the available RAM stays below budget the job rejects.
+The new behavior is covered by mocked lifecycle tests, not yet by
+a complete physical checkpoint run.

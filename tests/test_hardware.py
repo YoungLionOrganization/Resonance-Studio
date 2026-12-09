@@ -226,3 +226,15 @@ def test_lifecycle_automatic_choices_and_isolated_admission(tmp_path):
     assert adapt_profile(dict(p,lifecycle_policy='lazy'),dict(w,lifecycle_eligible=False),{'ram_total':16},6,8)['policy_error']
     rows=placement_candidates(dict(p,placement_policy='auto'),w,{'ram_total':14.53,'ram_free':8.531},5.667,7.5775)
     assert any(row['feasible'] and row['strategy']=='stream' and row['lifecycle']=='unloading_lazy' for row in rows)
+
+
+def test_marginal_ram_recheck_does_not_relax_threshold():
+    from backends.ace_step.hardware import settled_ram
+    readings=iter([8.136,8.137,8.141])
+    reclaimed=[]
+    pauses=[]
+    assert settled_ram(8.139,lambda:next(readings),lambda:reclaimed.append(True),pauses.append)==[8.136,8.137,8.141]
+    assert reclaimed==[True] and pauses==[.25,.25]
+    assert settled_ram(8.139,lambda:8.136,lambda:None,lambda _:None)==[8.136]*5
+    assert settled_ram(8.139,lambda:7,lambda:None,lambda _:None)==[7]
+    assert settled_ram(8.139,lambda:None,lambda:None,lambda _:None)==[None]

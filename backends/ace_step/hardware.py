@@ -162,6 +162,24 @@ def desktop_profile(profile, work, memory, free, total, stage):
     return p
 
 
+def settled_ram(required, sample, reclaim, pause, *, near=0.125):
+    """Re-sample a marginal shortfall after reclaiming our own idle allocations.
+
+    Never treat a tolerance as usable RAM; acceptance still requires the
+    original threshold. A large shortfall or missing telemetry fails fast.
+    """
+    values=[sample()]
+    if values[-1] is None or values[-1]>=required or required-values[-1]>near:
+        return values
+    reclaim()
+    for _ in range(4):
+        pause(.25)
+        values.append(sample())
+        if values[-1] is None or values[-1]>=required or required-values[-1]>near:
+            break
+    return values
+
+
 def isolated_dit_ram_required(work):
     # Main checkpoint and each auxiliary loader have separate lifetimes.
     # The auxiliary bound allows a temporary FP32 copy; not measured peaks.
