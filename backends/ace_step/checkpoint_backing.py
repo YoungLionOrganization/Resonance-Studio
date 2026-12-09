@@ -24,7 +24,20 @@ def rebind_checkpoint(model, blocks, folder, *, reclaim_mib=512, emit=None):
     import torch
     from safetensors import safe_open
     folder = Path(folder)
-    selected = {id(p): (module,key) for block in blocks for module,key,p in slots(block)}
+    selected = {}
+    for block in blocks:
+        for module,key,param in slots(block):
+            identity = id(param)
+            previous = selected.get(identity)
+            if previous is not None and (previous[0] is not module or previous[1] != key):
+                raise RuntimeError("Checkpoint backing: shared decoder parameter slots")
+            selected[identity] = (module,key)
+    # Reject aliases outside selected blocks as well.
+    for module,key,param in slots(model):
+        previous = selected.get(id(param))
+        if previous is not None and (previous[0] is not module or previous[1] != key):
+            raise RuntimeError("Checkpoint backing: shared decoder parameter slots")
+    del param
     names = {name: selected[id(p)] for name,p in model.named_parameters() if id(p) in selected}
     if len(names) != len(selected) or not names:
         raise RuntimeError("Checkpoint backing: ambiguous decoder parameter names")
