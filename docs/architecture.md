@@ -20,6 +20,8 @@ premature rewrite of the model implementation.
 - `backends/ace_step/system_probe.py`: platform-specific host memory measurements.
 - `backends/ace_step/component_lifecycle.py`, `streaming.py`,
   `lm_loading.py`, `sequential.py`: ACE-specific inference mechanisms.
+- `backends/ace_step/audio_code_cache.py`: batch-scoped latent reuse.
+- `backends/ace_step/audio_codec.py`: experimental ACE-specific selective quantizer/detokenizer loading.
 - `backends/ace_step/stage_metrics.py` and `cuda_audit.py`: measurements
   and verification, not model selection.
 

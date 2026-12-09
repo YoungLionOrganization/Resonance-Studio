@@ -39,8 +39,15 @@ all tasks, long audio, repeated generation, other GPUs or desktop responsiveness
 - `92678b5`: unified cold selection, diagnosis and retry profile construction;
   reevaluate lifecycle when fresh available RAM changes even if placement
   does not. Candidate selection cannot bypass explicit CUDA LM requirement.
-- Combined CI and a new real checkpoint run are still required. No new
-  physical performance claims or completed optimization milestones.
+- Combined CI run 48333815944 passed on Linux, Windows and macOS: native
+  build, 2 native tests, staged installation, 81 Python tests, 1 skipped.
+  No new physical inference was performed.
+- `6386cb2`: batch-local exact-key audio-code latent reuse, limited to
+  unloading_lazy; Linux and Windows CI passed 83 Python tests (1 skipped)
+  and both native tests. Real checkpoint cache-hit evidence pending.
+- `1e4d7e2`: opt-in Turbo BF16 CUDA codec split, selective safetensors
+  tensor loading and exact native parity verification. No physical
+  parity or single full DiT materialization verified yet.
 
 ## Open work (priority order)
 
@@ -48,8 +55,11 @@ all tasks, long audio, repeated generation, other GPUs or desktop responsiveness
   qualify native builds and runtime installation on Linux, Windows, macOS.
 - [ ] P0: Version/qualify the ACE private-hook adapter; preserve the known
   successful route. Separate concerns without inventing a second backend.
-- [ ] P0: Independent quantizer/detokenizer loading, or reuse existing
-  code-to-latent output; remove two unnecessary full DiT materializations.
+- [ ] P0: Independent quantizer/detokenizer loading and batch-local
+  code-to-latent reuse implemented experimentally. Verify exact native
+  parity on the installed ACE revision, cache-hit evidence, one full DiT
+  materialization, actual latency and memory improvements before defaulting
+  to split. The native route remains the default.
 - [ ] P0: Reproducible benchmark matrix, including 15/60/180 s, repeated
   jobs, cold/warm cache, different memory pressures, automatic and explicit
   modes, quality/seed parity and real desktop responsiveness.

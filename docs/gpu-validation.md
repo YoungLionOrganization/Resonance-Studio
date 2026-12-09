@@ -546,3 +546,51 @@ storage or OS cache pages. CUDA audits are registered before
 streaming forward hooks, so validation observes CUDA weights before
 the streaming hook releases the group. Physical validation remains
 required; no RAM or VRAM thresholds were relaxed.
+
+
+## Audio-code conditioning deduplication and selective loading
+
+Current upstream ACE target-latent preparation and LM hint preparation
+both call `_decode_audio_codes_to_latents` for the same serialized code
+string. For unloading_lazy, a cache scoped to the native `_prepare_batch`
+call reuses a private clone of a deterministic non-gradient 3-D latent
+for the same exact code string, device and dtype. It is bounded to 16
+entries and 16 MiB and cleared on return or exception. No inter-job
+cache, and no mutation of native inference parameters. Cache hits are
+recorded as `audio_code_cache` events. It may not hit if the local
+upstream revision uses different codes or gradient-enabled contexts.
+
+The separate opt-in `audio_codec` path reads only the safetensors
+prefixes `tokenizer.quantizer.` and `detokenizer.` (including indexed
+shards). It uses the checkpoint's native FSQ and detokenizer constructors
+without constructing the full decoder or other DiT components, validates
+the exact persistent state keys and shapes, initializes nonpersistent
+buffers through the native constructors, preserves CPU RNG during
+construction and invokes the original ACE conversion helper against a
+restricted facade. The current prototype is limited to local
+acestep-v15-turbo, BF16 CUDA, no flash attention, and unloading_lazy.
+It requires compatible native checkpoint code (SDPA non-flash path);
+the exact installed ACE revision is not yet qualified. It retains
+host/device admission checks and verifies tracked module/tensor release.
+Unsupported cases fail explicitly; no silent precision or algorithm change.
+
+First run the parity qualification (native full DiT conversion and
+selective conversion, exact tensor equality required):
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing \
+  --placement auto --lifecycle unloading_lazy --lm-loader auto \
+  --audio-codec verify
+```
+
+Only after parity passes on the same checkpoint and runtime, repeat
+with `--audio-codec split`. The verifier requires selective release
+evidence and exactly one full DiT materialization in split mode, in
+addition to full decoder CUDA and VAE evidence. Native mode remains
+the default. Report includes selected checkpoint bytes, cache events,
+codec evidence and full DiT materialization count. No actual speedup
+or memory reduction is asserted before real measurements. Verification
+runs have extra work and are not performance benchmarks.

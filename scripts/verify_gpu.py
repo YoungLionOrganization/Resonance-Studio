@@ -279,6 +279,9 @@ def run_case(args, model, profile, directory):
     if mode in ('unloading','unloading_lazy') and args.lm and not any(e.get('component')=='lm' and e.get('state')=='released' for e in lifecycle_events):
         raise ValueError('Missing LM release evidence')
     codec_events=report_events(directory,'audio_codec')
+    dit_load_count=sum(e.get('component')=='model' and e.get('state')=='loaded' for e in lifecycle_events)
+    if args.audio_codec=='split' and dit_load_count!=1:
+        raise ValueError(f'Split codec expected one full DiT materialization, observed {dit_load_count}')
     if args.audio_codec!='native' and not any(e.get('mode')=='split' and e.get('state')=='released' for e in codec_events):
         raise ValueError('No selective codec release evidence')
     if args.audio_codec=='verify' and not any(e.get('state')=='parity_pass' and e.get('exact') for e in codec_events):
@@ -286,7 +289,7 @@ def run_case(args, model, profile, directory):
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
-                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                streaming=streams, audio=audio, dit_materializations=dit_load_count, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device, checkpoint_backing=False):

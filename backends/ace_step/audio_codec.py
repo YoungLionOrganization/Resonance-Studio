@@ -160,7 +160,11 @@ def decode_selected(handler, original, checkpoint, code_str, guard, cleanup, emi
     del obj
     with torch.inference_mode():
         result=original.__func__(facade,code_str)
-    if result is not None and (not isinstance(result,torch.Tensor) or result.ndim!=3 or result.device!=torch.device(handler.device) and str(handler.device)!='cuda' or result.device.type!='cuda'):
+    target=torch.device(handler.device)
+    if target.index is None:
+        target=torch.device('cuda',torch.cuda.current_device())
+    if (not isinstance(result,torch.Tensor) or result.ndim!=3
+            or result.device!=target or result.dtype!=handler.dtype):
         raise RuntimeError('Audio codec: unexpected native result')
     del facade,quantizer,detokenizer
     cleanup()
