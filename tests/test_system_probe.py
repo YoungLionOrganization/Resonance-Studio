@@ -28,3 +28,23 @@ def test_allocator_trim_is_glibc_only(monkeypatch):
     probe.trim_host_allocator()
     monkeypatch.setattr(probe.sys, 'platform', 'linux')
     probe.trim_host_allocator()
+
+
+def test_malformed_proc_field_does_not_hide_other_metrics(tmp_path):
+    path=tmp_path/'meminfo'
+    path.write_text('MemTotal: invalid kB\nMemAvailable: 2048 kB\nSwapFree: 512 kB\n')
+    assert probe.memory_bytes(path)=={'MemAvailable':2048*1024,'SwapFree':512*1024}
+
+
+def test_portable_io_does_not_claim_physical_disk_bytes(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    fake=SimpleNamespace(Process=lambda:SimpleNamespace(
+        io_counters=lambda:SimpleNamespace(read_bytes=100,write_bytes=20,read_count=3,write_count=1)))
+    monkeypatch.setitem(sys.modules,'psutil',fake)
+    monkeypatch.setattr(probe.sys,'platform','win32')
+    result=probe.process_resource_counters()
+    assert result['process_io_accounted_read_bytes']==100
+    assert result['process_io_accounted_write_bytes']==20
+    assert 'process_io_read_bytes' not in result
+    assert result['process_cpu_seconds']>=0
