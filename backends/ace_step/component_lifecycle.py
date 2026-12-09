@@ -223,7 +223,7 @@ class ComponentLifecycle:
         self.guard(name,"execute")
         self.active.add(name)
         setattr(self.handler,name,obj)
-        audit=vae=None
+        audit=vae=streamer=None
         succeeded=False
         try:
             with self.execution(name,obj) as streamer:
@@ -252,7 +252,7 @@ class ComponentLifecycle:
                 self.evict(name)
 
     def require_generation(self,before):
-        if self.settings.get("verify_cuda") and self.decoder_forwards<=before[0]:
+        if (self.settings.get("verify_cuda") or self.settings.get("streaming") or self.settings.get("backed_whole")) and self.decoder_forwards<=before[0]:
             raise RuntimeError("Component lifecycle: no verified CUDA decoder forward")
         if self.settings.get("gpu_stage") and self.vae_decodes<=before[1]:
             raise RuntimeError("Component lifecycle: no verified CUDA VAE decoding")
@@ -266,3 +266,29 @@ class ComponentLifecycle:
         self.handles.clear()
         self.loaders.clear()
         self.cleanup()
+
+
+@contextmanager
+def release_lm_before_dit(handler,lm,emit):
+    """Release eager LM after ACE finishes its planning, not before."""
+    original=handler.generate_music
+    called=False
+    @wraps(original)
+    def generate(*args,**kwargs):
+        nonlocal called
+        if called:
+            raise RuntimeError("Component lifecycle: repeated DiT dispatch")
+        called=True
+        unload=getattr(lm,"unload",None)
+        if not callable(unload):
+            raise RuntimeError("Component lifecycle: LM unload hook missing")
+        unload()
+        if getattr(lm,"llm",None) is not None or getattr(lm,"llm_initialized",False):
+            raise RuntimeError("Component lifecycle: LM release not verified")
+        emit("component_lifecycle",component="lm",state="released",mode="unloading")
+        return original(*args,**kwargs)
+    handler.generate_music=generate
+    try:
+        yield
+    finally:
+        handler.generate_music=original

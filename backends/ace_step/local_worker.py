@@ -11,21 +11,23 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
     from .lm_loading import low_memory_lm
     from .sequential import SequentialDispatch
+    from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace
     from lm_loading import low_memory_lm
     from sequential import SequentialDispatch
+    from component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -169,6 +171,7 @@ class Runtime:
         self.recovery_profiles = {}
         self.probed_devices = set()
         self.streamer = None
+        self.lifecycle = None
 
     def status(self, message):
         self.emit('status', message=str(message))
@@ -178,6 +181,10 @@ class Runtime:
 
     def unload(self):
         self.key = None
+        if self.lifecycle is not None:
+            manager,self.lifecycle=self.lifecycle,None
+            manager.close()
+            del manager
         if self.streamer is not None:
             if self.streamer.active:
                 self.streamer.deactivate()
@@ -221,7 +228,7 @@ class Runtime:
                 torch.cuda.set_device(settings['device'] if settings['device'] != 'cuda' else 0)
                 self.probe_cuda(settings)
                 free, total = torch.cuda.mem_get_info(settings['device'])
-                reserved = torch.cuda.memory_reserved(settings['device'])
+                reserved = max(0, torch.cuda.memory_reserved(settings['device'])-torch.cuda.memory_allocated(settings['device']))
                 self.warn(f"GPU: {torch.cuda.get_device_name(settings['device'])} | free {free/1024**3:.2f}/{total/1024**3:.2f} GiB | torch {torch.__version__}, CUDA {torch.version.cuda}")
                 return min(free + reserved, total)/1024**3, total/1024**3
             if device.startswith('cuda'):
@@ -235,7 +242,26 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
+
+    def component_guard(self, settings, work, name, phase):
+        root=Path(settings['repo']).expanduser()/'checkpoints'
+        size=work['dit_gib'] if name=='model' else weight_gib(root,'vae' if name=='vae' else 'Qwen3-Embedding-0.6B') or work['aux_gib']
+        reserve=settings.get('desktop_ram_reserve_gib',2)
+        available=ram_available()
+        required=reserve+(size+1.5 if name=='model' else 2*size+1.5) if phase=='load' else reserve
+        self.emit('memory_plan',stage='component:'+name+':'+phase,available_ram_gib=available,
+                  admission_ram_gib=round(required,3))
+        if available is None or available<required:
+            raise RuntimeError(f'Component {name} {phase}: {available} GiB RAM available, {required:.3f} GiB required')
+        if phase=='execute':
+            free,_=self.hardware(settings)
+            usable=free-settings.get('desktop_vram_reserve_gib',0)
+            required_gpu=(2.5 if settings.get('streaming') else dit_cuda_budget(work)) if name=='model' else 2*size+.75
+            self.emit('memory_plan',stage='component:'+name+':vram',usable_vram_gib=round(usable,3),
+                      required_vram_gib=round(required_gpu,3))
+            if usable<required_gpu:
+                raise RuntimeError(f'CUDA out of memory: {name} requires {required_gpu:.3f} GiB usable VRAM, has {usable:.3f}')
 
     def load(self, settings, model, need_dit=True, trace=None):
         def stage(name):
@@ -270,9 +296,16 @@ class Runtime:
                 opts = dict(project_root=str(repo), config_path=model, device='cuda' if settings['device'].startswith('cuda') else settings['device'],
                             offload_to_cpu=settings['offload'], offload_dit_to_cpu=settings['offload_dit'],
                             use_flash_attention=settings['flash'], quantization=quant, compile_model=bool(quant))
-                with stage('load:dit_and_aux'):
+                mode=settings.get('effective_lifecycle','offloading')
+                if mode!='offloading':
+                    work=settings.get('component_workload') or workload(settings,{'model':model},settings['init_llm'])
+                    self.lifecycle=ComponentLifecycle(self.dit,mode,settings,checkpoints/model,
+                        lambda name,phase:self.component_guard(settings,work,name,phase),self.emit)
+                with stage('load:dit_and_aux'), (self.lifecycle.initialization() if self.lifecycle else nullcontext()):
                     init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
-                if settings.get('streaming') or settings.get('backed_whole'):
+                if self.lifecycle:
+                    self.lifecycle.install()
+                if not self.lifecycle and (settings.get('streaming') or settings.get('backed_whole')):
                     stream_settings = dict(settings, stream_checkpoint_path=str(checkpoints/model))
                     with stage('load:checkpoint_backing'):
                         self.streamer = install_streaming(self.dit, stream_settings,
@@ -286,7 +319,7 @@ class Runtime:
                 if settings['device'].startswith('cuda') and not actual.startswith('cuda'):
                     raise RuntimeError(f'ACE selected {actual} instead of CUDA')
                 self.warn(f"DiT: device={actual}, quantization={getattr(self.dit, 'quantization', quant)}, offload={settings['offload_dit']}")
-                model_obj = getattr(self.dit, 'model', None)
+                model_obj = getattr(self.dit, 'model', None) if self.lifecycle is None else None
                 if model_obj is not None and hasattr(model_obj, 'parameters'):
                     parameter = next(iter(model_obj.parameters()), None)
                     if parameter is not None:
@@ -295,7 +328,7 @@ class Runtime:
                             raise RuntimeError('DiT GPU residency was not verified')
             self.lm = LLMHandler()
             if settings['init_llm']:
-                if need_dit and (settings.get('streaming') or settings.get('backed_whole')) and settings.get('stream_checkpoint_backing'):
+                if need_dit and not self.lifecycle and (settings.get('streaming') or settings.get('backed_whole')) and settings.get('stream_checkpoint_backing'):
                     if self.streamer is None or not self.streamer.checkpoint_backed_bytes:
                         raise RuntimeError('Checkpoint backing was not verified before LM loading')
                     trim_host_allocator()
@@ -354,6 +387,13 @@ class Runtime:
         lm_required = settings['init_llm'] and (op == 'load' or needs_lm('generate' if op == 'diagnose' and raw else op, raw))
         memory = system_memory()
         work = workload(settings, raw, lm_required, op not in ('sample', 'format'))
+        lifecycle=settings.get('lifecycle_policy','offloading')
+        if lifecycle!='offloading':
+            if settings.get('memory_mode')!='adaptive' and lifecycle!='auto':
+                raise RuntimeError('Component lifecycle requires Adaptive desktop profile')
+            if settings.get('memory_mode')=='adaptive' and settings['device'].startswith('cuda') and op=='generate' and work['task']=='text2music' and not any(raw.get(k) for k in ('sample_mode','use_format','src_audio','reference_audio','flow_edit_morph')) and not any(request.get('project',{}).get(k) for k in ('source','reference')):
+                from acestep.handler import AceStepHandler
+                work['lifecycle_eligible']=all(callable(getattr(AceStepHandler,k,None)) for k in (*LOADERS.values(),'_load_model_context','_recursive_to_device','_sync_alignment_config'))
         initial = adapt_profile(memory_profile(settings, free, total, duration=duration, lm_required=lm_required), work, memory, free, total)
         initial = select_lm_loader(initial, work)
         estimate = ram_required(work, initial)
@@ -407,6 +447,7 @@ class Runtime:
             if stage in ('stream_single', 'stream_cpu_lm'):
                 profile['stream_max_blocks'] = 1
             profile = select_lm_loader(adapt_profile(profile, work, memory, free, total, stage), work)
+            profile['component_workload']=work
             available = ram_available()
             if available is not None and available < 1.5:
                 self.unload()
@@ -434,6 +475,7 @@ class Runtime:
                     profile = adapt_profile(memory_profile(settings, free, total,
                         duration=duration, lm_required=lm_required), work, memory, free, total, stage)
                     profile = select_lm_loader(profile, work)
+                    profile['component_workload']=work
                     estimate = ram_required(work, profile)
                     cold_admission = desktop_admission(work, profile)
                     available = ram_available()
@@ -450,6 +492,7 @@ class Runtime:
                     if feasible and feasible['strategy'] != profile['desktop_strategy']:
                         profile = select_lm_loader(adapt_profile(dict(base, placement_policy=feasible['strategy']), work, snapshot, free, total, stage),work)
                         profile['placement_policy']='auto'
+                        profile['component_workload']=work
                         estimate=ram_required(work,profile)
                         cold_admission=admission=desktop_admission(work,profile)
             rejection = None
@@ -470,7 +513,8 @@ class Runtime:
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
                       policy_error=profile.get('policy_error'), lm_loader_policy=profile.get('lm_loader_policy'),
-                      sequential=bool(profile.get('sequential')), effective_lm_loader=profile.get('effective_lm_loader'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
+                      sequential=bool(profile.get('sequential')), lifecycle_policy=profile.get('lifecycle_policy'),
+                      effective_lifecycle=profile.get('effective_lifecycle'), effective_lm_loader=profile.get('effective_lm_loader'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
                       desktop_vram_reserve_gib=profile.get('desktop_vram_reserve_gib'), desktop_usable_vram_gib=profile.get('desktop_usable_vram_gib'),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
@@ -492,7 +536,7 @@ class Runtime:
                     label = 'GPU/offload weights' if profile.get('gpu_stage') else 'streaming CPU weights'
                     raise RuntimeError(f'Insufficient available host RAM for {label}: {available:.2f} GiB available, {admission:.2f} GiB estimated; close applications or use a smaller model')
             if profile.get('desktop_policy'):
-                self.status('Selected memory placement: ' + profile['desktop_strategy'])
+                self.status('Selected memory placement: ' + profile['desktop_strategy']+' / '+profile.get('effective_lifecycle','offloading'))
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'
@@ -506,6 +550,8 @@ class Runtime:
                 result = self.execute(request, profile, index)
             except Exception as exc:
                 if not is_oom(exc):
+                    if profile.get('effective_lifecycle','offloading')!='offloading':
+                        self.unload()
                     raise
                 message = str(exc)
                 exc.__traceback__ = None
@@ -514,7 +560,7 @@ class Runtime:
                     if len(self.recovery_profiles) >= 32:
                         self.recovery_profiles.pop(next(iter(self.recovery_profiles)))
                     self.recovery_profiles[recovery_key] = (stage, free)
-                if (available := ram_available()) is not None and available < max(2, profile.get('desktop_ram_reserve_gib', 0)):
+                if profile.get('effective_lifecycle') in ('unloading','unloading_lazy') or ((available := ram_available()) is not None and available < max(2, profile.get('desktop_ram_reserve_gib', 0))):
                     self.unload()
                 return result
             self.unload()
@@ -554,7 +600,7 @@ class Runtime:
         self.unload()
         lm_settings = dict(settings, offload=False, offload_dit=False, streaming=False,
                            backed_whole=False, stream_checkpoint_backing=False, sequential=False,
-                           init_llm=True)
+                           init_llm=True, effective_lifecycle='offloading')
         require_ram(lm_load_ram_required(work,lm_settings)+reserve, 'sequential_lm')
         require_vram(lm_cuda_budget(work),'sequential_lm_vram')
         with trace.stage('sequential:lm_load'):
@@ -579,7 +625,8 @@ class Runtime:
             if getattr(lm,'llm',None) is not None or getattr(lm,'llm_initialized',False):
                 raise RuntimeError('Sequential mode: LM release could not be verified')
             self.emit('component_lifecycle',component='lm',state='released')
-            require_ram(staged_ram_required(work,settings)+reserve,'sequential_dit')
+            dit_ram=isolated_dit_ram_required(work) if settings.get('effective_lifecycle')=='unloading_lazy' else staged_ram_required(work,settings)
+            require_ram(dit_ram+reserve,'sequential_dit')
             require_vram(2.5 if settings.get('streaming') else dit_cuda_budget(work),'sequential_dit_vram')
             dit_settings = dict(settings, init_llm=False, sequential=False,
                                 low_memory_lm=False, direct_gpu_lm=False)
@@ -587,6 +634,13 @@ class Runtime:
                 self.load(dit_settings,model,need_dit=True,trace=trace)
             return self.dit
         def run_dit(handler,*args,**kwargs):
+            if self.lifecycle:
+                before=(self.lifecycle.decoder_forwards,self.lifecycle.vae_decodes)
+                with trace.observe_components(handler,None):
+                    result=handler.generate_music(*args,**kwargs)
+                if isinstance(result,dict) and result.get('success'):
+                    self.lifecycle.require_generation(before)
+                return result
             before = self.streamer.completed_forwards if self.streamer is not None else 0
             audit = CudaExecutionAudit(handler.model,settings['device']) if settings.get('verify_cuda') else None
             vae = VaeCudaAudit(handler.vae,settings['device'])
@@ -676,9 +730,20 @@ class Runtime:
             if settings['device'].startswith('cuda'):
                 import torch
                 torch.cuda.reset_peak_memory_stats(settings['device'])
+            if not sequential and i>0 and settings.get('effective_lifecycle')=='unloading':
+                with trace.stage('model_load'):
+                    self.load(settings,model,need_dit=True,trace=trace)
             if sequential:
                 with trace.stage('generation'):
                     result = self.sequential_generation(request,settings,model,p,c,folder,progress,trace)
+            elif self.lifecycle:
+                before=(self.lifecycle.decoder_forwards,self.lifecycle.vae_decodes)
+                release=release_lm_before_dit(self.dit,self.lm,self.emit) if settings.get('effective_lifecycle')=='unloading' and settings['init_llm'] else nullcontext()
+                with trace.observe_components(self.dit,self.lm), trace.stage('generation'), release:
+                    result=checked(supported_call(generate_music,dict(dit_handler=self.dit,llm_handler=self.lm,params=p,config=c,save_dir=str(folder),progress=progress),self.warn,('dit_handler','llm_handler','params','config','save_dir')))
+                    self.lifecycle.require_generation(before)
+                if settings.get('effective_lifecycle')=='unloading':
+                    self.unload()
             else:
                 before_stream = self.streamer.completed_forwards if self.streamer is not None else 0
                 if (settings.get('streaming') or settings.get('backed_whole')) and self.streamer is None:
