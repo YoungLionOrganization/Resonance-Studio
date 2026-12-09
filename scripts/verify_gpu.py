@@ -255,7 +255,7 @@ def run_case(args, model, profile, directory):
         raise ValueError('No checkpoint-backed streaming evidence')
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
     plans = [e for e in memory_plans(directory) if e.get('stage') != 'before_lm_load']
-    final_plan = plans[-1] if plans else {}
+    final_plan = next((p for p in reversed(plans) if p.get('desktop_strategy')), {})
     if (profile == 'gpu_stage' or (profile == 'adaptive' and final_plan.get('vae_placement') != 'cpu')) and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
         raise ValueError('No successful CUDA VAE decode evidence')
     lm_loaders = report_events(directory, 'lm_loader')
@@ -263,6 +263,8 @@ def run_case(args, model, profile, directory):
         raise ValueError('No direct BF16 LM load evidence')
     if args.lm_loader == 'direct_gpu' and args.lm and not any(e.get('mode') == 'direct_gpu_bf16' for e in lm_loaders):
         raise ValueError('No direct GPU LM load evidence')
+    if args.placement == 'sequential' and not any(e.get('event')=='component_lifecycle' and e.get('component')=='lm' and e.get('state')=='released' for e in events):
+        raise ValueError('No sequential LM release evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
@@ -294,7 +296,7 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
-    parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid"), default="auto", help="Placement policy for adaptive mode")
+    parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid","sequential"), default="auto", help="Placement policy for adaptive mode")
     parser.add_argument("--lm-loader", choices=("auto","standard","bf16_host","direct_gpu"), default=None)
     parser.add_argument("--low-memory-lm", action="store_true", help="Experimental direct BF16 safetensors LM loading")
     parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)

@@ -231,5 +231,6 @@
   "Low-memory BF16 host loader": "Düşük RAM'li BF16 yükleyici",
   "Direct GPU BF16 (experimental)": "Doğrudan GPU BF16 (deneysel)",
   "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.": "Doğrudan GPU tam GPU yerleşimi ve uyumlu Transformers gerektirir. Otomatik mod uygunsa doğrulanmış BF16 yükleyiciyi kullanır.",
-  "LM loading method": "LM yükleme yöntemi"
+  "LM loading method": "LM yükleme yöntemi",
+  "Sequential LM then DiT (experimental)": "Sıralı LM ve DiT (deneysel)"
 }

@@ -984,6 +984,7 @@ void Workspace::chooseEngineSettings()
     placement->addItem(trKey("Stage-wise GPU"),"staged");
     placement->addItem(trKey("GPU block streaming"),"stream");
     placement->addItem(trKey("Hybrid RAM + GPU"),"hybrid");
+    placement->addItem(trKey("Sequential LM then DiT (experimental)"),"sequential");
     placement->setCurrentIndex(qMax(0,placement->findData(engine.value("placement_policy").toString())));
     placement->setToolTip(trKey("Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory."));
     form.addRow(trKey("Resource placement"),placement);
@@ -1330,7 +1331,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
         if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {

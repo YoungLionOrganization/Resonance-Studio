@@ -17,6 +17,7 @@ if __package__:
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
     from .lm_loading import low_memory_lm
+    from .sequential import SequentialDispatch
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates
     from checkpoint_backing import trim_host_allocator
@@ -24,6 +25,7 @@ else:
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace
     from lm_loading import low_memory_lm
+    from sequential import SequentialDispatch
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -233,7 +235,7 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')))
 
     def load(self, settings, model, need_dit=True, trace=None):
         def stage(name):
@@ -415,7 +417,7 @@ class Runtime:
             guarded = profile.get('streaming') or profile.get('gpu_stage') or profile.get('desktop_policy')
             cold_admission = staged_ram_required(work, profile) if work['need_dit'] and (profile.get('streaming') or profile.get('backed_whole')) and profile.get('stream_checkpoint_backing') else estimate
             effective = dict(profile, init_llm=lm_required)
-            cache_hit = self.key == self.model_key(effective, work['model'], work['need_dit'])
+            cache_hit = not profile.get('sequential') and self.key == self.model_key(effective, work['model'], work['need_dit'])
             if profile.get('desktop_policy'):
                 cold_admission = desktop_admission(work, profile)
             admission = (desktop_admission(work, profile, True) if profile.get('desktop_policy') else warm_ram_required(work)) if guarded and cache_hit else cold_admission
@@ -467,7 +469,7 @@ class Runtime:
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
                       policy_error=profile.get('policy_error'), lm_loader_policy=profile.get('lm_loader_policy'),
-                      effective_lm_loader=profile.get('effective_lm_loader'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
+                      sequential=bool(profile.get('sequential')), effective_lm_loader=profile.get('effective_lm_loader'), desktop_ram_reserve_gib=profile.get('desktop_ram_reserve_gib'),
                       desktop_vram_reserve_gib=profile.get('desktop_vram_reserve_gib'), desktop_usable_vram_gib=profile.get('desktop_usable_vram_gib'),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
@@ -528,6 +530,75 @@ class Runtime:
             with trace.stage('request'):
                 return self.execute_traced(request, settings, attempt, trace)
 
+    def sequential_generation(self, request, settings, model, params, config, folder, progress, trace):
+        """Run the original ACE orchestration with disjoint LM and DiT lifetimes."""
+        from acestep.handler import AceStepHandler
+        from acestep.inference import generate_music
+        from functools import wraps
+        work = workload(settings, request['params'], True)
+        reserve = settings['desktop_ram_reserve_gib']
+        def require_ram(required, stage):
+            available = ram_available()
+            self.emit('memory_plan', stage=stage, available_ram_gib=available,
+                      admission_ram_gib=round(required,3))
+            if available is None or available < required:
+                raise RuntimeError(f'Sequential {stage}: {available} GiB RAM available, {required:.3f} GiB required')
+        self.unload()
+        lm_settings = dict(settings, offload=False, offload_dit=False, streaming=False,
+                           backed_whole=False, stream_checkpoint_backing=False, sequential=False,
+                           init_llm=True)
+        require_ram(lm_load_ram_required(work,lm_settings)+reserve, 'sequential_lm')
+        with trace.stage('sequential:lm_load'):
+            self.load(lm_settings,model,need_dit=False,trace=trace)
+        lm = self.lm
+        original = getattr(lm,'generate_with_stop_condition',None)
+        if not callable(original) or not callable(getattr(lm,'unload',None)):
+            self.unload()
+            raise RuntimeError('Sequential mode: unsupported upstream LM lifecycle')
+        calls = 0
+        @wraps(original)
+        def generate_lm(*args,**kwargs):
+            nonlocal calls
+            with trace.stage('lm:generate_with_stop_condition'):
+                result = original(*args,**kwargs)
+            if isinstance(result,dict) and result.get('success'):
+                calls += 1
+            return result
+        lm.generate_with_stop_condition = generate_lm
+        def load_dit():
+            self.unload()
+            if getattr(lm,'llm',None) is not None or getattr(lm,'llm_initialized',False):
+                raise RuntimeError('Sequential mode: LM release could not be verified')
+            self.emit('component_lifecycle',component='lm',state='released')
+            require_ram(staged_ram_required(work,settings)+reserve,'sequential_dit')
+            dit_settings = dict(settings, init_llm=False, sequential=False,
+                                low_memory_lm=False, direct_gpu_lm=False)
+            with trace.stage('sequential:dit_load'):
+                self.load(dit_settings,model,need_dit=True,trace=trace)
+            return self.dit
+        def run_dit(handler,*args,**kwargs):
+            before = self.streamer.completed_forwards if self.streamer is not None else 0
+            audit = CudaExecutionAudit(handler.model,settings['device']) if settings.get('verify_cuda') else None
+            vae = VaeCudaAudit(handler.vae,settings['device'])
+            with trace.observe_components(handler,None), (audit if audit else nullcontext()), vae:
+                result = handler.generate_music(*args,**kwargs)
+                if self.streamer is not None:
+                    self.streamer.require_progress(before)
+                if audit:
+                    self.emit('cuda_audit',**audit.result())
+                self.emit('vae_cuda_audit',**vae.result())
+                return result
+        try:
+            proxy = SequentialDispatch(AceStepHandler(),load_dit,run_dit,lambda: calls>0)
+            result = checked(supported_call(generate_music,dict(dit_handler=proxy,llm_handler=lm,
+                params=params,config=config,save_dir=str(folder),progress=progress),self.warn,
+                ('dit_handler','llm_handler','params','config','save_dir')))
+            proxy.require_complete()
+            return result
+        finally:
+            lm.generate_with_stop_condition = original
+            self.unload()
+
     def execute_traced(self, request, settings, attempt, trace):
         raw = request.get('params', {})
         project = request.get('project', {})
@@ -541,8 +612,13 @@ class Runtime:
         if not settings['init_llm'] and (op in ('sample', 'format') or raw.get('sample_mode') or raw.get('use_format') or raw.get('thinking')):
             raise RuntimeError('Enable the LM or disable LM planning')
         settings = dict(settings, init_llm=settings['init_llm'] and (op == 'load' or needs_lm(op, raw)))
-        with trace.stage('model_load'):
-            self.load(settings, model, need_dit=op not in ('sample', 'format'), trace=trace)
+        sequential = bool(settings.get('sequential'))
+        if sequential:
+            if op != 'generate' or raw.get('sample_mode') or raw.get('use_format') or project.get('source') or project.get('reference') or raw.get('task_type','text2music')!='text2music' or not settings['init_llm']:
+                raise RuntimeError('Sequential mode supports LM-assisted text2music without sample/format or source/reference audio')
+        else:
+            with trace.stage('model_load'):
+                self.load(settings, model, need_dit=op not in ('sample', 'format'), trace=trace)
         if op == 'load':
             return {'model': model}
         from acestep.inference import GenerationParams, GenerationConfig, generate_music, create_sample, format_sample
@@ -588,19 +664,23 @@ class Runtime:
             if settings['device'].startswith('cuda'):
                 import torch
                 torch.cuda.reset_peak_memory_stats(settings['device'])
-            before_stream = self.streamer.completed_forwards if self.streamer is not None else 0
-            if (settings.get('streaming') or settings.get('backed_whole')) and self.streamer is None:
-                raise StreamingUnsupported('Streaming profile was not installed')
-            audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
-            vae_audit = VaeCudaAudit(self.dit.vae, settings['device']) if settings.get('gpu_stage') else None
-            with trace.observe_components(self.dit, self.lm), trace.stage('generation'), (audit if audit is not None else nullcontext()), (vae_audit if vae_audit is not None else nullcontext()):
-                result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
-                if settings.get('streaming') or settings.get('backed_whole'):
-                    self.streamer.require_progress(before_stream)
-                if audit is not None:
-                    self.emit('cuda_audit', **audit.result())
-                if vae_audit is not None:
-                    self.emit('vae_cuda_audit', **vae_audit.result())
+            if sequential:
+                with trace.stage('generation'):
+                    result = self.sequential_generation(request,settings,model,p,c,folder,progress,trace)
+            else:
+                before_stream = self.streamer.completed_forwards if self.streamer is not None else 0
+                if (settings.get('streaming') or settings.get('backed_whole')) and self.streamer is None:
+                    raise StreamingUnsupported('Streaming profile was not installed')
+                audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
+                vae_audit = VaeCudaAudit(self.dit.vae, settings['device']) if settings.get('gpu_stage') else None
+                with trace.observe_components(self.dit, self.lm), trace.stage('generation'), (audit if audit is not None else nullcontext()), (vae_audit if vae_audit is not None else nullcontext()):
+                    result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
+                    if settings.get('streaming') or settings.get('backed_whole'):
+                        self.streamer.require_progress(before_stream)
+                    if audit is not None:
+                        self.emit('cuda_audit', **audit.result())
+                    if vae_audit is not None:
+                        self.emit('vae_cuda_audit', **vae_audit.result())
             if settings['device'].startswith('cuda'):
                 torch.cuda.synchronize(settings['device'])
                 self.emit('metrics', device=settings['device'],

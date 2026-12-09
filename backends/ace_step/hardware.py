@@ -99,7 +99,7 @@ def desktop_profile(profile, work, memory, free, total, stage):
     """Choose a feasible placement, not just the smallest VRAM footprint."""
     p = dict(profile, vae_chunk=256, serial=True, backend='pt', quantization=None)
     requested = p.get('placement_policy', 'auto')
-    if requested not in ('auto', 'resident', 'staged', 'stream', 'hybrid'):
+    if requested not in ('auto', 'resident', 'staged', 'stream', 'hybrid', 'sequential'):
         raise ValueError('Unknown placement policy: '+str(requested))
     ram_reserve, vram_reserve = desktop_reserves(p, memory, total)
     usable = max(0, free-vram_reserve)
@@ -134,13 +134,14 @@ def desktop_profile(profile, work, memory, free, total, stage):
             strategy = 'hybrid'
         else:
             strategy = 'stream'
+    sequential = strategy == 'sequential'
     resident = strategy == 'resident'
     hybrid = strategy == 'hybrid'
-    stream = work['need_dit'] and (strategy == 'stream' or (hybrid and not dit_fits))
+    stream = work['need_dit'] and (strategy == 'stream' or ((hybrid or sequential) and not dit_fits))
     p.update(offload=not resident, offload_dit=not resident,
              lm_cpu=hybrid, vae_cpu=hybrid, gpu_stage=not hybrid,
-             desktop_strategy=strategy, streaming=stream,
-             backed_whole=bool(work['need_dit'] and strategy=='staged' and p.get('stream_checkpoint_backing')))
+             desktop_strategy=strategy, streaming=stream, sequential=sequential,
+             backed_whole=bool(work['need_dit'] and strategy in ('staged','sequential') and not stream and p.get('stream_checkpoint_backing')))
     p['stream_checkpoint_backing'] = bool((stream or p['backed_whole']) and p.get('stream_checkpoint_backing'))
     if not resident:
         p['stream_reserve_mib'] = max(256, int(p.get('stream_reserve_mib',1536))) + int(vram_reserve*1024)
@@ -148,6 +149,8 @@ def desktop_profile(profile, work, memory, free, total, stage):
         p['stream_max_blocks'] = 1
     if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single') or hybrid:
         p['vae_chunk'] = 128
+    if sequential and (not work['need_dit'] or not work['lm_gib'] or work['task']!='text2music'):
+        p['policy_error']='Sequential mode requires LM-assisted text2music'
     if resident and usable < combined:
         p['policy_error']='Resident GPU placement exceeds available VRAM budget'
     elif strategy == 'staged' and not dit_fits:
@@ -206,7 +209,7 @@ def select_lm_loader(profile, work):
         effective = 'bf16_host' if cuda_lm and safe else 'standard'
     if effective in ('bf16_host','direct_gpu') and not (cuda_lm and safe):
         p['policy_error'] = 'Selected LM loader requires CUDA PyTorch and local safetensors'
-    if effective == 'direct_gpu' and p['offload']:
+    if effective == 'direct_gpu' and p['offload'] and not p.get('sequential'):
         p['policy_error'] = 'Direct GPU LM loading requires resident GPU placement (no LM CPU offload)'
     p.update(lm_loader_policy=requested, effective_lm_loader=effective,
              low_memory_lm=effective in ('bf16_host','direct_gpu'),
@@ -224,6 +227,9 @@ def desktop_admission(work, profile, cache_hit=False):
     if profile['desktop_strategy'] == 'resident':
         # Cold load can still require host staging, even for resident CUDA.
         return max(work['dit_gib'], work['lm_gib'], work['aux_gib']) + 1.5 + reserve
+    if profile['desktop_strategy'] == 'sequential':
+        # LM is released before DiT load; retain conservative per-phase estimates.
+        return max(staged_ram_required(work,profile), lm_load_ram_required(work,dict(profile,lm_cpu=False))) + reserve
     if profile['desktop_strategy'] == 'hybrid':
         # CPU LM and VAE, GPU DiT: account for full FP32 LM host storage.
         return ram_required(work, profile) + reserve
