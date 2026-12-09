@@ -55,6 +55,7 @@ void Workspace::refreshLibrary()
 void Workspace::filterLibrary()
 {
     const auto query = librarySearch->text().trimmed();
+    const auto current = libraryTable->currentRow();
     const bool updates = libraryTable->updatesEnabled();
     libraryTable->setUpdatesEnabled(false);
     for (int row = 0; row < libraryTable->rowCount(); ++row) {
@@ -63,7 +64,6 @@ void Workspace::filterLibrary()
                                      item->toolTip().contains(query,Qt::CaseInsensitive));
         libraryTable->setRowHidden(row,!matches);
     }
-    const auto current = libraryTable->currentRow();
     if (current >= 0 && libraryTable->isRowHidden(current))
         libraryTable->selectionModel()->clear();
     libraryTable->setUpdatesEnabled(updates);
