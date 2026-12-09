@@ -54,14 +54,14 @@ AudioPlayer::AudioPlayer(QMainWindow *window) : QObject(window)
     });
     connect(&player, &QMediaPlayer::durationChanged, this, [this](qint64 ms) {
         const QSignalBlocker blocker(seek);
-        seek->setRange(0, static_cast<int>(qBound<qint64>(0,ms,std::numeric_limits<int>::max())));
+        seek->setRange(0, static_cast<int>(qBound<qint64>(qint64{0},ms,qint64{std::numeric_limits<int>::max()})));
         seek->setEnabled(player.isSeekable() && ms>0);
         updateTime();
     });
     connect(&player, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
         if (!seek->isSliderDown()) {
             const QSignalBlocker blocker(seek);
-            seek->setValue(static_cast<int>(qBound<qint64>(0,pos,std::numeric_limits<int>::max())));
+            seek->setValue(static_cast<int>(qBound<qint64>(qint64{0},pos,qint64{std::numeric_limits<int>::max()})));
         }
         updateTime();
     });
