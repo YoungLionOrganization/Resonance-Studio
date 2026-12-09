@@ -221,6 +221,7 @@ def run_case(args, model, profile, directory):
                   offload_dit=True, flash=False, memory_mode=profile,
                   quantization="off" if profile == "stream" else args.quantization,
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
+                  stream_checkpoint_backing=args.checkpoint_backing,
                   stream_reserve_mib=args.reserve_mib)
     job = dict(op="generate", id=uuid.uuid4().hex, output=str(directory),
                params=raw, project=dict(instrumental=True), engine=engine)
@@ -236,6 +237,8 @@ def run_case(args, model, profile, directory):
         raise RuntimeError(f"Worker exited {result.returncode}; inspect {directory/'worker.log'}")
     events = [json.loads(line) for line in (directory/"events.jsonl").read_text().splitlines()]
     outputs, audits, metrics, streams = validate_events(events, profile)
+    if args.checkpoint_backing and profile == 'stream' and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
+        raise ValueError('No checkpoint-backed streaming evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, metrics=metrics,
@@ -268,6 +271,7 @@ def main():
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
     parser.add_argument("--max-blocks", type=int, default=4)
+    parser.add_argument("--checkpoint-backing", action="store_true", help="Experimental exact checkpoint-backed decoder streaming")
     parser.add_argument("--reserve-mib", type=int, default=1536)
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument("--output", type=Path, default=Path("gpu-validation"))

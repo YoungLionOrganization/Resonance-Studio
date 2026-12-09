@@ -6,6 +6,10 @@ _load_model_context. No weights are dropped or cast. All execution is eager.
 from contextlib import contextmanager
 import inspect
 from collections import Counter
+if __package__:
+    from .checkpoint_backing import FrozenBlockBacking, rebind_checkpoint, trim_host_allocator
+else:
+    from checkpoint_backing import FrozenBlockBacking, rebind_checkpoint, trim_host_allocator
 
 MIB = 1024**2
 
@@ -49,7 +53,7 @@ def module_bytes(module):
 
 
 class BlockStreamer:
-    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None):
+    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None, reuse_cpu=False):
         import torch
         self.torch = torch
         self.model = model
@@ -90,6 +94,9 @@ class BlockStreamer:
         self.max_resident = 0
         self.bytes_moved = 0
         self.excluded = {id(x) for x in self.blocks}
+        self.backings = [FrozenBlockBacking(torch, block) for block in self.blocks] if reuse_cpu else None
+        self.avoided_return_bytes = 0
+        self.checkpoint_backed_bytes = 0
 
     def check_residency(self, expected):
         expected = set(expected)
@@ -132,10 +139,21 @@ class BlockStreamer:
 
     def release_group(self):
         # Synchronous transfers intentionally avoid unsafe overlap with kernels.
+        failure = None
         for index in self.resident:
-            self.blocks[index].to("cpu")
-            self.bytes_moved += self.sizes[index]
+            try:
+                if self.backings is None:
+                    self.blocks[index].to("cpu")
+                    self.bytes_moved += self.sizes[index]
+                else:
+                    saved = self.backings[index].release()
+                    self.avoided_return_bytes += saved
+                    self.bytes_moved += max(0, self.sizes[index]-saved)
+            except Exception as exc:
+                failure = failure or exc
         self.resident.clear()
+        if failure is not None:
+            raise failure
 
     def prehook(self, index):
         def before(module, args):
@@ -156,7 +174,10 @@ class BlockStreamer:
                 for i in range(index, end):
                     # Record before transfer so an interrupted partial move is cleaned up.
                     self.resident.append(i)
-                    self.blocks[i].to(self.device)
+                    if self.backings is None:
+                        self.blocks[i].to(self.device)
+                    else:
+                        self.backings[i].load(self.device)
                     self.bytes_moved += self.sizes[i]
                 self.group_loads += 1
                 self.max_resident = max(self.max_resident, self.check_residency(self.resident))
@@ -191,7 +212,8 @@ class BlockStreamer:
     def stats(self):
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
                     block_calls=sum(self.calls.values()), completed_forwards=self.completed_forwards, groups=self.group_loads,
-                    max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved)
+                    max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved,
+                    avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes)
 
     def deactivate(self):
         for hook in self.hooks:
@@ -227,9 +249,15 @@ def install_streaming(handler, settings, emit):
     model = handler.model
     model.eval()
     model.requires_grad_(False)
+    mapped_bytes = 0
+    if settings.get("stream_checkpoint_backing"):
+        _, blocks = decoder_blocks(model)
+        mapped_bytes = rebind_checkpoint(model, blocks, settings["stream_checkpoint_path"])
     streamer = BlockStreamer(model, settings["device"], reserve_mib=settings.get("stream_reserve_mib", 1536),
                             max_blocks=settings.get("stream_max_blocks", 4),
-                            budget_mib=settings.get("stream_budget_mib", 0), emit=emit)
+                            budget_mib=settings.get("stream_budget_mib", 0), emit=emit,
+                            reuse_cpu=bool(mapped_bytes))
+    streamer.checkpoint_backed_bytes = mapped_bytes
 
     @contextmanager
     def context(name):

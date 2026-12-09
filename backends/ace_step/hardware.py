@@ -114,6 +114,16 @@ def ram_required(work, profile):
     return (work['dit_gib'] if profile['offload_dit'] else 0) * (0.65 if profile['quantization'] else 1) + (work['aux_gib'] if profile['offload'] else 0) + (work['lm_gib'] * (2 if profile['lm_cpu'] else 1) if profile['lm_cpu'] or profile['offload'] else 0) + 1.5
 
 
+def staged_ram_required(work, profile):
+    """Admission for DiT load only; LM is checked after checkpoint remapping."""
+    dit_only = dict(work, lm_gib=0)
+    return ram_required(dit_only, profile)
+
+
+def lm_load_ram_required(work, profile):
+    return work['lm_gib'] * (2 if profile['lm_cpu'] else 1) + 2.0
+
+
 def cap_vae_chunks(handler, limit):
     """Use ACE's own overlap-aware VAE routines, never splice generated songs."""
     import inspect

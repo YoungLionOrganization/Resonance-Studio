@@ -11,12 +11,14 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
+    from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit
     from .stage_metrics import StageTrace
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
+    from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit
     from stage_metrics import StageTrace
@@ -184,7 +186,7 @@ class Runtime:
             except Exception as exc:
                 self.warn(f'LM cleanup: {exc}')
         del lm
-        gc.collect()
+        trim_host_allocator()
         torch = sys.modules.get('torch')
         if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -233,7 +235,7 @@ class Runtime:
         key = (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'))
         if self.key == key:
             return
         self.unload()
@@ -257,7 +259,8 @@ class Runtime:
                             use_flash_attention=settings['flash'], quantization=quant, compile_model=bool(quant))
                 init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
                 if settings.get('streaming'):
-                    self.streamer = install_streaming(self.dit, settings,
+                    stream_settings = dict(settings, stream_checkpoint_path=str(checkpoints/model))
+                    self.streamer = install_streaming(self.dit, stream_settings,
                         lambda **stats: self.emit('streaming', **stats))
                     self.warn('Experimental DiT streaming enabled: all decoder blocks execute on CUDA')
                 chunk = settings.get('vae_chunk')
@@ -277,6 +280,17 @@ class Runtime:
                             raise RuntimeError('DiT GPU residency was not verified')
             self.lm = LLMHandler()
             if settings['init_llm']:
+                if settings.get('streaming') and settings.get('stream_checkpoint_backing'):
+                    if self.streamer is None or not self.streamer.checkpoint_backed_bytes:
+                        raise RuntimeError('Checkpoint backing was not verified before LM loading')
+                    trim_host_allocator()
+                    available = ram_available()
+                    needed = lm_load_ram_required(workload(settings, {'model': model}, True), settings)
+                    self.emit('memory_plan', stage='before_lm_load', available_ram_gib=available,
+                              estimated_ram_gib=round(needed,3),
+                              checkpoint_backed_bytes=self.streamer.checkpoint_backed_bytes)
+                    if available is None or available < needed:
+                        raise RuntimeError(f'Insufficient RAM for staged LM load: {available} GiB available, {needed:.2f} GiB estimated')
                 self.status('Loading 5Hz LM: ' + settings['lm'])
                 opts = dict(checkpoint_dir=str(checkpoints), lm_model_path=settings['lm'], backend=settings['backend'],
                             device='cpu' if settings['lm_cpu'] else ('cuda' if settings['device'].startswith('cuda') else settings['device']),
@@ -356,15 +370,17 @@ class Runtime:
             if profile.get('streaming') and available is not None and available < estimate and self.key is not None:
                 self.unload()
                 available = ram_available()
+            admission = staged_ram_required(work, profile) if profile.get('streaming') and profile.get('stream_checkpoint_backing') else estimate
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
+                      admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
                       lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
                       streaming=bool(profile.get('streaming')), workload=work)
-            if available is not None and available < estimate:
-                self.warn('Host RAM estimate exceeds current available RAM')
+            if available is not None and available < admission:
+                self.warn('Host RAM admission estimate exceeds current available RAM')
                 if profile.get('streaming'):
-                    raise RuntimeError(f'Insufficient available host RAM for streaming CPU weights: {available:.2f} GiB available, {estimate:.2f} GiB estimated; close applications or use a smaller model')
+                    raise RuntimeError(f'Insufficient available host RAM for streaming CPU weights: {available:.2f} GiB available, {admission:.2f} GiB estimated; close applications or use a smaller model')
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'
