@@ -30,7 +30,7 @@ def rebind_checkpoint(model, blocks, folder):
     import torch
     from safetensors import safe_open
     folder = Path(folder)
-    selected = {id(p): (module,key,p) for block in blocks for module,key,p in slots(block)}
+    selected = {id(p): (module,key) for block in blocks for module,key,p in slots(block)}
     names = {name: selected[id(p)] for name,p in model.named_parameters() if id(p) in selected}
     if len(names) != len(selected) or not names:
         raise RuntimeError("Checkpoint backing: ambiguous decoder parameter names")
@@ -51,7 +51,8 @@ def rebind_checkpoint(model, blocks, folder):
             with safe_open(str(folder/shard), framework="pt", device="cpu") as handle:
                 available = set(handle.keys())
                 for name in keys:
-                    module,key,old = names.pop(name)
+                    module,key = names.pop(name)
+                    old = module._parameters[key]
                     if name not in available:
                         raise RuntimeError("Checkpoint backing: missing decoder weight "+name)
                     mapped = handle.get_tensor(name)

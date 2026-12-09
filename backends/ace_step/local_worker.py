@@ -280,7 +280,7 @@ class Runtime:
                             raise RuntimeError('DiT GPU residency was not verified')
             self.lm = LLMHandler()
             if settings['init_llm']:
-                if settings.get('streaming') and settings.get('stream_checkpoint_backing'):
+                if need_dit and settings.get('streaming') and settings.get('stream_checkpoint_backing'):
                     if self.streamer is None or not self.streamer.checkpoint_backed_bytes:
                         raise RuntimeError('Checkpoint backing was not verified before LM loading')
                     trim_host_allocator()
@@ -370,7 +370,7 @@ class Runtime:
             if profile.get('streaming') and available is not None and available < estimate and self.key is not None:
                 self.unload()
                 available = ram_available()
-            admission = staged_ram_required(work, profile) if profile.get('streaming') and profile.get('stream_checkpoint_backing') else estimate
+            admission = staged_ram_required(work, profile) if work['need_dit'] and profile.get('streaming') and profile.get('stream_checkpoint_backing') else estimate
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),

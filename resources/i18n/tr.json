@@ -203,5 +203,7 @@
   "Engine log line limit": "Motor günlüğü satır sınırı",
   "Choose a writable absolute output directory.": "Yazılabilir mutlak bir çıktı klasörü seç.",
   "Turbo uses distilled guidance; this setting is inactive.": "Turbo damıtılmış yönlendirme kullanır; bu ayar etkisizdir.",
-  "This task requires a Base model.": "Bu işlem Base modelini gerektirir."
+  "This task requires a Base model.": "Bu işlem Base modelini gerektirir.",
+  "Checkpoint-backed streaming": "Checkpoint destekli streaming",
+  "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Deneysel: özgün checkpoint ağırlıklarını yeniden kullan ve LM yüklemeden önce RAM'i kontrol et."
 }

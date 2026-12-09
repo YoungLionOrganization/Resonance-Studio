@@ -828,6 +828,7 @@ QJsonObject Workspace::engineSettings() const
         {"stream_max_blocks", settings.value("ace-stream-blocks", 4).toInt()},
         {"stream_reserve_mib", settings.value("ace-stream-reserve", 1536).toInt()},
         {"stream_budget_mib", settings.value("ace-stream-budget", 0).toInt()},
+        {"stream_checkpoint_backing", settings.value("ace-stream-backing", false).toBool()},
         {"quantization", settings.value("ace-quant", "auto").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
@@ -965,6 +966,10 @@ void Workspace::chooseEngineSettings()
     streamBudget->setSuffix(" MiB");
     streamBudget->setValue(engine.value("stream_budget_mib").toInt(0));
     form.addRow(trKey("Streamed weight budget"), streamBudget);
+    auto *backing = new QCheckBox(&dialog);
+    backing->setChecked(engine.value("stream_checkpoint_backing").toBool());
+    backing->setToolTip(trKey("Experimental: reuse exact checkpoint weights and check RAM before loading the LM."));
+    form.addRow(trKey("Checkpoint-backed streaming"), backing);
     auto *streamNotice = new QLabel(trKey("Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."), &dialog);
     streamNotice->setWordWrap(true);
     form.addRow(streamNotice);
@@ -979,6 +984,7 @@ void Workspace::chooseEngineSettings()
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
         streamBudget->setEnabled(streaming);
+        backing->setEnabled(streaming);
         streamNotice->setVisible(streaming);
         quant->setEnabled(!streaming);
     };
@@ -1002,6 +1008,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-stream-blocks", streamBlocks->value());
     settings.setValue("ace-stream-reserve", streamReserve->value());
     settings.setValue("ace-stream-budget", streamBudget->value());
+    settings.setValue("ace-stream-backing", backing->isChecked());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
     updateSummary();updateModelTooltip();
