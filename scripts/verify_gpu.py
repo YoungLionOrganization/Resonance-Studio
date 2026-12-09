@@ -358,7 +358,8 @@ def summarize_repeats(cases):
                       if e.get('stage')=='request' and key in e.get('resource_delta',{})]
             return sum(values) if values else None
         record('wall_seconds',[c.get('duration_seconds') for c in passed])
-        for key in ('process_rss_bytes','process_swap_bytes','cuda_allocated_bytes','cuda_reserved_bytes'):
+        for key in ('process_rss_bytes','process_rss_anon_bytes','process_rss_file_bytes',
+                    'process_rss_shmem_bytes','process_swap_bytes','cuda_allocated_bytes','cuda_reserved_bytes'):
             record(key,[extrema(c,key) for c in passed])
         record('minimum_host_available_bytes',[extrema(c,'host_available_bytes',min) for c in passed])
         for key in ('process_cpu_seconds','process_io_read_bytes','process_io_write_bytes','system_pswpin_pages','system_pswpout_pages'):
