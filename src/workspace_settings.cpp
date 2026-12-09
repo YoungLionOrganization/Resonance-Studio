@@ -200,7 +200,7 @@ void Workspace::chooseEngineSettings()
     quant->addItem(trKey("Off"), "off");
     quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
     form.addRow(trKey("Quantization"), quant);
-    auto updateStreamControls = [=] {
+    auto updateStreamControls = [=, this] {
         const bool adaptive=mode->currentData().toString()=="adaptive";
         const bool cudaCapable=device->currentText()!="cpu";
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
