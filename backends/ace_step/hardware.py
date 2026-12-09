@@ -162,13 +162,55 @@ def desktop_profile(profile, work, memory, free, total, stage):
     return p
 
 
+def isolated_dit_ram_required(work):
+    # Main checkpoint and each auxiliary loader have separate lifetimes.
+    # The auxiliary bound allows a temporary FP32 copy; not measured peaks.
+    return max(work['dit_gib']+1.5, 2*work['aux_gib']+1.5)
+
+
+def select_lifecycle(profile, work, memory):
+    p=dict(profile)
+    requested=p.get('lifecycle_policy','offloading')
+    if requested not in ('auto','offloading','unloading','lazy','unloading_lazy'):
+        raise ValueError('Unknown component lifecycle: '+str(requested))
+    eligible=bool(work.get('lifecycle_eligible') and p['device'].startswith('cuda')
+                  and p['desktop_strategy'] not in ('resident','hybrid','cpu'))
+    selected=requested
+    if requested=='auto':
+        selected='offloading'
+        if eligible:
+            free=memory.get('ram_free')
+            cold=desktop_admission(work,dict(p,effective_lifecycle='offloading'))
+            if free is not None:
+                if free<cold+1:
+                    selected='unloading_lazy'
+                elif free<cold+3:
+                    selected='unloading'
+                else:
+                    selected='lazy'
+    p.update(lifecycle_policy=requested,effective_lifecycle=selected)
+    if selected=='offloading':
+        return p
+    if not eligible:
+        p['policy_error']='Component lifecycle requires compatible ACE CUDA text2music, staged or streaming placement'
+        return p
+    # The independent loaders operate without compile/quantization and
+    # retain the upstream CPU-offload initialization contract.
+    p.update(offload=True,offload_dit=True,quantization=None,serial=True)
+    if selected=='unloading_lazy' and work['lm_gib']:
+        p['sequential']=True
+    elif p.get('sequential') and selected!='unloading_lazy':
+        p['policy_error']='Sequential LM placement requires Unloading + Lazy or native offloading'
+    return p
+
+
 def placement_candidates(profile, work, memory, free, total, stage='initial'):
     """Explain cold admission for each policy without changing requested models."""
     rows = []
     available = memory.get('ram_free')
     strategies = ('resident','staged','stream','hybrid') if profile['device'].startswith('cuda') else ('auto',)
     for strategy in strategies:
-        candidate = desktop_profile(dict(profile, placement_policy=strategy), work, memory, free, total, stage)
+        candidate = adapt_profile(dict(profile, placement_policy=strategy), work, memory, free, total, stage)
         candidate = select_lm_loader(candidate, work)
         required = desktop_admission(work, candidate)
         reasons = []
@@ -185,7 +227,7 @@ def placement_candidates(profile, work, memory, free, total, stage='initial'):
                          ram_shortfall_gib=None if available is None else round(max(0,required-available),3),
                          lm_vram_required_gib=round(lm_cuda_budget(work),3) if work['lm_gib'] and not candidate['lm_cpu'] else 0,
                          usable_vram_gib=round(candidate['desktop_usable_vram_gib'],3),
-                         loader=candidate['effective_lm_loader']))
+                         loader=candidate['effective_lm_loader'], lifecycle=candidate.get('effective_lifecycle')))
     return rows
 
 
@@ -221,6 +263,11 @@ def desktop_admission(work, profile, cache_hit=False):
     reserve = profile['desktop_ram_reserve_gib']
     if cache_hit:
         return warm_ram_required(work) + reserve
+    lifecycle=profile.get('effective_lifecycle','offloading')
+    if lifecycle=='unloading_lazy':
+        return max(isolated_dit_ram_required(work), lm_load_ram_required(work,profile) if work['lm_gib'] else 0)+reserve
+    if lifecycle in ('lazy','unloading'):
+        return ram_required(work,profile)+reserve
     if profile['desktop_strategy'] == 'cpu':
         # Conservatively allow FP32 copies for CPU models.
         return 2*(work['dit_gib']+work['lm_gib']+work['aux_gib']) + 1.5 + reserve
@@ -240,7 +287,7 @@ def desktop_admission(work, profile, cache_hit=False):
 
 def adapt_profile(profile, work, memory, free, total, stage='initial'):
     if profile.get('memory_mode') == 'adaptive':
-        return desktop_profile(profile, work, memory, free, total, stage)
+        return select_lifecycle(desktop_profile(profile, work, memory, free, total, stage),work,memory)
     """Estimate headroom, not a promise of fit. Respect manual first attempt."""
     p = dict(profile, vae_chunk=None)
     if not p['device'].startswith('cuda') or (p.get('memory_mode') == 'manual' and stage == 'initial'):
