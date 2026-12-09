@@ -134,6 +134,13 @@ def ram_required(work, profile):
     return (work['dit_gib'] if profile['offload_dit'] else 0) * (0.65 if profile['quantization'] else 1) + (work['aux_gib'] if profile['offload'] else 0) + (work['lm_gib'] * (2 if profile['lm_cpu'] else 1) if profile['lm_cpu'] or profile['offload'] else 0) + 1.5
 
 
+def warm_ram_required(work):
+    """Extra workspace guard for already loaded models; not a measured peak."""
+    duration = work.get('duration') or 180
+    extra = 1.0 if work.get('task') != 'text2music' else 0
+    return 3.0 + min(max(duration, 0), 600)/120 + extra
+
+
 def staged_ram_required(work, profile):
     """Admission for DiT load only; LM is checked after checkpoint remapping."""
     dit_only = dict(work, lm_gib=0)

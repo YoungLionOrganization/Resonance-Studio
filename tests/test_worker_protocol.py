@@ -116,3 +116,29 @@ def test_oom_recovery_preserves_requested_parameters(fake_engine, monkeypatch):
     assert calls[1][1]["offload_dit"]
     assert runtime.handle(req) == ["success"]
     assert calls[-1][1]["offload_dit"]
+
+
+def test_gpu_priority_reuses_compatible_cache_without_cold_admission(fake_engine, monkeypatch):
+    settings = dict(fake_engine, device="cuda", memory_mode="gpu_stage",
+                    stream_checkpoint_backing=True)
+    memory = dict(cpu="fake", ram_total=16, ram_free=5, swap_total=8, swap_free=8)
+    monkeypatch.setattr(worker, "system_memory", lambda **kwargs: memory)
+    monkeypatch.setattr(worker, "ram_available", lambda: 5)
+    events=[]
+    runtime=worker.Runtime(lambda event, **data: events.append((event,data)))
+    monkeypatch.setattr(runtime,"hardware",lambda settings:(6.72,7.58))
+    raw=payload(dict(audio_duration=15,thinking=False,use_cot_metas=False,
+                     use_cot_caption=False,use_cot_language=False),"music","",True)
+    req=dict(op="generate",engine=settings,params=raw)
+    work=worker.workload(settings,raw,False)
+    p=worker.adapt_profile(worker.memory_profile(settings,6.72,7.58,duration=15),work,memory,6.72,7.58)
+    runtime.key=runtime.model_key(dict(p,init_llm=False),work["model"],True)
+    def unexpected_unload():
+        pytest.fail("compatible warm cache was evicted despite workspace headroom")
+    monkeypatch.setattr(runtime,"unload",unexpected_unload)
+    monkeypatch.setattr(runtime,"execute",lambda *args:["success"])
+    assert runtime.handle(req)==["success"]
+    plan=next(data for event,data in events if event=="memory_plan")
+    assert plan["model_cache_hit"]
+    assert plan["admission_ram_gib"]==3.125
+    assert plan["cold_admission_ram_gib"]>5

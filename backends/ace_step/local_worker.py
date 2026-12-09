@@ -11,13 +11,13 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -225,19 +225,28 @@ class Runtime:
             settings['device'] = 'cpu'
         return 0, 0
 
-    def load(self, settings, model, need_dit=True):
+    @staticmethod
+    def model_key(settings, model, need_dit=True):
+        repo = Path(settings['repo']).expanduser().resolve()
+        return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
+               settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
+               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'))
+
+    def load(self, settings, model, need_dit=True, trace=None):
+        def stage(name):
+            return trace.stage(name) if trace is not None else nullcontext()
         repo = Path(settings['repo']).expanduser().resolve()
         checkpoints = repo / 'checkpoints'
         model = model or settings['config']
         for name in ([model] if need_dit else []) + ([settings['lm']] if settings['init_llm'] else []):
             if not name or Path(name).name != name or not (checkpoints / name).is_dir():
                 raise RuntimeError(f'Local checkpoint not found: {checkpoints / name}')
-        key = (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
-               settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
-               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'))
+        key = self.model_key(settings, model, need_dit)
         if self.key == key:
+            self.emit('model_cache', hit=True)
             return
+        self.emit('model_cache', hit=False)
         self.unload()
         from acestep.handler import AceStepHandler
         from acestep.llm_inference import LLMHandler
@@ -257,11 +266,13 @@ class Runtime:
                 opts = dict(project_root=str(repo), config_path=model, device='cuda' if settings['device'].startswith('cuda') else settings['device'],
                             offload_to_cpu=settings['offload'], offload_dit_to_cpu=settings['offload_dit'],
                             use_flash_attention=settings['flash'], quantization=quant, compile_model=bool(quant))
-                init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
+                with stage('load:dit_and_aux'):
+                    init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
                 if settings.get('streaming') or settings.get('backed_whole'):
                     stream_settings = dict(settings, stream_checkpoint_path=str(checkpoints/model))
-                    self.streamer = install_streaming(self.dit, stream_settings,
-                        lambda **stats: self.emit('streaming', **stats))
+                    with stage('load:checkpoint_backing'):
+                        self.streamer = install_streaming(self.dit, stream_settings,
+                            lambda **stats: self.emit('streaming', **stats))
                     self.warn('Experimental DiT streaming enabled: all decoder blocks execute on CUDA')
                 chunk = settings.get('vae_chunk')
                 if chunk:
@@ -295,7 +306,8 @@ class Runtime:
                 opts = dict(checkpoint_dir=str(checkpoints), lm_model_path=settings['lm'], backend=settings['backend'],
                             device='cpu' if settings['lm_cpu'] else ('cuda' if settings['device'].startswith('cuda') else settings['device']),
                             offload_to_cpu=settings['offload'] and not settings['lm_cpu'])
-                init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
+                with stage('load:lm'):
+                    init_checked(supported_call(self.lm.initialize, opts, self.warn, ('checkpoint_dir', 'lm_model_path', 'backend')), 'LM')
             self.key = key
             self.status('Models ready')
         except BaseException:
@@ -373,12 +385,20 @@ class Runtime:
                 if available is not None and available < 1.5:
                     raise RuntimeError('Critical system RAM pressure; inference not started')
             estimate = ram_required(work, profile)
-            if (profile.get('streaming') or profile.get('gpu_stage')) and available is not None and available < estimate and self.key is not None:
+            guarded = profile.get('streaming') or profile.get('gpu_stage')
+            cold_admission = staged_ram_required(work, profile) if work['need_dit'] and (profile.get('streaming') or profile.get('backed_whole')) and profile.get('stream_checkpoint_backing') else estimate
+            effective = dict(profile, init_llm=lm_required)
+            cache_hit = self.key == self.model_key(effective, work['model'], work['need_dit'])
+            admission = warm_ram_required(work) if guarded and cache_hit else cold_admission
+            if guarded and self.key is not None and (not cache_hit or (available is not None and available < admission)):
+                # Free incompatible weights, or reclaim a cache under real pressure.
                 self.unload()
                 available = ram_available()
-            admission = staged_ram_required(work, profile) if work['need_dit'] and (profile.get('streaming') or profile.get('backed_whole')) and profile.get('stream_checkpoint_backing') else estimate
+                cache_hit = False
+                admission = cold_admission
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
+                      model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
                       lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
@@ -442,7 +462,7 @@ class Runtime:
             raise RuntimeError('Enable the LM or disable LM planning')
         settings = dict(settings, init_llm=settings['init_llm'] and (op == 'load' or needs_lm(op, raw)))
         with trace.stage('model_load'):
-            self.load(settings, model, need_dit=op not in ('sample', 'format'))
+            self.load(settings, model, need_dit=op not in ('sample', 'format'), trace=trace)
         if op == 'load':
             return {'model': model}
         from acestep.inference import GenerationParams, GenerationConfig, generate_music, create_sample, format_sample
