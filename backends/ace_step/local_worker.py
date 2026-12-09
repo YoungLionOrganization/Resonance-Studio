@@ -7,10 +7,10 @@ import json
 import os
 from pathlib import Path
 import sys
-import traceback
 import time
 
 if __package__:
+    from .wire import run_stdio
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
@@ -20,6 +20,7 @@ if __package__:
     from .sequential import SequentialDispatch
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
+    from wire import run_stdio
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
@@ -754,30 +755,7 @@ class Runtime:
 
 
 def main():
-    # The wire contract is UTF-8 JSON Lines with LF on every platform,
-    # independent of the OS locale (Windows pipes default to the ANSI code page).
-    sys.stdin.reconfigure(encoding='utf-8')
-    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    wire = os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', newline='\n', buffering=1)
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    sys.stdout = sys.stderr
-    def emit(event, **data):
-        wire.write(json.dumps(dict(event=event, **data), ensure_ascii=False, default=str)+'\n')
-        wire.flush()
-    runtime = Runtime(emit)
-    emit('ready')
-    try:
-        for line in sys.stdin:
-            try:
-                request = json.loads(line)
-                if request['op'] == 'shutdown':
-                    break
-                emit('result', data=runtime.handle(request))
-            except Exception as exc:
-                traceback.print_exc(file=sys.stderr)
-                emit('error', message=str(exc))
-    finally:
-        runtime.unload()
+    run_stdio(Runtime)
 
 
 if __name__ == '__main__':
