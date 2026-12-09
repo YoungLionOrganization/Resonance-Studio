@@ -40,6 +40,8 @@ QJsonObject Workspace::engineSettings() const
         engine.insert("placement_policy","auto");
         engine.insert("lifecycle_policy","auto");
     }
+    if (engine.value("device").toString()=="cpu" || !engine.value("init_llm").toBool())
+        engine.insert("lm_loader_policy","auto");
     const auto placement = engine.value("placement_policy").toString();
     const bool codecCompatible = adaptiveGpu && engine.value("lifecycle_policy").toString()=="unloading_lazy" &&
         (placement=="auto" || placement=="stream" || placement=="staged" || placement=="sequential");
@@ -201,7 +203,7 @@ void Workspace::chooseEngineSettings()
         const bool adaptive=mode->currentData().toString()=="adaptive";
         const bool cudaCapable=device->currentText()!="cpu";
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
-        const bool streaming = mode->currentData().toString() == "stream" || gpuStage || adaptive;
+        const bool streaming = cudaCapable && (mode->currentData().toString() == "stream" || gpuStage || adaptive);
         placement->setEnabled(adaptive && cudaCapable);
         lifecycle->setEnabled(adaptive && cudaCapable);
         ramReserve->setEnabled(adaptive);vramReserve->setEnabled(adaptive);idleTimeout->setEnabled(adaptive);
@@ -211,7 +213,7 @@ void Workspace::chooseEngineSettings()
         backing->setEnabled(streaming);
         streamNotice->setVisible(streaming);
         streamNotice->setText(trKey(adaptive ? "Automatic placement prefers GPU, uses hybrid execution when RAM permits, and preserves desktop memory reserves." : gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
-        quant->setEnabled(!streaming);
+        quant->setEnabled(cudaCapable && !streaming);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
     connect(device, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
@@ -239,7 +241,8 @@ void Workspace::chooseEngineSettings()
     lmLoader->addItem(trKey("Native ACE loader"),"standard");
     lmLoader->addItem(trKey("Low-memory BF16 host loader"),"bf16_host");
     lmLoader->addItem(trKey("Direct GPU BF16 (experimental)"),"direct_gpu");
-    lmLoader->setCurrentIndex(qMax(0,lmLoader->findData(engine.value("lm_loader_policy").toString())));
+    const auto savedLoader = settings.value("ace-lm-loader-policy", settings.value("ace-low-memory-lm",false).toBool() ? QString("bf16_host") : QString("auto")).toString();
+    lmLoader->setCurrentIndex(qMax(0,lmLoader->findData(savedLoader)));
     lmLoader->setToolTip(trKey("Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable."));
     form.addRow(trKey("LM loading method"),lmLoader);
     auto updateLmControls=[=]{
@@ -248,6 +251,7 @@ void Workspace::chooseEngineSettings()
     connect(enableLm,&QCheckBox::toggled,&dialog,updateLmControls);
     connect(device,&QComboBox::currentTextChanged,&dialog,updateLmControls);
     updateLmControls();
+    for (auto *combo : dialog.findChildren<QComboBox *>()) combo->view()->setMouseTracking(true);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(trKey("OK"));
     buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
@@ -274,7 +278,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-cpu-threads", cpuThreads->value());
     settings.setValue("ace-quant", quant->currentData().toString());
     settings.setValue("ace-init-lm", enableLm->isChecked());
-    settings.setValue("ace-lm-loader-policy", lmLoader->isEnabled() ? lmLoader->currentData().toString() : QString("auto"));
+    settings.setValue("ace-lm-loader-policy", lmLoader->currentData().toString());
     updateSummary();updateModelTooltip();
 }
 
