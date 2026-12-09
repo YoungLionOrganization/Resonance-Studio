@@ -187,6 +187,36 @@ offload. Re-run identical profile with sufficient available VRAM;
 keep all output in gpu-validation. Direct GPU lazy loading, measured
 LM workspace admission, and low-memory DiT loading remain open.
 
+## Offline development batch — 2026-12-09
+
+No new physical GPU evidence; preserve all previously qualified results.
+- Studio now explains inactive DiT CFG for distilled Turbo and keeps LM
+  CFG independent. Native workspace smoke test covers Turbo/SFT switching
+  and preservation of saved project guidance values.
+- Engine settings expose opt-in native/split/verify codec, bounded layer
+  cache and CPU thread cap. Split requires compatible Adaptive
+  unloading_lazy Turbo text2music; layer cache additionally requires
+  explicit stream placement and checkpoint backing. Incompatible controls
+  reset to native/zero in the settings dialog; queue rejects unsupported
+  codec tasks. Native codec and zero cache remain defaults.
+- Optional CPU thread cap is scoped to one serialized PyTorch inference
+  attempt, limited by process affinity and the existing intra-op pool;
+  restores prior value even on failure. Zero preserves default. No claim
+  of OS-wide CPU limit, inter-op/BLAS limit, or improved performance.
+- Marginal VRAM re-sampling also applies at sequential and component
+  execution boundaries; thresholds and desktop reserves unchanged.
+- Validation supports `--cpu-threads N` and `--repeat N` (1–10).
+  Every repetition starts a new worker; OS page cache is NOT flushed.
+  Report includes successful-run min/median/max, sample counts and
+  failures, with unknown metrics omitted and nested stages not summed.
+  Default gpu-validation root and single-run directory names unchanged.
+- Portable I/O counters are explicitly separate from Linux physical I/O;
+  malformed procfs fields no longer hide valid adjacent metrics.
+- Next physical qualification: same 15 s profile with repeat=3, first
+  default CPU cap, then explicit cap (e.g. 4). Compare RAM, swap, CPU,
+  wall time and H2D; then expand to 60/180 s. No automatic policy changes
+  based on unqualified measurements.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
