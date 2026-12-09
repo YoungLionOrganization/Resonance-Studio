@@ -95,12 +95,20 @@ def test_release_then_reload(mode):
 
 def test_escaped_tensor_reference_is_not_reported_released():
     h,m,events,_=make('unloading_lazy')
-    with pytest.raises(RuntimeError,match='outstanding reference'):
-        with h._load_model_context('vae'):
-            weight=h.vae.weight
+    with h._load_model_context('vae'):
+        weight=h.vae.weight
     assert weight is not None
+    assert any(e['state']=='release_pending' for e in events)
     assert not any(e['state']=='released' for e in events)
+    with pytest.raises(RuntimeError,match='outstanding reference'):
+        with h._load_model_context('model'):
+            pytest.fail('must not load over retained weights')
+    assert h.loads==['vae']
+    with pytest.raises(RuntimeError,match='outstanding reference'):
+        m.require_generation((0,0))
     del weight
+    m.verify_releases()
+    assert any(e['state']=='released' for e in events)
     m.close()
 
 def test_nested_context_keeps_active_components():
@@ -157,4 +165,41 @@ def test_vae_is_materialized_on_actual_access_after_nested_dit():
     assert not m.modules and not m.pending and not m.active
     assert h.loads==['model','vae']
     assert not any(e['state']=='unused_context' for e in events)
+    m.close()
+
+
+def test_local_weight_reference_released_at_native_helper_return():
+    h,m,events,_=make('unloading_lazy')
+    def decode(code):
+        with h._load_model_context('model'):
+            quantizer=h.model.weight
+            result=code+1
+        # The reference is deliberately alive after the inner scope.
+        assert quantizer is not None
+        assert 'model' in m.retired
+        assert not any(e['state']=='released' for e in events)
+        return result
+    h._decode_audio_codes_to_latents=decode
+    m.install()
+    assert h._decode_audio_codes_to_latents(7)==8
+    assert not m.retired
+    assert [e['state'] for e in events if e['component']=='model']==['deferred','loaded','release_pending','released']
+    with h._load_model_context('vae'):
+        assert h.vae.device=='cuda'
+    m.close()
+    assert h._decode_audio_codes_to_latents is decode
+
+
+def test_next_component_verifies_returned_local_references():
+    h,m,events,_=make('unloading_lazy')
+    def prepare():
+        with h._load_model_context('model'):
+            local=h.model.weight
+        assert local is not None
+        assert 'model' in m.retired
+    prepare()
+    with h._load_model_context('text_encoder'):
+        assert not m.retired
+        assert h.text_encoder.device=='cuda'
+    assert h.loads==['model','text_encoder']
     m.close()

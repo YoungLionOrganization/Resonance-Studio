@@ -52,6 +52,8 @@ class ComponentLifecycle:
         self.modules={}
         self.active=set()
         self.pending={}
+        self.retired={}
+        self.boundaries={}
         self.decoder_forwards=0
         self.vae_decodes=0
         self.native_context=getattr(handler,"_load_model_context",None)
@@ -131,6 +133,19 @@ class ComponentLifecycle:
         if set(self.reloaders)!=set(LOADERS):
             raise RuntimeError("Component lifecycle: incomplete upstream initialization hooks")
         self.handler._load_model_context=self.context
+        if self.evict_after:
+            # ACE may retain local quantizer/detokenizer references until
+            # this helper returns, after its inner model context exits.
+            name="_decode_audio_codes_to_latents"
+            original=getattr(self.handler,name,None)
+            if callable(original):
+                self.boundaries[name]=original
+                @wraps(original)
+                def decode_codes(*args,**kwargs):
+                    result=original(*args,**kwargs)
+                    self.verify_releases()
+                    return result
+                setattr(self.handler,name,decode_codes)
 
     def resolve(self,name):
         # A VAE context may be entered merely to decode LM audio codes
@@ -142,6 +157,7 @@ class ComponentLifecycle:
         return self.materialize(name)
 
     def materialize(self,name):
+        self.verify_releases()
         if name in self.modules:
             return self.modules[name]
         if name not in self.reloaders:
@@ -150,6 +166,7 @@ class ComponentLifecycle:
             for other in tuple(self.modules):
                 if other!=name and other not in self.active:
                     self.evict(other)
+        self.verify_releases()
         self.guard(name,"load")
         h=self.handler
         original,args,kwargs=self.reloaders[name]
@@ -172,21 +189,44 @@ class ComponentLifecycle:
         if obj is None:
             return
         setattr(self.handler,name,self.handles[name])
-        ref=weakref.ref(obj)
-        tensor_refs=[]
+        refs=[("module",weakref.ref(obj))]
         for method in ("parameters","buffers"):
-            tensors=getattr(obj,method,None)
-            if callable(tensors):
-                tensor_refs.extend(weakref.ref(t) for t in tensors())
-        # Drop bound method references too.
-        tensors=None
+            named=getattr(obj,"named_"+method,None)
+            plain=getattr(obj,method,None)
+            if callable(named):
+                refs.extend((method+":"+key,weakref.ref(t)) for key,t in named())
+            elif callable(plain):
+                refs.extend((method+":"+str(i),weakref.ref(t)) for i,t in enumerate(plain()))
+        # Bound methods themselves retain the module.
+        named=plain=None
         del obj
+        self.retired[name]=refs
+        self.verify_releases(strict=False, report_pending=True)
+
+    def verify_releases(self, *, strict=True, report_pending=False):
+        """Confirm release at a safe boundary, never load over live old weights.
+
+        A with-block can finish before its enclosing Python function returns.
+        Keep only weak references during that interval. No component reload
+        or new materialization is allowed until these references disappear.
+        """
+        if not self.retired:
+            return
         self.cleanup()
-        # Detect escaped modules and directly owned tensor objects. This
-        # is not proof of reclaiming every aliased storage/page.
-        if ref() is not None or any(r() is not None for r in tensor_refs):
-            raise RuntimeError("Component lifecycle: outstanding reference prevents release of "+name)
-        self.emit("component_lifecycle",component=name,state="released",mode=self.mode)
+        for name,refs in tuple(self.retired.items()):
+            remaining=[label for label,ref in refs if ref() is not None]
+            if not remaining:
+                del self.retired[name]
+                self.emit("component_lifecycle",component=name,state="released",mode=self.mode)
+                continue
+            if strict:
+                self.emit("component_lifecycle",component=name,state="release_blocked",mode=self.mode,
+                          outstanding_count=len(remaining),outstanding=remaining[:12])
+                raise RuntimeError("Component lifecycle: outstanding reference prevents release of "+name+
+                                   " ("+str(len(remaining))+" live objects; "+", ".join(remaining[:4])+")")
+            if report_pending:
+                self.emit("component_lifecycle",component=name,state="release_pending",mode=self.mode,
+                          outstanding_count=len(remaining),outstanding=remaining[:12])
 
     @contextmanager
     def execution(self,name,obj):
@@ -290,6 +330,10 @@ class ComponentLifecycle:
                 self.evict(name)
 
     def require_generation(self,before):
+        if self.evict_after:
+            for name in tuple(self.modules):
+                self.evict(name)
+            self.verify_releases()
         if (self.settings.get("verify_cuda") or self.settings.get("streaming") or self.settings.get("backed_whole")) and self.decoder_forwards<=before[0]:
             raise RuntimeError("Component lifecycle: no verified CUDA decoder forward")
         if self.settings.get("gpu_stage") and self.vae_decodes<=before[1]:
@@ -299,6 +343,9 @@ class ComponentLifecycle:
         if self.pending or self.active:
             raise RuntimeError('Component lifecycle: close while a component context is active')
         self.handler._load_model_context=self.native_context
+        for name,original in self.boundaries.items():
+            setattr(self.handler,name,original)
+        self.boundaries.clear()
         self.modules.clear()
         for name in LOADERS:
             setattr(self.handler,name,None)
@@ -306,6 +353,10 @@ class ComponentLifecycle:
         self.handles.clear()
         self.loaders.clear()
         self.cleanup()
+        self.verify_releases(strict=False)
+        for name in self.retired:
+            self.emit('component_lifecycle',component=name,state='release_unverified',mode=self.mode)
+        self.retired.clear()
 
 
 @contextmanager
