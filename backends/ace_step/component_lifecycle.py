@@ -306,6 +306,7 @@ class ComponentLifecycle:
             streamer=BlockStreamer(obj,s["device"],reserve_mib=s.get("stream_reserve_mib",1536),
                 max_blocks=s.get("stream_max_blocks",4),budget_mib=s.get("stream_budget_mib",0),
                 reuse_cpu=bool(mapped),whole=bool(s.get("backed_whole")),
+                cache_mib=s.get("stream_cache_mib",0),
                 emit=lambda **stats:self.emit("streaming",**stats))
             streamer.checkpoint_backed_bytes=mapped
             streamer.activate()
