@@ -131,6 +131,12 @@ void Workspace::enqueue()
         if (params.value(key).toString().isEmpty()) params.remove(key);
     if (task == "cover" || task == "repaint" || task == "extract") params.insert("thinking", false);
     const auto engine = engineSettings();
+    if (engine.value("audio_codec").toString()!="native" &&
+        (modelInfo.id!="acestep-v15-turbo" || task!="text2music" || idea ||
+         params.value("use_format").toBool() || !source.isEmpty() || !reference.isEmpty())) {
+        fail("Experimental codec requires Turbo text2music without source or reference audio.");
+        return;
+    }
     if (idea && !engine.value("init_llm").toBool()) {
         fail("Enable LM");
         return;
