@@ -148,6 +148,10 @@ def test_dynamic_residency_and_cleanup(fake_cuda):
     finally:
         streamer.deactivate()
     assert all(p.device.type == "cpu" for p in model.parameters())
+    stats=streamer.stats()
+    assert stats["h2d_bytes"] == 160*MIB
+    assert stats["d2h_bytes"] == 160*MIB
+    assert stats["transfer_bytes"] == 320*MIB
     assert all(not block.pre and not block.post for block in model.decoder.layers)
 
 
