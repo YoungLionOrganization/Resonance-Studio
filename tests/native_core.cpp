@@ -1,10 +1,12 @@
 #include "audio_library.h"
 #include "hardware_monitor.h"
 #include "model_catalog.h"
+#include "runtime_paths.h"
 #include <QtEndian>
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QDebug>
 
@@ -15,6 +17,20 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     QTemporaryDir temp;
     CHECK(temp.isValid());
+    // A moved executable tree must not require the original source directory.
+    const QDir root(temp.path());
+    const auto installedBin = root.filePath("install/bin");
+    const auto workerDir = root.filePath("install/share/resonance-studio/backends/ace_step");
+    CHECK(QDir().mkpath(installedBin));
+    CHECK(QDir().mkpath(workerDir));
+    CHECK(workerScript(installedBin).isEmpty());
+    QFile worker(QDir(workerDir).filePath("local_worker.py"));
+    CHECK(worker.open(QIODevice::WriteOnly));
+    worker.close();
+    CHECK(workerScript(installedBin) == QFileInfo(worker).absoluteFilePath());
+    CHECK(workerScript(installedBin, root.filePath("missing")).isEmpty());
+    CHECK(pythonInterpreter(worker.fileName()) == QFileInfo(worker).absoluteFilePath());
+    CHECK(pythonInterpreter(root.filePath("missing")).isEmpty());
     const auto path = QDir(temp.path()).filePath("track.wav");
     QFile audio(path);
     CHECK(audio.open(QIODevice::WriteOnly));

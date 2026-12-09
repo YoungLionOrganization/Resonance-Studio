@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "runtime_paths.h"
 #include "audio_library.h"
 #include "audio_player.h"
 #include "hardware_monitor.h"
@@ -1250,11 +1251,7 @@ void Workspace::startNext()
     if (closing || paused || workerStopping || !active.isEmpty() || pending.isEmpty()) return;
     const auto engine = pending.head().value("engine").toObject();
     const auto repo = engine.value("repo").toString();
-#ifdef Q_OS_WIN
-    const auto python = QDir(engine.value("env").toString()).filePath("Scripts/python.exe");
-#else
-    const auto python = QDir(engine.value("env").toString()).filePath("bin/python");
-#endif
+    const auto python = pythonInterpreter(engine.value("env").toString());
     if (worker->state() != QProcess::NotRunning && (repo != workerRepo || python != workerPython)) {
         stopWorker();
         return;
@@ -1270,7 +1267,7 @@ void Workspace::startNext()
     progress->show();
     updateQueueActions();
     if (worker->state() == QProcess::NotRunning) {
-        const auto script = QDir(QString::fromUtf8(RESONANCE_BACKEND_DIR)).filePath("local_worker.py");
+        const auto script = workerScript(QCoreApplication::applicationDirPath(), qEnvironmentVariable("RESONANCE_WORKER_DIR"));
         if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
             !QFileInfo(QDir(repo).filePath("acestep")).isDir()) {
             paused = true;
