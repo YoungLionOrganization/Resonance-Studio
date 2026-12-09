@@ -334,6 +334,43 @@ def gpu_probe(device, checkpoint_backing=False):
                 tiny_cuda_parity=tiny_cuda_parity(device, checkpoint_backing))
 
 
+def summarize_repeats(cases):
+    """Aggregate only successful cold-worker runs; never turn missing data into zero."""
+    from statistics import median
+    groups = {}
+    for case in cases:
+        groups.setdefault((case['model'],case['profile']),[]).append(case)
+    summaries = []
+    for (model,profile), group in groups.items():
+        passed = [c for c in group if c['status']=='passed']
+        metrics = {}
+        def record(name, values):
+            values = [v for v in values if isinstance(v,(int,float)) and not isinstance(v,bool)]
+            if values:
+                metrics[name] = dict(samples=len(values), minimum=min(values),
+                                     median=median(values), maximum=max(values))
+        def extrema(case, key, reducer=max):
+            values = [e['sampled_extrema'][key] for e in case.get('stage_metrics',[])
+                      if e.get('stage')=='request' and key in e.get('sampled_extrema',{})]
+            return reducer(values) if values else None
+        def counter(case,key):
+            values = [e['resource_delta'][key] for e in case.get('stage_metrics',[])
+                      if e.get('stage')=='request' and key in e.get('resource_delta',{})]
+            return sum(values) if values else None
+        record('wall_seconds',[c.get('duration_seconds') for c in passed])
+        for key in ('process_rss_bytes','process_swap_bytes','cuda_allocated_bytes','cuda_reserved_bytes'):
+            record(key,[extrema(c,key) for c in passed])
+        record('minimum_host_available_bytes',[extrema(c,'host_available_bytes',min) for c in passed])
+        for key in ('process_cpu_seconds','process_io_read_bytes','process_io_write_bytes','system_pswpin_pages','system_pswpout_pages'):
+            record(key,[counter(c,key) for c in passed])
+        record('stream_h2d_bytes',[sum(e['transfer_bytes'] for e in c['streaming'])
+                                  for c in passed if c.get('streaming') and
+                                  all('transfer_bytes' in e for e in c['streaming'])])
+        summaries.append(dict(model=model,profile=profile,passed=len(passed),
+                              failed=len(group)-len(passed),metrics=metrics))
+    return summaries
+
+
 def main():
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--internal-gpu-probe":
         print(json.dumps(gpu_probe(sys.argv[2], len(sys.argv)==4 and sys.argv[3]=="backing")))
@@ -345,6 +382,7 @@ def main():
     parser.add_argument("--lm", help="Optional 5Hz LM checkpoint; default direct DiT")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--duration", type=int, default=15)
+    parser.add_argument("--repeat", type=int, default=1, help="Repeat each case in a fresh worker (OS file cache is not flushed)")
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
     parser.add_argument("--audio-codec", choices=("native","verify","split"), default="native", help="Experimental selective codec; verify exact native parity first")
@@ -368,6 +406,8 @@ def main():
         parser.error("ACE-Step source directory not found")
     if not args.device.startswith("cuda") or not 10 <= args.duration <= 600 or not 1 <= args.max_blocks <= 64 or args.reserve_mib < 256 or args.timeout <= 0 or args.steps < 0:
         parser.error("Invalid CUDA verification parameters")
+    if not 1 <= args.repeat <= 10:
+        parser.error("Repeat count must be between 1 and 10")
     if not 0 <= args.cpu_threads <= 256:
         parser.error("CPU thread cap must be between 0 and 256")
     if not 0 <= args.layer_cache_mib <= 8192:
@@ -382,6 +422,7 @@ def main():
     root.mkdir(parents=True)
     report = dict(resonance_revision=git_revision(ROOT), ace_revision=git_revision(args.ace_repo),
                   python=sys.version, device=args.device, lm=args.lm, requested_duration=args.duration,
+                  repeat=args.repeat, repeat_scope="fresh_worker_not_cold_os_cache",
                   cases=[], status="failed")
     report_path = root/"report.json"
     def save():
@@ -399,16 +440,19 @@ def main():
         save()
         for model in models:
             for profile in dict.fromkeys(args.profiles):
-                print(f"Testing {model} / {profile}", flush=True)
-                directory = root / f"{model}-{profile}"
-                try:
-                    case = run_case(args, model, profile, directory)
-                except Exception as exc:
-                    case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), cpu_thread_budget=report_events(directory,'cpu_thread_budget'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
-                report["cases"].append(case)
-                save()
-                print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)
+                for repeat in range(1,args.repeat+1):
+                    print(f"Testing {model} / {profile} ({repeat}/{args.repeat})", flush=True)
+                    directory = root / (f"{model}-{profile}" if args.repeat==1 else f"{model}-{profile}-r{repeat:02d}")
+                    try:
+                        case = run_case(args, model, profile, directory)
+                    except Exception as exc:
+                        case = dict(model=model, profile=profile, status="failed", error=str(exc),
+                                    memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), cpu_thread_budget=report_events(directory,'cpu_thread_budget'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                    case["repeat_index"] = repeat
+                    report["cases"].append(case)
+                    report["repeat_summary"] = summarize_repeats(report["cases"])
+                    save()
+                    print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)
         if report["cases"] and all(c["status"] == "passed" for c in report["cases"]):
             report["status"] = "passed"
     except Exception as exc:
