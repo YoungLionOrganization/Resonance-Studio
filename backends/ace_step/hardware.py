@@ -210,6 +210,8 @@ def placement_candidates(profile, work, memory, free, total, stage='initial'):
             reasons.append(candidate['policy_error'])
         if candidate.get('gpu_stage_lm_over_budget'):
             reasons.append('LM exceeds CUDA budget')
+        if work['lm_gib'] and candidate['lm_cpu'] and profile.get('verify_cuda_lm'):
+            reasons.append('CUDA LM execution required')
         if available is None:
             reasons.append('Host RAM availability unknown')
         elif available < required:
@@ -427,3 +429,36 @@ def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_r
     else:
         p['streaming'] = False
     return p
+
+
+def attempt_profile(settings, work, memory, free, total, stage='initial'):
+    """Build a fresh attempt from original preferences, never a mutated plan."""
+    base = memory_profile(settings, free, total, stage == 'safe',
+                          duration=work['duration'], lm_required=bool(work['lm_gib']))
+    if stage == 'offload':
+        base.update(offload=True, offload_dit=True, serial=True, backend='pt')
+    if stage in ('stream_single', 'stream_cpu_lm'):
+        base['stream_max_blocks'] = 1
+    return select_lm_loader(adapt_profile(base, work, memory, free, total, stage), work)
+
+
+def cold_profile(settings, work, memory, free, total, stage='initial'):
+    """Select and report cold candidates from the same resource snapshot."""
+    selected = attempt_profile(settings, work, memory, free, total, stage)
+    if not selected.get('desktop_policy'):
+        return selected, []
+    base = memory_profile(settings, free, total, duration=work['duration'],
+                          lm_required=bool(work['lm_gib']))
+    candidates = placement_candidates(base, work, memory, free, total, stage)
+    if settings.get('placement_policy','auto') == 'auto':
+        feasible = next((row for row in candidates if row['feasible'] and
+                         (stage == 'initial' or row['strategy'] != 'resident') and
+                         (stage not in ('gpu_stage_stream','gpu_stage_single') or row['strategy'] != 'staged')), None)
+        if feasible:
+            # CPU is represented by auto in the native placement selector.
+            strategy = feasible['strategy']
+            explicit = 'auto' if strategy == 'cpu' else strategy
+            selected = attempt_profile(dict(settings, placement_policy=explicit),
+                                       work, memory, free, total, stage)
+            selected['placement_policy'] = 'auto'
+    return selected, candidates

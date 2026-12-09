@@ -11,7 +11,7 @@ import time
 if __package__:
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile, attempt_profile, cold_profile
     from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -22,7 +22,7 @@ if __package__:
 else:
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile, attempt_profile, cold_profile
     from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -341,14 +341,16 @@ class Runtime:
             if settings.get('memory_mode')=='adaptive' and settings['device'].startswith('cuda') and op=='generate' and work['task']=='text2music' and not any(raw.get(k) for k in ('sample_mode','use_format','src_audio','reference_audio','flow_edit_morph')) and not any(request.get('project',{}).get(k) for k in ('source','reference')):
                 from acestep.handler import AceStepHandler
                 work['lifecycle_eligible']=all(callable(getattr(AceStepHandler,k,None)) for k in (*LOADERS.values(),'_load_model_context','_recursive_to_device','_sync_alignment_config'))
-        initial = adapt_profile(memory_profile(settings, free, total, duration=duration, lm_required=lm_required), work, memory, free, total)
-        initial = select_lm_loader(initial, work)
+        initial = attempt_profile(settings, work, memory, free, total)
+        if op == 'diagnose':
+            initial, candidates = cold_profile(settings, work, memory, free, total)
         estimate = ram_required(work, initial)
         self.warn(f"Hardware: {memory['cpu']} | RAM free {memory['ram_free']} GiB | swap free {memory['swap_free']} GiB")
         self.warn(f"Workload: {work['model']} ({work['dit_gib']} GiB) | LM {work['lm']} ({work['lm_gib']} GiB) | estimated host RAM {estimate:.1f} GiB")
         if op == 'diagnose':
             return dict(device=settings['device'], free_gib=round(free, 2), total_gib=round(total, 2),
-                        kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2))
+                        kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2),
+                        placement_candidates=candidates, admission_ram_gib=round(desktop_admission(work, initial),3) if initial.get('desktop_policy') else round(estimate,3))
         cuda = settings['device'].startswith('cuda')
         if settings.get('verify_cuda') and not cuda:
             raise RuntimeError('CUDA verification requires CUDA; no CPU fallback')
@@ -388,12 +390,7 @@ class Runtime:
             if settings.get('memory_mode') == 'adaptive':
                 free, total = self.hardware(settings)
                 memory = system_memory()
-            profile = memory_profile(settings, free, total, stage == 'safe', duration=duration, lm_required=lm_required)
-            if stage == 'offload':
-                profile.update(offload=True, offload_dit=True, serial=True, backend='pt')
-            if stage in ('stream_single', 'stream_cpu_lm'):
-                profile['stream_max_blocks'] = 1
-            profile = select_lm_loader(adapt_profile(profile, work, memory, free, total, stage), work)
+            profile = attempt_profile(settings, work, memory, free, total, stage)
             profile['component_workload']=work
             available = ram_available()
             if available is not None and available < 1.5:
@@ -419,9 +416,7 @@ class Runtime:
                     # different configuration until they have actually been freed.
                     free, total = self.hardware(settings)
                     memory = system_memory()
-                    profile = adapt_profile(memory_profile(settings, free, total,
-                        duration=duration, lm_required=lm_required), work, memory, free, total, stage)
-                    profile = select_lm_loader(profile, work)
+                    profile = attempt_profile(settings, work, memory, free, total, stage)
                     profile['component_workload']=work
                     estimate = ram_required(work, profile)
                     cold_admission = desktop_admission(work, profile)
@@ -430,21 +425,17 @@ class Runtime:
             candidates = []
             if profile.get('desktop_policy'):
                 snapshot = dict(memory, ram_free=available)
-                base = memory_profile(settings, free, total, duration=duration, lm_required=lm_required)
-                candidates = placement_candidates(base, work, snapshot, free, total, stage)
-                if settings.get('placement_policy','auto') == 'auto' and not cache_hit:
-                    feasible = next((row for row in candidates if row['feasible'] and
-                                    (stage == 'initial' or row['strategy'] != 'resident') and
-                                    (stage not in ('gpu_stage_stream','gpu_stage_single') or row['strategy'] != 'staged')), None)
-                    if feasible and feasible['strategy'] != profile['desktop_strategy']:
-                        profile = select_lm_loader(adapt_profile(dict(base, placement_policy=feasible['strategy']), work, snapshot, free, total, stage),work)
-                        profile['placement_policy']='auto'
-                        profile['component_workload']=work
-                        estimate=ram_required(work,profile)
-                        cold_admission=admission=desktop_admission(work,profile)
+                selected, candidates = cold_profile(settings, work, snapshot, free, total, stage)
+                if not cache_hit:
+                    profile = selected
+                    profile['component_workload']=work
+                    estimate=ram_required(work,profile)
+                    cold_admission=admission=desktop_admission(work,profile)
             rejection = None
             if profile.get('policy_error'):
                 rejection = profile['policy_error']
+            elif lm_required and profile['lm_cpu'] and settings.get('verify_cuda_lm'):
+                rejection = 'CUDA LM execution required'
             elif profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget'):
                 rejection = 'LM exceeds available desktop VRAM budget'
             if guarded and available is not None and available < admission:
@@ -473,6 +464,8 @@ class Runtime:
                 raise RuntimeError('Adaptive admission rejected: '+rejection)
             if profile.get('policy_error'):
                 raise RuntimeError(profile['policy_error'])
+            if lm_required and profile['lm_cpu'] and settings.get('verify_cuda_lm'):
+                raise RuntimeError('CUDA LM execution required')
             if profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget'):
                 raise RuntimeError('Adaptive mode: LM exceeds available desktop VRAM budget; choose a smaller LM or retry later')
             if profile.get('desktop_policy') and available is None:

@@ -238,3 +238,32 @@ def test_marginal_ram_recheck_does_not_relax_threshold():
     assert settled_ram(8.139,lambda:8.136,lambda:None,lambda _:None)==[8.136]*5
     assert settled_ram(8.139,lambda:7,lambda:None,lambda _:None)==[7]
     assert settled_ram(8.139,lambda:None,lambda:None,lambda _:None)==[None]
+
+
+def test_cold_plan_uses_current_lifecycle_and_preserves_preferences(tmp_path):
+    from backends.ace_step.hardware import cold_profile, desktop_admission
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    work=dict(workload(s,dict(audio_duration=15),True),dit_gib=4.46,lm_gib=3.45,
+              aux_gib=1.42,lifecycle_eligible=True)
+    p=profile(**s,memory_mode='adaptive',lifecycle_policy='auto',
+              placement_policy='auto',stream_checkpoint_backing=True)
+    original=dict(p)
+    high,_=cold_profile(p,work,{'ram_total':16,'ram_free':16},5.667,7.5775)
+    low,rows=cold_profile(p,work,{'ram_total':16,'ram_free':9},5.667,7.5775)
+    assert high['desktop_strategy']==low['desktop_strategy']=='stream'
+    assert high['effective_lifecycle']!=low['effective_lifecycle']=='unloading_lazy'
+    assert any(r['strategy']=='stream' and r['feasible'] and r['lifecycle']=='unloading_lazy' for r in rows)
+    assert desktop_admission(work,low)<9 and p==original
+    cpu,_=cold_profile(dict(p,device='cpu'),work,{'ram_total':64,'ram_free':40},0,0)
+    assert cpu['desktop_strategy']=='cpu' and not cpu.get('policy_error')
+
+
+def test_cold_candidates_cannot_bypass_cuda_lm_requirement(tmp_path):
+    from backends.ace_step.hardware import cold_profile
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    work=workload(s,dict(audio_duration=15),True)
+    p=profile(**s,memory_mode='adaptive',verify_cuda_lm=True)
+    selected,rows=cold_profile(p,work,{'ram_total':64,'ram_free':40},4,8)
+    assert not any(r['feasible'] for r in rows)
+    assert 'CUDA LM execution required' in next(r for r in rows if r['strategy']=='hybrid')['reasons']
+    assert selected['gpu_stage_lm_over_budget']
