@@ -301,7 +301,8 @@ class ComponentLifecycle:
             mapped=0
             if s.get("stream_checkpoint_backing"):
                 _,blocks=decoder_blocks(obj)
-                mapped=rebind_checkpoint(obj,blocks,self.checkpoint)
+                mapped=rebind_checkpoint(obj,blocks,self.checkpoint,
+                    emit=lambda **stats:self.emit('checkpoint_rebind',**stats))
                 del blocks
             streamer=BlockStreamer(obj,s["device"],reserve_mib=s.get("stream_reserve_mib",1536),
                 max_blocks=s.get("stream_max_blocks",4),budget_mib=s.get("stream_budget_mib",0),
