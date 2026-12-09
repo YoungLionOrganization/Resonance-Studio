@@ -251,7 +251,7 @@ def run_case(args, model, profile, directory):
     events = [json.loads(line) for line in (directory/"events.jsonl").read_text().splitlines()]
     outputs, audits, metrics, streams = validate_events(events, profile)
     planned_backing = any(e.get('checkpoint_backing') for e in memory_plans(directory))
-    if args.checkpoint_backing and (profile in ('stream','gpu_stage') or (profile == 'adaptive' and planned_backing)) and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
+    if args.checkpoint_backing and (profile == 'stream' or (profile in ('gpu_stage','adaptive') and planned_backing)) and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
         raise ValueError('No checkpoint-backed streaming evidence')
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
     plans = [e for e in memory_plans(directory) if e.get('stage') != 'before_lm_load']

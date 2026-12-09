@@ -152,9 +152,9 @@ def desktop_profile(profile, work, memory, free, total, stage):
         p['policy_error']='Resident GPU placement exceeds available VRAM budget'
     elif strategy == 'staged' and not dit_fits:
         p['policy_error']='Whole-component GPU placement exceeds available VRAM budget'
-    elif not hybrid and not lm_fits:
+    if not hybrid and not lm_fits:
         p['gpu_stage_lm_over_budget'] = True
-    elif usable < min_gpu:
+    if usable < min_gpu and not p['policy_error']:
         p['policy_error']='Insufficient VRAM for estimated decoder streaming workspace'
     return p
 

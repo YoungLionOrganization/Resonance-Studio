@@ -142,3 +142,40 @@ def test_gpu_priority_reuses_compatible_cache_without_cold_admission(fake_engine
     assert plan["model_cache_hit"]
     assert plan["admission_ram_gib"]==3.125
     assert plan["cold_admission_ram_gib"]>5
+
+
+def test_adaptive_rechecks_memory_and_changes_automatic_strategy(fake_engine, monkeypatch):
+    settings=dict(fake_engine,device="cuda",memory_mode="adaptive",placement_policy="auto")
+    memory=dict(cpu="fake",ram_total=64,ram_free=40,swap_total=8,swap_free=8)
+    monkeypatch.setattr(worker,"system_memory",lambda **kwargs:memory)
+    monkeypatch.setattr(worker,"ram_available",lambda:40)
+    runtime=worker.Runtime(lambda *args,**kwargs:None)
+    gpu=[(18.,24.)]
+    monkeypatch.setattr(runtime,"hardware",lambda settings:gpu[0])
+    calls=[]
+    monkeypatch.setattr(runtime,"execute",lambda request,profile,attempt:calls.append(profile["desktop_strategy"]) or ["ok"])
+    raw=payload(dict(audio_duration=15,thinking=True),"music","",True)
+    req=dict(op="generate",engine=settings,params=raw)
+    assert runtime.handle(req)==["ok"]
+    gpu[0]=(3.5,8.)
+    settings["lm"]="acestep-5Hz-lm-1.7B"
+    assert runtime.handle(req)==["ok"]
+    assert calls==["resident","hybrid"]
+
+
+def test_adaptive_cpu_auto_device_with_admission(fake_engine, monkeypatch):
+    settings=dict(fake_engine,device="auto",memory_mode="adaptive")
+    memory=dict(cpu="fake",ram_total=64,ram_free=40,swap_total=8,swap_free=8)
+    monkeypatch.setattr(worker,"system_memory",lambda **kwargs:memory)
+    monkeypatch.setattr(worker,"ram_available",lambda:40)
+    runtime=worker.Runtime(lambda *args,**kwargs:None)
+    def no_cuda(settings):
+        settings["device"]="cpu"
+        return 0,0
+    monkeypatch.setattr(runtime,"hardware",no_cuda)
+    monkeypatch.setattr(runtime,"execute",lambda req,profile,attempt:[profile["desktop_strategy"]])
+    raw=payload(dict(audio_duration=15),"music","",True)
+    assert runtime.handle(dict(op="generate",engine=settings,params=raw))==["cpu"]
+    settings["allow_cpu_fallback"]=False
+    with pytest.raises(RuntimeError,match="CUDA unavailable"):
+        runtime.handle(dict(op="generate",engine=settings,params=raw))
