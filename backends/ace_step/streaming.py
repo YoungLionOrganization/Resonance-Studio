@@ -104,7 +104,8 @@ class BlockStreamer:
         self.completed_forwards = 0
         self.group_loads = 0
         self.max_resident = 0
-        self.bytes_moved = 0
+        self.h2d_bytes = 0
+        self.d2h_bytes = 0
         self.excluded = {id(x) for x in self.blocks}
         self.backings = [FrozenBlockBacking(torch, block) for block in self.blocks] if reuse_cpu else None
         self.avoided_return_bytes = 0
@@ -158,11 +159,11 @@ class BlockStreamer:
             try:
                 if self.backings is None:
                     self.blocks[index].to("cpu")
-                    self.bytes_moved += self.sizes[index]
+                    self.d2h_bytes += self.sizes[index]
                 else:
                     saved = self.backings[index].release()
                     self.avoided_return_bytes += saved
-                    self.bytes_moved += max(0, self.sizes[index]-saved)
+                    self.d2h_bytes += max(0, self.sizes[index]-saved)
             except Exception as exc:
                 failure = failure or exc
         self.resident.clear()
@@ -175,8 +176,6 @@ class BlockStreamer:
                     self.torch.cuda.memory_allocated(self.device))
         budget = max(0, free + cache - self.reserve)
         # Weight budget only limits the constrained block-stream fallback.
-        if self.cap and not self.whole:
-            budget = min(budget, self.cap)
         if self.cap and not self.whole:
             budget = min(budget, max(0, self.cap-sum(self.sizes[i] for i in self.cached)))
         return budget
@@ -235,7 +234,7 @@ class BlockStreamer:
                 self.blocks[i].to(self.device)
             else:
                 self.backings[i].load(self.device)
-            self.bytes_moved += self.sizes[i]
+            self.h2d_bytes += self.sizes[i]
         self.group_loads += 1
         self.max_resident = max(self.max_resident, self.check_residency(self.cached+self.resident))
 
@@ -286,7 +285,9 @@ class BlockStreamer:
     def stats(self):
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
                     block_calls=sum(self.calls.values()), completed_forwards=self.completed_forwards, groups=self.group_loads,
-                    max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved,
+                    max_resident_blocks=self.max_resident,
+                    transfer_bytes=self.h2d_bytes+self.d2h_bytes,
+                    h2d_bytes=self.h2d_bytes, d2h_bytes=self.d2h_bytes,
                     avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes, whole_component=self.whole,
                     cache_budget_bytes=self.cache_cap, cache_peak_bytes=self.cache_peak_bytes,
                     cache_hits=self.cache_hits, cache_saved_h2d_bytes=self.cache_saved_bytes,
