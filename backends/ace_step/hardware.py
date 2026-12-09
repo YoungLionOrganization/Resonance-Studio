@@ -15,6 +15,14 @@ def system_memory(path='/proc/meminfo', *, include_cpu=True):
                 values[key] = round(int(value.split()[0]) / 1024**2, 3)
     except (OSError, ValueError, IndexError):
         pass
+    if path == '/proc/meminfo' and values.get('MemAvailable') is None:
+        try:
+            import psutil
+            vm, swap = psutil.virtual_memory(), psutil.swap_memory()
+            values.update(MemTotal=vm.total/GIB, MemAvailable=vm.available/GIB,
+                          SwapTotal=swap.total/GIB, SwapFree=swap.free/GIB)
+        except (ImportError, OSError, RuntimeError):
+            pass
     cpu = platform.processor() or platform.machine()
     if include_cpu:
         try:

@@ -347,7 +347,7 @@ class Runtime:
             raise RuntimeError('Adaptive mode: CUDA unavailable; select CPU explicitly to permit CPU computation')
         if settings.get('memory_mode') == 'gpu_stage' and not cuda:
             raise RuntimeError('GPU priority requires CUDA; no CPU fallback')
-        if initial.get('gpu_stage_lm_over_budget'):
+        if initial.get('gpu_stage_lm_over_budget') and not initial.get('desktop_policy'):
             raise RuntimeError('GPU priority: insufficient free VRAM for the selected LM; use a smaller LM or free VRAM')
         if settings.get('memory_mode') == 'stream' and not cuda:
             raise StreamingUnsupported('Streaming requires CUDA; no CPU fallback')
@@ -402,6 +402,16 @@ class Runtime:
                 self.unload()
                 available = ram_available()
                 cache_hit = False
+                if profile.get('desktop_policy'):
+                    # Cached allocations cannot be counted as available to a
+                    # different configuration until they have actually been freed.
+                    free, total = self.hardware(settings)
+                    memory = system_memory()
+                    profile = adapt_profile(memory_profile(settings, free, total,
+                        duration=duration, lm_required=lm_required), work, memory, free, total, stage)
+                    estimate = ram_required(work, profile)
+                    cold_admission = desktop_admission(work, profile)
+                    available = ram_available()
                 admission = cold_admission
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),

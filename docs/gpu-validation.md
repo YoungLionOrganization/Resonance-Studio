@@ -268,3 +268,44 @@ require physical validation. No claim of a new cold-start RAM saving
 is made. Test two successive generations with the same model, profile
 and LM in the desktop application without unloading, then inspect
 diagnostics.json for model_cache_hit and the model_load duration.
+
+
+## Adaptive desktop policy (development)
+
+The new Adaptive desktop mode samples available RAM and CUDA capacity at
+admission and again before retries. It reserves RAM for normal desktop use
+(default 15% of physical RAM, bounded to 2–8 GiB) and VRAM for other GPU users
+(default 8%, bounded to 0.5–2 GiB); both reserves can be overridden in Engine
+settings. It selects resident CUDA when the combined estimated workload fits
+the available VRAM budget, otherwise stage-wise CUDA, then block streaming.
+It does not silently switch the LM or VAE to CPU. Explicit CPU selection is
+allowed with a conservative host-memory estimate. Swap is not counted as
+available RAM. The optional checkpoint-backed staged loading retains its
+second independent LM admission check, with the desktop reserve included.
+A compatible warm cache is reused only when additional workspace fits;
+an incompatible or low-headroom cache is evicted and the budget re-evaluated.
+
+The desktop monitor releases idle adaptive workers on sustained low available
+RAM or after a configurable idle timeout (default 120 seconds). During an
+adaptive job, three consecutive critical RAM samples can stop the worker
+even if swap remains available. This is a protective cancellation, not
+resumable inference or live tensor migration. GPU activity from other
+applications is reflected in available VRAM at planning/retry time; a game
+starting during inference may still lead to OOM and retry. It does not close
+other applications. These estimates and reserves are policy targets, not
+hard OS limits, and physical validation is pending. Existing explicitly
+saved profiles are unchanged; new desktop configurations default to Adaptive.
+On non-Linux systems the worker can read memory through psutil if installed;
+otherwise unknown available RAM fails admission rather than assuming capacity.
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing
+```
+
+Keep ordinary desktop applications open for this test. If it refuses the
+job, inspect memory_plan events before adjusting reserves; do not disable
+safety merely to make a test pass. True low-RAM initial model loading and
+live mid-job memory migration are separate optimization work.
