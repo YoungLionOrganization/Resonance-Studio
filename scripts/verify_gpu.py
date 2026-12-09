@@ -195,7 +195,7 @@ def tiny_cuda_parity(device, checkpoint_backing=False):
                 assert stats['cache_saved_h2d_bytes'] > 0
                 assert stats['cache_peak_bytes'] <= 1024**2
                 assert stats['max_resident_blocks'] < 5
-                assert stats['transfer_bytes'] + stats['cache_saved_h2d_bytes'] == 3*sum(streamer.sizes)
+                assert stats['h2d_bytes'] + stats['cache_saved_h2d_bytes'] == 3*sum(streamer.sizes)
             finally:
                 streamer.deactivate()
             assert not streamer.cached and not streamer.resident
@@ -363,9 +363,12 @@ def summarize_repeats(cases):
         record('minimum_host_available_bytes',[extrema(c,'host_available_bytes',min) for c in passed])
         for key in ('process_cpu_seconds','process_io_read_bytes','process_io_write_bytes','system_pswpin_pages','system_pswpout_pages'):
             record(key,[counter(c,key) for c in passed])
-        record('stream_h2d_bytes',[sum(e['transfer_bytes'] for e in c['streaming'])
+        # Older reports only contain the bidirectional total; never infer
+        # a transfer direction from that value.
+        for key in ('transfer_bytes','h2d_bytes','d2h_bytes','avoided_return_bytes','cache_saved_h2d_bytes'):
+            record('stream_'+key,[sum(e[key] for e in c['streaming'])
                                   for c in passed if c.get('streaming') and
-                                  all('transfer_bytes' in e for e in c['streaming'])])
+                                  all(key in e for e in c['streaming'])])
         summaries.append(dict(model=model,profile=profile,passed=len(passed),
                               failed=len(group)-len(passed),metrics=metrics))
     return summaries
