@@ -252,3 +252,28 @@ def test_preserve_failed_preflight_memory_plan(tmp_path):
     (tmp_path/"events.jsonl").write_text(
         json.dumps(plan)+"\n"+json.dumps({"event": "error", "message": "RAM guard"})+"\n{")
     assert memory_plans(tmp_path) == [plan]
+
+def test_whole_component_retains_all_blocks_between_forwards(fake_cuda):
+    model, free = fake_cuda
+    free[0]=512*MIB
+    streamer=BlockStreamer(model,"cuda:0",reserve_mib=256,max_blocks=2,whole=True)
+    streamer.activate()
+    try:
+        assert model.decoder(0)==5
+        assert model.decoder(5)==10
+        streamer.require_progress(0)
+        assert streamer.group_loads==1
+        assert streamer.max_resident==5
+        assert streamer.completed_forwards==2
+        assert all(p.device.type=="cuda" for p in model.decoder.layers.parameters())
+    finally:
+        streamer.deactivate()
+    assert all(p.device.type=="cpu" for p in model.parameters())
+
+def test_whole_component_budget_rejection_cleans_up(fake_cuda):
+    model,free=fake_cuda
+    streamer=BlockStreamer(model,"cuda:0",reserve_mib=256,whole=True)
+    with pytest.raises(RuntimeError,match="out of memory"):
+        streamer.activate()
+    assert not streamer.active and not streamer.resident
+    assert all(p.device.type=="cpu" for p in model.parameters())

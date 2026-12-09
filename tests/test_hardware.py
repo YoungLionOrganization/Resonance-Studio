@@ -92,3 +92,16 @@ def test_staged_checkpoint_admission_has_separate_lm_guard(tmp_path):
     assert abs(ram_required(work,p)-staged_ram_required(work,p)-work['lm_gib'])<1e-6
     assert lm_load_ram_required(work,p)==work['lm_gib']+2
     assert lm_load_ram_required(work,dict(p,lm_cpu=True))==2*work['lm_gib']+2
+
+def test_gpu_stage_prioritizes_full_dit_and_cuda_vae(tmp_path):
+    w=workload(dict(repo=str(tmp_path), config='acestep-v15-turbo', lm='acestep-5Hz-lm-1.7B'),dict(audio_duration=15),True)
+    p=profile(memory_mode='gpu_stage',stream_checkpoint_backing=True)
+    full=adapt_profile(p,w,{},6.72,7.58)
+    assert full['gpu_stage'] and full['backed_whole'] and not full['streaming']
+    assert not full['vae_cpu'] and not full['lm_cpu'] and full['quantization'] is None
+    assert full['offload'] and full['offload_dit']
+    smaller=adapt_profile(p,w,{},5.2,7.58,'gpu_stage_single')
+    assert smaller['streaming'] and not smaller['backed_whole'] and smaller['stream_max_blocks']==1
+    assert not smaller['vae_cpu'] and not smaller['lm_cpu']
+    rejected=adapt_profile(p,w,{},4,7.58)
+    assert rejected['gpu_stage_lm_over_budget']

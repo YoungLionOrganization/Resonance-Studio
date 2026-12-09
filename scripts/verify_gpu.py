@@ -222,7 +222,7 @@ def run_case(args, model, profile, directory):
     engine = dict(repo=str(args.ace_repo), config=model, lm=args.lm or "acestep-5Hz-lm-0.6B",
                   device=args.device, backend="pt", init_llm=bool(args.lm), offload=True,
                   offload_dit=True, flash=False, memory_mode=profile,
-                  quantization="off" if profile == "stream" else args.quantization,
+                  quantization="off" if profile in ("stream","gpu_stage") else args.quantization,
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
                   stream_checkpoint_backing=args.checkpoint_backing,
                   stream_reserve_mib=args.reserve_mib)
@@ -240,11 +240,14 @@ def run_case(args, model, profile, directory):
         raise RuntimeError(f"Worker exited {result.returncode}; inspect {directory/'worker.log'}")
     events = [json.loads(line) for line in (directory/"events.jsonl").read_text().splitlines()]
     outputs, audits, metrics, streams = validate_events(events, profile)
-    if args.checkpoint_backing and profile == 'stream' and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
+    if args.checkpoint_backing and profile in ('stream','gpu_stage') and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
         raise ValueError('No checkpoint-backed streaming evidence')
+    vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
+    if profile == 'gpu_stage' and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
+        raise ValueError('No successful CUDA VAE decode evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
-                checkpoint_files=manifests, cuda_audits=audits, metrics=metrics,
+                checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
                 streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
 
 
@@ -267,7 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ace-repo", type=Path, required=True)
     parser.add_argument("--models", nargs="+", help="Explicit DiT checkpoint names; default discovers all installed DiT directories")
-    parser.add_argument("--profiles", nargs="+", choices=("auto", "safe", "gpu", "stream"), default=["auto", "stream"])
+    parser.add_argument("--profiles", nargs="+", choices=("auto", "safe", "gpu", "stream", "gpu_stage"), default=["auto", "stream"])
     parser.add_argument("--lm", help="Optional 5Hz LM checkpoint; default direct DiT")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--duration", type=int, default=15)

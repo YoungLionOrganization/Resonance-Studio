@@ -205,5 +205,7 @@
   "Turbo uses distilled guidance; this setting is inactive.": "Turbo damıtılmış yönlendirme kullanır; bu ayar etkisizdir.",
   "This task requires a Base model.": "Bu işlem Base modelini gerektirir.",
   "Checkpoint-backed streaming": "Checkpoint destekli streaming",
-  "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Deneysel: özgün checkpoint ağırlıklarını yeniden kullan ve LM yüklemeden önce RAM'i kontrol et."
+  "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Deneysel: özgün checkpoint ağırlıklarını yeniden kullan ve LM yüklemeden önce RAM'i kontrol et.",
+  "GPU priority (stage-wise)": "GPU öncelikli (aşamalı)",
+  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU önceliği mümkünse tüm bileşeni CUDA'da çalıştırır; gerektiğinde blok streaming kullanır. VAE GPU'da çalışır."
 }

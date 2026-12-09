@@ -205,5 +205,7 @@
   "Turbo uses distilled guidance; this setting is inactive.": "Turbo uses distilled guidance; this setting is inactive.",
   "This task requires a Base model.": "This task requires a Base model.",
   "Checkpoint-backed streaming": "Checkpoint-backed streaming",
-  "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Experimental: reuse exact checkpoint weights and check RAM before loading the LM."
+  "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.",
+  "GPU priority (stage-wise)": "GPU priority (stage-wise)",
+  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE."
 }

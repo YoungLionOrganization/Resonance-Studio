@@ -945,6 +945,7 @@ void Workspace::chooseEngineSettings()
     auto *mode = new QComboBox(&dialog);
     mode->addItem(trKey("Auto"), "auto");
     mode->addItem(trKey("GPU preferred"), "gpu");
+    mode->addItem(trKey("GPU priority (stage-wise)"), "gpu_stage");
     mode->addItem(trKey("Safe"), "safe");
     mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
@@ -980,12 +981,14 @@ void Workspace::chooseEngineSettings()
     quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
     form.addRow(trKey("Quantization"), quant);
     auto updateStreamControls = [=] {
-        const bool streaming = mode->currentData().toString() == "stream";
+        const bool gpuStage = mode->currentData().toString() == "gpu_stage";
+        const bool streaming = mode->currentData().toString() == "stream" || gpuStage;
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
         streamBudget->setEnabled(streaming);
         backing->setEnabled(streaming);
         streamNotice->setVisible(streaming);
+        streamNotice->setText(trKey(gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
         quant->setEnabled(!streaming);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
@@ -1254,7 +1257,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             finishJob("Failed", worker->errorString());
             stopWorker();
         }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics") {
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit") {
         if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
         writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
     } else if (kind == "log" || kind == "status") {
