@@ -101,6 +101,26 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
 - Keep all physical verification outputs in the default `gpu-validation`
   directory; each run creates a unique timestamp/UUID subdirectory.
 
+## Resource-efficiency gates
+
+- Treat latency, peak sampled RSS, private/PSS memory, minimum available
+  host RAM, swap pressure, process CPU time, physical storage I/O and
+  H2D/D2H traffic as separate outcomes. Do not optimize latency at the
+  cost of desktop responsiveness or by weakening admission reserves.
+- Stage telemetry now records CPU seconds/average logical cores and
+  Linux physical I/O bytes, minor/major faults and system swap-in/out
+  page counters. Swap traffic is system-wide, not attributable to the
+  worker. PSS/private memory is measured at stage boundaries only, not
+  a peak. Nested stages overlap; do not sum their counters. Unknown
+  metrics are omitted. Portable CPU time works without procfs; optional
+  psutil provides memory details where supported. Avoid expensive full
+  process memory queries on the periodic sampling path.
+- Next obtain a resource baseline with the qualified split profile,
+  then compare explicit direct_gpu LM to bf16_host with the same
+  workload and reserves. Qualify actual peak memory and swap behavior
+  before changing the automatic policy. GPU layer residency trades
+  VRAM for reduced transfer; preserve activation/desktop headroom.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
