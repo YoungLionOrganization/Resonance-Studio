@@ -17,4 +17,4 @@ def test_repaint(tmp_path):
     with pytest.raises(ValueError):payload({'task_type':'repaint','repainting_start':5,'repainting_end':3},'music','',False,str(p))
 
 def test_atomic(tmp_path):
-    p=tmp_path/'a'/'test.json';atomic_json(p,{'title':'Şarkı'});assert json.loads(p.read_text())['title']=='Şarkı'
+    p=tmp_path/'a'/'test.json';atomic_json(p,{'title':'Şarkı'});assert json.loads(p.read_text(encoding='utf-8'))['title']=='Şarkı'

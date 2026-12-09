@@ -44,7 +44,7 @@ def generate_music(dit_handler, llm_handler, params, config, save_dir, progress=
     if progress: progress(.5, desc="half")
     path = Path(save_dir) / "test.wav"
     path.write_bytes(b"RIFFfake")
-    return N(success=True, audios=[dict(path=str(path), params=dict(seed=params.seed), sample_rate=48000)])
+    return N(success=True, audios=[dict(path=str(path), params=dict(seed=params.seed, caption=params.caption), sample_rate=48000)])
 """)
     for name in ("acestep-v15-turbo", "acestep-v15-base", "acestep-5Hz-lm-0.6B"):
         (repo / "checkpoints" / name).mkdir(parents=True)
@@ -52,6 +52,27 @@ def generate_music(dit_handler, llm_handler, params, config, save_dir, progress=
                 device="cpu", backend="pt", init_llm=True, offload=True,
                 offload_dit=True, flash=False, memory_mode="auto",
                 quantization="auto", oom_retry=True)
+
+
+def run_worker(engine, requests, env=None):
+    wire = "".join(json.dumps(r, ensure_ascii=False)+"\n" for r in requests).encode("utf-8")
+    run = subprocess.run([sys.executable, "-u", str(WORKER)], cwd=engine["repo"], input=wire,
+                         capture_output=True, timeout=40, env=env)
+    stderr = run.stderr.decode("utf-8", "replace")
+    assert run.returncode == 0, f"worker exited {run.returncode}:\n{stderr}"
+    return subprocess.CompletedProcess(run.args, 0, run.stdout.decode("utf-8"), stderr)
+
+
+def test_protocol_is_utf8_independent_of_locale(fake_engine, tmp_path):
+    import os
+    raw = payload(dict(use_random_seed=False, seed=1), "Şarkı ərzində", "söz", False)
+    request = dict(op="generate", id="unicode", engine=fake_engine, params=raw,
+                   project={}, output=str(tmp_path / "çıktı"))
+    env = dict(os.environ, PYTHONIOENCODING="latin-1", PYTHONUTF8="0")
+    run = run_worker(fake_engine, [request, dict(op="shutdown")], env)
+    assert "\r" not in run.stdout
+    result = next(json.loads(l)["data"] for l in run.stdout.splitlines() if '"result"' in l)
+    assert result[0]["metas"]["caption"] == "Şarkı ərzində"
 
 
 def test_protocol_reuses_models_and_separates_logs(fake_engine, tmp_path):
@@ -62,9 +83,7 @@ def test_protocol_reuses_models_and_separates_logs(fake_engine, tmp_path):
                 dict(base, id="third", params=dict(raw, model="acestep-v15-base")),
                 dict(base, id="invalid", params=dict(raw, model="missing")),
                 dict(op="unload"), dict(op="shutdown")]
-    run = subprocess.run([sys.executable, "-u", str(WORKER)], cwd=fake_engine["repo"],
-                         input="".join(json.dumps(r)+"\n" for r in requests),
-                         capture_output=True, text=True, check=True, timeout=40)
+    run = run_worker(fake_engine, requests)
     events = [json.loads(line) for line in run.stdout.splitlines()]
     assert events[0]["event"] == "ready"
     results = [e["data"] for e in events if e["event"] == "result"]

@@ -754,7 +754,11 @@ class Runtime:
 
 
 def main():
-    wire = os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', buffering=1)
+    # The wire contract is UTF-8 JSON Lines with LF on every platform,
+    # independent of the OS locale (Windows pipes default to the ANSI code page).
+    sys.stdin.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    wire = os.fdopen(os.dup(sys.stdout.fileno()), 'w', encoding='utf-8', newline='\n', buffering=1)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     sys.stdout = sys.stderr
     def emit(event, **data):
