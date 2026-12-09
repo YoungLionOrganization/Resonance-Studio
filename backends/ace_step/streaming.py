@@ -181,13 +181,14 @@ class BlockStreamer:
             budget = min(budget, max(0, self.cap-sum(self.sizes[i] for i in self.cached)))
         return budget
 
-    def release_cache(self):
+    def release_cache(self, *, pressure=True):
         if not self.cached:
             return
         self.release_group()
         self.resident, self.cached = self.cached, []
         self.cache_seen.clear()
-        self.cache_evictions += 1
+        if pressure:
+            self.cache_evictions += 1
         self.release_group()
 
     def prepare_cache(self):
@@ -202,7 +203,7 @@ class BlockStreamer:
             return
         budget = min(self.cache_cap, max(0, self.available_budget()-transient))
         end, used = 0, 0
-        while end < len(self.blocks)-1 and used+self.sizes[end] <= budget:
+        while end < max(0, len(self.blocks)-self.max_blocks-1) and used+self.sizes[end] <= budget:
             used += self.sizes[end]
             end += 1
         if end:
@@ -288,7 +289,7 @@ class BlockStreamer:
         self.hooks.clear()
         try:
             self.release_group()
-            self.release_cache()
+            self.release_cache(pressure=False)
             # Recover even if upstream unexpectedly moved a non-planned block.
             for block in self.blocks:
                 if any(p.device.type != "cpu" for p in block.parameters()):
