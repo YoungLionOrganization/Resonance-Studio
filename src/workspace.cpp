@@ -309,6 +309,13 @@ QWidget *Workspace::parameterPage(const QString &group)
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    if (group == "dit") {
+        auto *hint = new QLabel(body);
+        hint->setObjectName("ditGuidanceHint");
+        hint->setWordWrap(true);
+        hint->setVisible(false);
+        form->addRow(hint);
+    }
     for (const auto &entry : schema) {
         const auto spec = entry.toObject();
         if (spec.value("group").toString() != group) continue;
@@ -483,6 +490,7 @@ void Workspace::refreshModels()
     if (!selected.isEmpty() && combo->findData(selected) < 0) add(selected, selected);
     combo->setCurrentIndex(qMax(0, combo->findData(selected)));
     updateSummary();
+    updateModelTooltip();
 }
 
 void Workspace::updateModelTooltip()
@@ -493,10 +501,17 @@ void Workspace::updateModelTooltip()
     const auto m=modelDefaults(id.isEmpty()?engineSettings().value("config").toString():id);
     combo->setToolTip(m.known?QString("%1 · %2 · %3: %4 · CFG: %5 · Shift: %6")
         .arg(m.id,m.nominal,trKey("Steps")).arg(m.steps).arg(m.cfg).arg(m.shift):m.id);
+    const auto guidanceHint = trKey("DiT guidance is distilled in Turbo. Select Base or SFT for editable DiT CFG. LM CFG is separate.");
+    if (auto *hint = findChild<QLabel *>("ditGuidanceHint")) {
+        hint->setText(guidanceHint);
+        hint->setVisible(m.turbo);
+    }
     for(const auto *key:{"guidance_scale","use_adg","cfg_interval_start","cfg_interval_end"})
         if(auto *field=fields.value(key)){
             field->setEnabled(!m.turbo);
-            field->setToolTip(m.turbo?trKey("Turbo uses distilled guidance; this setting is inactive."):QString{});
+            field->setToolTip(m.turbo?guidanceHint:QString{});
+            if (auto *form = qobject_cast<QFormLayout *>(field->parentWidget()->layout()))
+                if (auto *label = form->labelForField(field)) label->setToolTip(field->toolTip());
         }
 }
 void Workspace::applyModelDefaults()
@@ -937,6 +952,16 @@ bool Workspace::smokeTest()
     if (qApp->styleSheet().isEmpty() || qApp->palette().color(QPalette::Base)!=QColor("#17191c")) return false;
     if (grab().isNull()) return false;
     const auto saved=project();
+    auto turbo = saved;
+    turbo.insert("model","acestep-v15-turbo");
+    turbo.insert("guidance_scale",6.0);
+    applyProject(turbo);
+    auto *hint = findChild<QLabel *>("ditGuidanceHint");
+    if (!hint || hint->isHidden() || fields.value("guidance_scale")->isEnabled() ||
+        fields.value("use_adg")->isEnabled() || !fields.value("lm_cfg_scale")->isEnabled()) return false;
+    if (project().value("guidance_scale").toDouble()!=6.0) return false;
+    applyProject(saved);
+    if (!hint->isHidden() || !fields.value("guidance_scale")->isEnabled()) return false;
     applyModelDefaults();
     if(project().value("inference_steps").toInt()!=50 || project().value("shift").toDouble()!=1.0) return false;
     applyProject(saved);
