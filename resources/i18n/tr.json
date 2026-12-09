@@ -249,5 +249,9 @@
   "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.": "Ayrık codec Adaptive, Unloading + Lazy ve Turbo text2music gerektirir. GPU katman cache'i ayrıca GPU block streaming ve checkpoint backing gerektirir.",
   "Experimental codec requires Turbo text2music without source or reference audio.": "Deneysel codec, kaynak veya referans ses olmadan Turbo text2music gerektirir.",
   "CPU inference threads": "CPU inference iş parçacıkları",
-  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Bu iş için PyTorch intra-op thread sayısını sınırla. Auto runtime varsayılanını korur."
+  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Bu iş için PyTorch intra-op thread sayısını sınırla. Auto runtime varsayılanını korur.",
+  "Runtime and models": "Runtime ve modeller",
+  "Memory and execution": "Bellek ve yürütme",
+  "Experimental optimizations": "Deneysel optimizasyonlar",
+  "Language model": "Dil modeli"
 }
