@@ -996,6 +996,8 @@ bool Workspace::smokeTest()
     settings.setValue("ace-stream-backing",true);
     settings.setValue("ace-audio-codec","split");
     settings.setValue("ace-layer-cache-mib",1024);
+    settings.setValue("ace-init-lm",true);
+    settings.setValue("ace-lm-loader-policy","direct_gpu");
     const auto gpu = engineSettings();
     if (gpu.value("audio_codec").toString()!="split" || gpu.value("stream_cache_mib").toInt()!=1024) return false;
     settings.setValue("ace-memory","safe");
@@ -1008,8 +1010,13 @@ bool Workspace::smokeTest()
     const auto cpu = engineSettings();
     if (cpu.value("placement_policy").toString()!="auto" ||
         cpu.value("lifecycle_policy").toString()!="auto" ||
-        cpu.value("audio_codec").toString()!="native" || cpu.value("stream_cache_mib").toInt()!=0) return false;
+        cpu.value("audio_codec").toString()!="native" || cpu.value("stream_cache_mib").toInt()!=0 ||
+        cpu.value("lm_loader_policy").toString()!="auto") return false;
     settings.setValue("ace-device","cuda");
+    if (engineSettings()!=gpu || gpu.value("lm_loader_policy").toString()!="direct_gpu") return false;
+    settings.setValue("ace-init-lm",false);
+    if (engineSettings().value("lm_loader_policy").toString()!="auto") return false;
+    settings.setValue("ace-init-lm",true);
     if (engineSettings()!=gpu) return false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
