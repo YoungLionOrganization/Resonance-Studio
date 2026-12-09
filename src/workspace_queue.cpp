@@ -1,0 +1,371 @@
+#include "workspace.h"
+#include <QtWidgets>
+#include <QJsonDocument>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include "runtime_paths.h"
+#include "model_catalog.h"
+#include <QProcessEnvironment>
+#include <QSaveFile>
+#include <QUuid>
+#include <QDateTime>
+#include <QTimer>
+
+void Workspace::setupWorker()
+{
+    worker = new QProcess(this);
+    worker->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(worker, &QProcess::readyReadStandardOutput, this, [this] { readWorker(); });
+    connect(worker, &QProcess::readyReadStandardError, this, [this] {
+        writeLog(QString::fromUtf8(worker->readAllStandardError()).trimmed());
+    });
+    connect(worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            workerReady = false;
+            workerStopping = false;
+            paused = true;
+            finishJob("Failed", worker->errorString());
+        }
+    });
+    connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int, QProcess::ExitStatus) {
+        readWorker();
+        workerReady = false;
+        workerStopping = false;
+        workerBuffer.clear();
+        if (!active.isEmpty()) {
+            paused = true;
+            finishJob("Failed", trKey("Worker exited unexpectedly."));
+        }
+        if (!closing) QTimer::singleShot(0, this, [this] { startNext(); });
+    });
+}
+
+void Workspace::writeLog(const QString &message)
+{
+    if (!message.isEmpty()) engineLog->appendPlainText(message);
+}
+
+void Workspace::updateQueueActions()
+{
+    if (cancelAction) cancelAction->setEnabled(!active.isEmpty());
+    if (resumeAction) resumeAction->setEnabled(paused && !pending.isEmpty());
+    if (!queueTable || !retryButton || !removeButton) return;
+    const auto *state = queueTable->item(queueTable->currentRow(), 1);
+    const auto key = state ? state->data(Qt::UserRole).toString() : QString{};
+    retryButton->setEnabled(key == "Failed" || key == "Cancelled");
+    removeButton->setEnabled(key == "Waiting");
+}
+
+void Workspace::enqueue()
+{
+    const auto snapshot = project();
+    const auto task = snapshot.value("task_type").toString();
+    const bool idea = snapshot.value("input_mode").toString() == "idea";
+    const auto source = snapshot.value("source").toString();
+    const auto reference = snapshot.value("reference").toString();
+    const auto fail = [this](const QString &message) { QMessageBox::warning(this, windowTitle(), trKey(message)); };
+    if (idea && (task != "text2music" || snapshot.value("instrumental").toBool() ||
+                 snapshot.value("caption").toString().trimmed().isEmpty())) {
+        fail("Song idea mode requires a description, vocal generation and New music.");
+        return;
+    }
+    if (task == "text2music" && snapshot.value("caption").toString().trimmed().isEmpty() &&
+        (snapshot.value("instrumental").toBool() || snapshot.value("lyrics").toString().trimmed().isEmpty())) {
+        fail("Enter a description or lyrics.");
+        return;
+    }
+    if ((task != "text2music" || !source.isEmpty()) && !QFileInfo(source).isFile()) {
+        fail("Choose a valid source audio file.");
+        return;
+    }
+    if (!reference.isEmpty() && !QFileInfo(reference).isFile()) {
+        fail("Choose a valid reference audio file.");
+        return;
+    }
+    QJsonObject params;
+    for (const auto &entry : schema) {
+        const auto key = entry.toObject().value("key").toString();
+        params.insert(key, snapshot.value(key));
+    }
+    const auto chosen=params.value("model").toString();
+    const auto modelInfo=modelDefaults(chosen.isEmpty()?engineSettings().value("config").toString():chosen);
+    if(modelInfo.known && !modelInfo.base && (task=="extract"||task=="lego"||task=="complete")){
+        fail("This task requires a Base model.");return;
+    }
+    if(modelInfo.turbo){
+        // Keep the saved project unchanged; normalize unsupported effective inputs.
+        params.insert("guidance_scale",1.0);params.insert("use_adg",false);
+        params.insert("cfg_interval_start",0);params.insert("cfg_interval_end",1);
+    }
+    if (params.value("cfg_interval_start").toDouble() > params.value("cfg_interval_end").toDouble() ||
+        (!params.value("use_random_seed").toBool() && params.value("seed").toInt() < 0) ||
+        (task == "repaint" && params.value("repainting_end").toDouble() != -1 &&
+         params.value("repainting_end").toDouble() <= params.value("repainting_start").toDouble())) {
+        fail("Invalid duration, BPM, seed, CFG range or repaint range.");
+        return;
+    }
+    const auto times = params.value("timesteps").toString().trimmed();
+    if (!times.isEmpty()) {
+        double previous = 2;
+        const auto entries = times.split(',');
+        if (entries.size() < 2) { fail("Timesteps must descend between 0 and 1."); return; }
+        for (const auto &entry : entries) {
+            bool ok = false;
+            const double value = entry.toDouble(&ok);
+            if (!ok || !(value >= 0 && value <= 1 && value < previous)) {
+                fail("Timesteps must descend between 0 and 1.");
+                return;
+            }
+            previous = value;
+        }
+    }
+    params.insert("sample_mode", idea);
+    if (idea) params.insert("sample_query", snapshot.value("caption").toString().trimmed());
+    params.insert("prompt", snapshot.value("caption").toString().trimmed());
+    params.insert("lyrics", snapshot.value("instrumental").toBool() ? QString("[inst]") : snapshot.value("lyrics").toString().trimmed());
+    for (const auto *key : {"audio_duration", "bpm"})
+        if (params.value(key).toInt() == 0) params.remove(key);
+    for (const auto *key : {"model", "key_scale", "time_signature", "timesteps", "instruction", "audio_code_string"})
+        if (params.value(key).toString().isEmpty()) params.remove(key);
+    if (task == "cover" || task == "repaint" || task == "extract") params.insert("thinking", false);
+    const auto engine = engineSettings();
+    if (idea && !engine.value("init_llm").toBool()) {
+        fail("Enable LM");
+        return;
+    }
+    const auto output = outputDirectory();
+    if (!QDir().mkpath(output)) { fail("Could not save file."); return; }
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto row = queueTable->rowCount();
+    queueTable->insertRow(row);
+    auto *name = new QTableWidgetItem(snapshot.value("title").toString().isEmpty() ? trKey("Untitled") : snapshot.value("title").toString());
+    queueTable->setItem(row, 0, name);
+    auto *state = new QTableWidgetItem(trKey("Waiting"));
+    state->setData(Qt::UserRole, "Waiting");
+    queueTable->setItem(row, 1, state);
+    const QJsonObject job{{"op", "generate"}, {"id", id}, {"output", output},
+                          {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}};
+    name->setData(Qt::UserRole, job.toVariantMap());
+    pending.enqueue(job);
+    if(settings.value("show-queue-on-generate",true).toBool()){
+        queueDock->show();queueDock->raise();
+    }
+    startNext();
+    updateQueueActions();
+}
+
+void Workspace::startNext()
+{
+    if (closing || paused || workerStopping || !active.isEmpty() || pending.isEmpty()) return;
+    const auto engine = pending.head().value("engine").toObject();
+    const auto repo = engine.value("repo").toString();
+    const auto python = pythonInterpreter(engine.value("env").toString());
+    if (worker->state() != QProcess::NotRunning && (repo != workerRepo || python != workerPython)) {
+        stopWorker();
+        return;
+    }
+    active = pending.dequeue();
+    idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
+    idleSinceMs=0;idlePressureSamples=0;
+    activeTelemetry = QJsonArray{};
+    auto *state = queueTable->item(active.value("row").toInt(), 1);
+    state->setData(Qt::UserRole, "Running");
+    state->setText(trKey("Running"));
+    progress->setValue(0);
+    progress->show();
+    updateQueueActions();
+    if (worker->state() == QProcess::NotRunning) {
+        const auto script = workerScript(QCoreApplication::applicationDirPath(), qEnvironmentVariable("RESONANCE_WORKER_DIR"));
+        if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
+            !QFileInfo(QDir(repo).filePath("acestep")).isDir()) {
+            paused = true;
+            finishJob("Failed", trKey("Backend or Python environment not found."));
+            return;
+        }
+        workerRepo = repo;
+        workerPython = python;
+        workerReady = false;
+        workerBuffer.clear();
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("PYTHONUTF8", "1");
+        env.insert("HF_HUB_OFFLINE", "1");
+        env.insert("TRANSFORMERS_OFFLINE", "1");
+        worker->setProcessEnvironment(env);
+        worker->setWorkingDirectory(repo);
+        worker->setProgram(python);
+        worker->setArguments({"-u", script});
+        const auto epoch = ++workerEpoch;
+        worker->start();
+        QTimer::singleShot(20000, this, [this, epoch] {
+            if (closing || epoch != workerEpoch || workerReady || active.isEmpty()) return;
+            paused = true;
+            finishJob("Failed", trKey("Worker exited unexpectedly."));
+            stopWorker();
+        });
+    } else if (workerReady) {
+        if (worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact) + '\n') < 0) {
+            paused = true;
+            finishJob("Failed", worker->errorString());
+            stopWorker();
+        }
+    }
+}
+
+void Workspace::readWorker()
+{
+    workerBuffer += worker->readAllStandardOutput();
+    while (true) {
+        const auto newline = workerBuffer.indexOf('\n');
+        if (newline < 0) break;
+        const auto line = workerBuffer.left(newline);
+        workerBuffer.remove(0, newline+1);
+        QJsonParseError error;
+        const auto doc = QJsonDocument::fromJson(line, &error);
+        if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+            writeLog(QString::fromUtf8(line));
+            continue;
+        }
+        workerEvent(doc.object());
+    }
+    if (workerBuffer.size() > 8*1024*1024) {
+        workerBuffer.clear();
+        paused = true;
+        finishJob("Failed", trKey("Worker exited unexpectedly."));
+        stopWorker();
+    }
+}
+
+void Workspace::workerEvent(const QJsonObject &event)
+{
+    if (closing || workerStopping) return;
+    const auto kind = event.value("event").toString();
+    const auto message = event.value("message").toString();
+    if (kind == "ready") {
+        if (workerReady) return;
+        workerReady = true;
+        if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
+            paused = true;
+            finishJob("Failed", worker->errorString());
+            stopWorker();
+        }
+    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
+        if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
+        writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
+    } else if (kind == "log" || kind == "status") {
+        writeLog(message);
+        if (kind == "status") statusBar()->showMessage(message);
+    } else if (kind == "progress" && !active.isEmpty()) {
+        progress->setValue(qBound(0, qRound(event.value("value").toDouble()*100), 100));
+        statusBar()->showMessage(message);
+    } else if (kind == "error" && !active.isEmpty()) {
+        paused = true;
+        finishJob("Failed", message);
+    } else if (kind == "result" && !active.isEmpty()) {
+        bool any = false;
+        for (const auto &entry : event.value("data").toArray()) {
+            const auto audio = entry.toObject();
+            if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
+            appendAudio(audio);
+            any = true;
+        }
+        if (!any) paused = true;
+        finishJob(any ? "Completed" : "Failed", any ? QString{} : trKey("No valid audio returned."));
+    }
+}
+
+void Workspace::saveJobDiagnostics(const QString &state)
+{
+    if(active.isEmpty()||activeTelemetry.isEmpty())return;
+    const auto id=active.value("id").toString();
+    if(id.isEmpty()||QFileInfo(id).fileName()!=id)return;
+    const auto directory=QDir(active.value("output").toString()).filePath(id);
+    if(!QDir().mkpath(directory))return;
+    const auto params=active.value("params").toObject(),engine=active.value("engine").toObject();
+    const QJsonObject document{{"schema_version",1},{"job_id",id},{"status",state},
+        {"recorded_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {"model",params.value("model").toString(engine.value("config").toString())},
+        {"lm",engine.value("lm")},{"lm_enabled",engine.value("init_llm")},
+        {"duration",params.value("audio_duration")},{"steps",params.value("inference_steps")},
+        {"profile",engine.value("memory_mode")},{"device",engine.value("device")},
+        {"events",activeTelemetry},{"event_limit_reached",activeTelemetry.size()>=8192}};
+    QSaveFile file(QDir(directory).filePath("diagnostics.json"));
+    const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Indented);
+    if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())
+        writeLog(trKey("Could not save file.")+": "+file.fileName());
+}
+
+void Workspace::finishJob(const QString &state, const QString &message)
+{
+    if (active.isEmpty()) return;
+    auto *item = queueTable->item(active.value("row").toInt(), 1);
+    item->setData(Qt::UserRole, state);
+    item->setText(trKey(state));
+    item->setToolTip(message);
+    writeLog(message);
+    statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
+    saveJobDiagnostics(state);
+    activeTelemetry=QJsonArray{};
+    active = {};
+    idleSinceMs=QDateTime::currentMSecsSinceEpoch();
+    progress->hide();
+    updateQueueActions();
+    if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
+}
+
+void Workspace::retrySelectedJob()
+{
+    const auto row = queueTable->currentRow();
+    auto *status = queueTable->item(row, 1);
+    auto *name = queueTable->item(row, 0);
+    if (!status || !name) return;
+    const auto state = status->data(Qt::UserRole).toString();
+    if (state != "Failed" && state != "Cancelled") return;
+    auto job = QJsonObject::fromVariantMap(name->data(Qt::UserRole).toMap());
+    if (job.isEmpty()) return;
+    job.insert("id", QUuid::createUuid().toString(QUuid::WithoutBraces));
+    job.insert("row", row);
+    name->setData(Qt::UserRole, job.toVariantMap());
+    status->setData(Qt::UserRole, "Waiting");
+    status->setText(trKey("Waiting"));
+    status->setToolTip({});
+    pending.enqueue(job);
+    paused = false;
+    startNext();
+    updateQueueActions();
+}
+
+void Workspace::removeSelectedJob()
+{
+    const auto row = queueTable->currentRow();
+    auto *status = queueTable->item(row, 1);
+    if (!status || status->data(Qt::UserRole).toString() != "Waiting") return;
+    for (qsizetype i = 0; i < pending.size(); ++i) {
+        if (pending.at(i).value("row").toInt() != row) continue;
+        pending.removeAt(i);
+        // Preserve row indices used by other queued and active jobs.
+        status->setData(Qt::UserRole, "Cancelled");
+        status->setText(trKey("Cancelled"));
+        break;
+    }
+    updateQueueActions();
+}
+
+void Workspace::cancelJob()
+{
+    if (active.isEmpty()) return;
+    if (QMessageBox::question(this, windowTitle(), trKey("Cancel active inference?")) != QMessageBox::Yes) return;
+    paused = true;
+    stopWorker();
+    finishJob("Cancelled");
+}
+
+void Workspace::stopWorker()
+{
+    if (worker->state() == QProcess::NotRunning) return;
+    workerStopping = true;
+    workerReady = false;
+    worker->kill();
+}
+
