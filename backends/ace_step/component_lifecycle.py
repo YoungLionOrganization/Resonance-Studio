@@ -4,7 +4,7 @@ The proxy is a readiness handle, not a Tensor or nn.Module. Native loaders
 still construct the actual modules. A real module is installed on the
 handler throughout each component context. Unsupported access fails openly.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, ExitStack
 from functools import wraps
 from pathlib import Path
 import weakref
@@ -31,10 +31,10 @@ class ComponentHandle:
         # Configuration is lightweight and needed before actual diffusion.
         if self.name == "model" and key == "config":
             return self.owner.handler.config
-        return getattr(self.owner.materialize(self.name), key)
+        return getattr(self.owner.resolve(self.name), key)
 
     def __call__(self, *args, **kwargs):
-        return self.owner.materialize(self.name)(*args, **kwargs)
+        return self.owner.resolve(self.name)(*args, **kwargs)
 
 
 class ComponentLifecycle:
@@ -51,6 +51,7 @@ class ComponentLifecycle:
         self.reloaders={}
         self.modules={}
         self.active=set()
+        self.pending={}
         self.decoder_forwards=0
         self.vae_decodes=0
         self.native_context=getattr(handler,"_load_model_context",None)
@@ -130,6 +131,15 @@ class ComponentLifecycle:
         if set(self.reloaders)!=set(LOADERS):
             raise RuntimeError("Component lifecycle: incomplete upstream initialization hooks")
         self.handler._load_model_context=self.context
+
+    def resolve(self,name):
+        # A VAE context may be entered merely to decode LM audio codes
+        # with DiT, or to use the already available silence latent.
+        # Do not allocate VAE weights until the native code accesses them.
+        pending=self.pending.get(name)
+        if pending is not None and name not in self.active:
+            pending.enter_context(self.component_context(name))
+        return self.materialize(name)
 
     def materialize(self,name):
         if name in self.modules:
@@ -215,6 +225,27 @@ class ComponentLifecycle:
 
     @contextmanager
     def context(self,name):
+        if (name=="vae" and self.mode=="unloading_lazy"
+                and name not in self.active and name not in self.pending
+                and name not in self.modules):
+            with ExitStack() as stack:
+                self.pending[name]=stack
+                try:
+                    yield
+                finally:
+                    self.pending.pop(name,None)
+                    if name not in self.active:
+                        self.emit("component_lifecycle",component=name,state="unused_context",mode=self.mode)
+            return
+        if name in self.pending and name not in self.active:
+            # Re-entrant readiness scope; first actual access owns the load.
+            yield
+            return
+        with self.component_context(name):
+            yield
+
+    @contextmanager
+    def component_context(self,name):
         if name not in LOADERS:
             with self.native_context(name):
                 yield
@@ -265,6 +296,8 @@ class ComponentLifecycle:
             raise RuntimeError("Component lifecycle: no verified CUDA VAE decoding")
 
     def close(self):
+        if self.pending or self.active:
+            raise RuntimeError('Component lifecycle: close while a component context is active')
         self.handler._load_model_context=self.native_context
         self.modules.clear()
         for name in LOADERS:

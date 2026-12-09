@@ -128,3 +128,33 @@ def test_lm_unload_boundary_preserves_signature():
         assert lm.llm is None
     assert events==[{'component':'lm','state':'released','mode':'unloading'}]
     assert inspect.signature(h.generate_music)==sig
+
+
+def test_unused_vae_scope_does_not_overlap_dit():
+    h,m,events,guards=make('unloading_lazy')
+    with h._load_model_context('vae'):
+        assert h.loads==[]
+        with h._load_model_context('model'):
+            assert h.model.device=='cuda'
+            assert set(m.modules)=={'model'}
+        assert not m.modules
+    assert h.loads==['model']
+    assert ('vae','load') not in guards
+    assert any(e['component']=='vae' and e['state']=='unused_context' for e in events)
+    m.close()
+
+def test_vae_is_materialized_on_actual_access_after_nested_dit():
+    h,m,events,_=make('unloading_lazy')
+    with h._load_model_context('vae'):
+        with h._load_model_context('model'):
+            assert h.model.device=='cuda'
+        assert not m.modules
+        assert h.vae(3)==('vae',3)
+        assert h.vae.device=='cuda'
+        with h._load_model_context('vae'):
+            assert h.vae.device=='cuda'
+        assert set(m.modules)=={'vae'}
+    assert not m.modules and not m.pending and not m.active
+    assert h.loads==['model','vae']
+    assert not any(e['state']=='unused_context' for e in events)
+    m.close()
