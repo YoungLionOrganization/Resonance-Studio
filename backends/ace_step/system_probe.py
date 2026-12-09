@@ -7,6 +7,7 @@ import gc
 import os
 import platform
 import sys
+import time
 from pathlib import Path
 
 GIB = 1024**3
@@ -82,7 +83,7 @@ def system_memory(path='/proc/meminfo', *, include_cpu=True):
                 cpu_threads=os.cpu_count(), platform=platform.system())
 
 
-def process_memory():
+def process_memory(*, detailed=True):
     values = proc_bytes('/proc/self/status', ('VmRSS','VmSwap'))
     result = {key:values[source] for key,source in
               (('process_rss_bytes','VmRSS'),('process_swap_bytes','VmSwap')) if source in values}
@@ -91,22 +92,82 @@ def process_memory():
             import psutil
             process = psutil.Process()
             result['process_rss_bytes'] = process.memory_info().rss
-            try:
-                swap = getattr(process.memory_full_info(), 'swap', None)
-                if swap is not None:
-                    result['process_swap_bytes'] = swap
-            except (psutil.Error, OSError):
-                pass
+            if detailed:
+                try:
+                    info = process.memory_full_info()
+                    for field in ('swap', 'pss', 'uss'):
+                        value = getattr(info, field, None)
+                        if value is not None:
+                            result['process_'+field+'_bytes'] = value
+                except (psutil.Error, OSError):
+                    pass
         except (ImportError, OSError, RuntimeError):
             pass
         except Exception as exc:
             # Some psutil platforms report permission failures as psutil.Error.
             if not isinstance(exc, psutil.Error):
                 raise
-    available = memory_bytes().get('MemAvailable')
-    if available is not None:
-        result['host_available_bytes'] = available
+    memory = memory_bytes()
+    if 'MemAvailable' in memory:
+        result['host_available_bytes'] = memory['MemAvailable']
+    if 'SwapFree' in memory:
+        result['host_swap_free_bytes'] = memory['SwapFree']
     return result
+
+
+def integer_counters(path, keys):
+    """Read procfs counters without interpreting missing data as zero."""
+    result = {}
+    try:
+        for line in Path(path).read_text().splitlines():
+            fields = line.replace(':', ' ', 1).split()
+            if len(fields) == 2 and fields[0] in keys:
+                try:
+                    value = int(fields[1])
+                    if value >= 0:
+                        result[fields[0]] = value
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return result
+
+
+def process_resource_counters():
+    """Boundary-only CPU time and physical I/O counters (not logical reads)."""
+    result = {'process_cpu_seconds': time.process_time()}
+    if sys.platform.startswith('linux'):
+        io = integer_counters('/proc/self/io', ('read_bytes', 'write_bytes'))
+        for key, value in io.items():
+            result['process_io_'+key] = value
+        vm = integer_counters('/proc/vmstat', ('pswpin', 'pswpout'))
+        for key, value in vm.items():
+            result['system_'+key+'_pages'] = value
+        try:
+            import resource
+            usage = resource.getrusage(resource.RUSAGE_SELF)
+            result.update(process_minor_faults=usage.ru_minflt,
+                          process_major_faults=usage.ru_majflt)
+        except (ImportError, OSError):
+            pass
+    return result
+
+
+def process_memory_detail():
+    """Expensive memory accounting at stage boundaries, not every sample."""
+    if sys.platform.startswith('linux'):
+        values = proc_bytes('/proc/self/smaps_rollup',
+                            ('Pss','Private_Clean','Private_Dirty','SwapPss'))
+        result = {}
+        if 'Pss' in values:
+            result['process_pss_bytes'] = values['Pss']
+        if 'Private_Clean' in values and 'Private_Dirty' in values:
+            result['process_private_bytes'] = values['Private_Clean']+values['Private_Dirty']
+        if 'SwapPss' in values:
+            result['process_swap_pss_bytes'] = values['SwapPss']
+        return result
+    return {key:value for key,value in process_memory(detailed=True).items()
+            if key in ('process_pss_bytes','process_uss_bytes','process_swap_bytes')}
 
 
 def trim_host_allocator():
