@@ -203,3 +203,29 @@ def test_next_component_verifies_returned_local_references():
         assert h.text_encoder.device=='cuda'
     assert h.loads==['model','text_encoder']
     m.close()
+
+
+def test_cuda_audit_installs_before_streaming_hooks(monkeypatch):
+    import backends.ace_step.component_lifecycle as lifecycle
+    h,m,events,_=make('unloading_lazy')
+    order=[]
+    class Audit:
+        completed=1
+        def __init__(self,obj,device): pass
+        def __enter__(self): order.append('audit_enter');return self
+        def __exit__(self,*exc): order.append('audit_exit')
+        def result(self): return dict(completed_forwards=1)
+    @contextmanager
+    def execute(name,obj):
+        order.append('stream_enter')
+        yield None
+        order.append('stream_exit')
+    monkeypatch.setattr(lifecycle,'CudaExecutionAudit',Audit)
+    monkeypatch.setattr(m,'execution',execute)
+    m.settings['verify_cuda']=True
+    with h._load_model_context('model'):
+        order.append('forward')
+    assert order==['audit_enter','stream_enter','forward','stream_exit','audit_exit']
+    assert m.decoder_forwards==1
+    assert not m.retired
+    m.close()

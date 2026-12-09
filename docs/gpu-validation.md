@@ -518,3 +518,31 @@ quarter-second rechecks. The threshold and desktop reserve are
 unchanged; if the available RAM stays below budget the job rejects.
 The new behavior is covered by mocked lifecycle tests, not yet by
 a complete physical checkpoint run.
+
+
+### Independent lifecycle release-boundary regression (03420df)
+
+The next physical run admitted 8.979 GiB host RAM and 5.087 GiB usable
+VRAM. DiT loading began with 8.578 GiB available versus 8.139 GiB
+required; the unused VAE context no longer materialized VAE weights.
+LM loading and generation succeeded and LM release was recorded.
+The request stopped during the initial model context with an
+outstanding-reference error, before verified diffusion or final audio.
+Sampled request peak RSS was 9.311 GiB, minimum host available RAM
+7.806 GiB, peak process swap 156 KiB, and peak allocated CUDA
+3.551 GiB. These are partial-run metrics, not a successful benchmark.
+
+In ACE's current upstream audio-code helper, local quantizer and
+detokenizer references can outlive the inner model context. The
+component manager now retains only weak references when retiring a
+module, emits release_pending if necessary, and verifies release
+after the native helper returns, before any new component
+materialization, and before successful generation completion.
+Persistent live references still block new loads and produce
+release_blocked evidence with a bounded list of reference names.
+No release event is emitted until all tracked objects are gone.
+This is object lifetime evidence, not a guarantee about aliased
+storage or OS cache pages. CUDA audits are registered before
+streaming forward hooks, so validation observes CUDA weights before
+the streaming hook releases the group. Physical validation remains
+required; no RAM or VRAM thresholds were relaxed.

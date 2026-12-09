@@ -304,10 +304,13 @@ class ComponentLifecycle:
         audit=vae=streamer=None
         succeeded=False
         try:
-            with self.execution(name,obj) as streamer:
-                audit=CudaExecutionAudit(obj,self.settings["device"]) if name=="model" and self.settings.get("verify_cuda") else None
-                vae=VaeCudaAudit(obj,self.settings["device"]) if name=="vae" and self.settings.get("gpu_stage") else None
-                with (audit if audit else nullcontext()), (vae if vae else nullcontext()):
+            # Install the audit before the streamer's forward hooks.
+            # Otherwise a streamed group's final block can already be back
+            # on CPU when the audit observes its CUDA output.
+            audit=CudaExecutionAudit(obj,self.settings["device"]) if name=="model" and self.settings.get("verify_cuda") else None
+            vae=VaeCudaAudit(obj,self.settings["device"]) if name=="vae" and self.settings.get("gpu_stage") else None
+            with (audit if audit else nullcontext()), (vae if vae else nullcontext()):
+                with self.execution(name,obj) as streamer:
                     yield
                     if audit and audit.completed:
                         self.emit("cuda_audit",**audit.result())
