@@ -282,3 +282,43 @@ def test_settled_vram_stops_on_recovery_or_large_shortfall():
     samples=iter([5.45,5.61])
     assert settled_vram(5.606,lambda:next(samples),lambda _:None)==[5.45,5.61]
     assert settled_vram(5.606,lambda:4.9,lambda _:None)==[4.9]
+
+
+def test_cpu_thread_budget_scoped_and_affinity_aware(monkeypatch):
+    import pytest
+    from backends.ace_step import hardware
+
+    class Torch:
+        threads = 12
+        def get_num_threads(self):
+            return self.threads
+        def set_num_threads(self, value):
+            self.threads = value
+
+    torch = Torch()
+    monkeypatch.setattr(hardware, 'available_cpu_threads', lambda: 6)
+    events = []
+    emit = lambda event, **data: events.append((event, data))
+    with hardware.cpu_thread_budget(torch, 0, emit):
+        assert torch.threads == 12
+    assert not events
+    with pytest.raises(RuntimeError, match='generation failed'):
+        with hardware.cpu_thread_budget(torch, 8, emit):
+            assert torch.threads == 6
+            raise RuntimeError('generation failed')
+    assert torch.threads == 12
+    assert events == [('cpu_thread_budget', dict(requested=8,effective=6,
+                                                previous=12,scope='pytorch_intra_op'))]
+    with hardware.cpu_thread_budget(torch, 2, emit):
+        assert torch.threads == 2
+    assert torch.threads == 12
+
+
+def test_cpu_thread_budget_validates_protocol_input():
+    import pytest
+    from backends.ace_step.hardware import validate_cpu_threads
+    for invalid in (-1, 257, True, '4', 2.5, None):
+        with pytest.raises(ValueError):
+            validate_cpu_threads(invalid)
+    assert validate_cpu_threads(0) == 0
+    assert validate_cpu_threads(256) == 256
