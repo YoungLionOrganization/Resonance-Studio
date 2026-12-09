@@ -184,12 +184,21 @@ class BlockStreamer:
     def release_cache(self, *, pressure=True):
         if not self.cached:
             return
-        self.release_group()
+        failure = None
+        try:
+            self.release_group()
+        except Exception as exc:
+            failure = exc
         self.resident, self.cached = self.cached, []
         self.cache_seen.clear()
         if pressure:
             self.cache_evictions += 1
-        self.release_group()
+        try:
+            self.release_group()
+        except Exception as exc:
+            failure = failure or exc
+        if failure is not None:
+            raise failure
 
     def prepare_cache(self):
         # Reserve room for a normal streaming group as well as activations.
@@ -287,18 +296,27 @@ class BlockStreamer:
         for hook in self.hooks:
             hook.remove()
         self.hooks.clear()
+        failure = None
+        def cleanup(action):
+            nonlocal failure
+            try:
+                action()
+            except Exception as exc:
+                failure = failure or exc
         try:
-            self.release_group()
-            self.release_cache(pressure=False)
+            cleanup(self.release_group)
+            cleanup(lambda: self.release_cache(pressure=False))
             # Recover even if upstream unexpectedly moved a non-planned block.
             for block in self.blocks:
                 if any(p.device.type != "cpu" for p in block.parameters()):
-                    block.to("cpu")
-            self.move_static(self.model, "cpu")
-            self.check_residency(())
+                    cleanup(lambda block=block: block.to("cpu"))
+            cleanup(lambda: self.move_static(self.model, "cpu"))
+            cleanup(lambda: self.check_residency(()))
         finally:
             self.active = False
             self.emit(**self.stats())
+        if failure is not None:
+            raise failure
 
 
 def install_streaming(handler, settings, emit):
