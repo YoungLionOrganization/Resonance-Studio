@@ -200,3 +200,29 @@ def test_sequential_admission_retains_separate_phase_guards(tmp_path):
     assert desktop_admission(w,p)==max(staged_ram_required(w,p),lm_load_ram_required(w,p))+p['desktop_ram_reserve_gib']
     no_lm=dict(w,lm_gib=0)
     assert adapt_profile(profile(**s,memory_mode='adaptive',placement_policy='sequential'),no_lm,{'ram_total':16},6,8)['policy_error']
+
+
+def test_lifecycle_automatic_choices_and_isolated_admission(tmp_path):
+    from backends.ace_step.hardware import desktop_admission, placement_candidates
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    w=dict(workload(s,dict(audio_duration=15),True),dit_gib=4.46,lm_gib=3.45,aux_gib=1.42,lifecycle_eligible=True)
+    p=profile(**s,memory_mode='adaptive',placement_policy='stream',lifecycle_policy='auto',stream_checkpoint_backing=True)
+    for free,mode in ((8.531,'unloading_lazy'),(14,'unloading'),(16,'lazy'),(20,'offloading')):
+        m={'ram_total':14.53 if free<10 else 16,'ram_free':free}
+        # Fix the same desktop reserve across the test examples.
+        p['desktop_ram_reserve_mib']=2232
+        result=adapt_profile(p,w,m,5.667,7.5775)
+        assert result['effective_lifecycle']==mode
+        if free==8.531:
+            assert result['sequential']
+            assert 8.13<desktop_admission(w,result)<8.15
+            assert desktop_admission(w,result)<free
+    rich=adapt_profile(dict(p,placement_policy='auto'),w,{'ram_total':32,'ram_free':20},18,24)
+    assert rich['desktop_strategy']=='resident' and rich['effective_lifecycle']=='offloading'
+    assert adapt_profile(p,dict(w,lifecycle_eligible=False),{'ram_total':16,'ram_free':8},6,8)['effective_lifecycle']=='offloading'
+    for mode in ('offloading','unloading','lazy','unloading_lazy'):
+        result=adapt_profile(dict(p,lifecycle_policy=mode),w,{'ram_total':32,'ram_free':24},6,8)
+        assert result['effective_lifecycle']==mode
+    assert adapt_profile(dict(p,lifecycle_policy='lazy'),dict(w,lifecycle_eligible=False),{'ram_total':16},6,8)['policy_error']
+    rows=placement_candidates(dict(p,placement_policy='auto'),w,{'ram_total':14.53,'ram_free':8.531},5.667,7.5775)
+    assert any(row['feasible'] and row['strategy']=='stream' and row['lifecycle']=='unloading_lazy' for row in rows)

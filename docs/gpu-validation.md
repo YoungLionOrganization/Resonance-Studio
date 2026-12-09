@@ -432,3 +432,63 @@ A passing result must include verified LM release, full CUDA
 decoder execution and CUDA VAE decode. Compare stage RSS, swap,
 latency and actual GPU allocation. Failure is evidence for further
 qualification, not grounds to disable admission safeguards.
+
+
+## Independent component lifecycle policies
+
+Engine > Model lifecycle defaults to Automatic in the Adaptive desktop
+profile. It is independent of device placement and LM loading method.
+
+| Policy | Weight lifetime |
+| --- | --- |
+| Offloading | Existing ACE loading and placement; inactive offloaded weights stay on CPU. Resident placement keeps them on GPU. |
+| Unloading | Eager initialization; unload LM at the LM/DiT boundary and release inactive DiT/VAE/text weights, reloading when necessary. |
+| Lazy | Defer DiT/VAE/text weights until accessed; retain loaded components through native offload/streaming for reuse. |
+| Unloading + Lazy | Defer DiT/VAE/text weights, release components after each usage context; with LM-assisted text2music load and release LM before DiT. |
+
+Automatic selects the existing offloading route for resident/hybrid/CPU
+and high RAM headroom. On compatible staged/streaming CUDA text2music
+it uses lazy at moderate headroom, unloading at narrow but sufficient
+eager-load headroom, or unloading + lazy when the eager-load estimate
+does not fit. The new paths are experimental: the planner checks
+independent ACE loader/context hooks and rejects explicit incompatible
+policies. Automatic does not change the selected model or prompt.
+For other tasks the native route remains available. The current
+local ACE revision has not yet been validated with these independent
+component hooks. Models can be accessed outside the expected contexts
+in some upstream versions, so actual lifetime and compatibility must
+be measured. Nested active contexts cannot evict one another.
+
+The isolated DiT/auxiliary admission estimates are checked again before
+each materialization, and the host reserve is retained during execution.
+LM and decoder stages have separate budget checks. The earlier
+8.531 GiB available RAM report rejected at 9.559 GiB. With separate
+lifetimes and the same weights/reserve the initial heuristic threshold
+is about 8.139 GiB, not a measured maximum RSS or success guarantee.
+The scheduler does not count swap as RAM or reduce desktop reserves.
+CUDA available capacity includes only unallocated cached CUDA memory,
+not active PyTorch allocations.
+
+For every component the runtime records deferred/loaded/released
+events. Eviction rejects outstanding references to the module or its
+direct parameter/buffer objects; this does not guarantee every aliased
+tensor storage or OS cache page has been reclaimed. For streaming,
+the existing block mechanism can still return static/streamed weights
+to CPU before release. LM loader defaults remain unchanged; direct
+GPU remains experimental. CUDA audit is attached inside actual
+component use rather than triggering eager loading for diagnostics.
+
+To qualify the low-RAM route explicitly, then automatic:
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing \
+  --placement auto --lifecycle unloading_lazy --lm-loader auto
+```
+
+Use `--lifecycle auto`, `offloading`, `lazy`, or `unloading`
+to compare. The verifier requires actual deferred/released evidence
+for the selected lifecycle, decoder CUDA execution and CUDA VAE.
+No real checkpoint result for the new lifecycles is claimed yet.

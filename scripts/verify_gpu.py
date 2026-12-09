@@ -275,6 +275,8 @@ def run_case(args, model, profile, directory):
         if mode in ('unloading','unloading_lazy'):
             if not any(e.get('component')==component and e.get('state')=='released' for e in lifecycle_events):
                 raise ValueError('Missing release evidence for '+component)
+    if mode in ('unloading','unloading_lazy') and args.lm and not any(e.get('component')=='lm' and e.get('state')=='released' for e in lifecycle_events):
+        raise ValueError('Missing LM release evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,

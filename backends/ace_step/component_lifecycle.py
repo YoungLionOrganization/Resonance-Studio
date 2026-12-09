@@ -163,11 +163,18 @@ class ComponentLifecycle:
             return
         setattr(self.handler,name,self.handles[name])
         ref=weakref.ref(obj)
+        tensor_refs=[]
+        for method in ("parameters","buffers"):
+            tensors=getattr(obj,method,None)
+            if callable(tensors):
+                tensor_refs.extend(weakref.ref(t) for t in tensors())
+        # Drop bound method references too.
+        tensors=None
         del obj
         self.cleanup()
-        # Other upstream references can keep the module alive. Do not report
-        # reclamation or proceed to another load if the module escaped.
-        if ref() is not None:
+        # Detect escaped modules and directly owned tensor objects. This
+        # is not proof of reclaiming every aliased storage/page.
+        if ref() is not None or any(r() is not None for r in tensor_refs):
             raise RuntimeError("Component lifecycle: outstanding reference prevents release of "+name)
         self.emit("component_lifecycle",component=name,state="released",mode=self.mode)
 
