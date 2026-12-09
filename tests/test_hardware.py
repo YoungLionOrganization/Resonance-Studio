@@ -267,3 +267,18 @@ def test_cold_candidates_cannot_bypass_cuda_lm_requirement(tmp_path):
     assert not any(r['feasible'] for r in rows)
     assert 'CUDA LM execution required' in next(r for r in rows if r['strategy']=='hybrid')['reasons']
     assert selected['gpu_stage_lm_over_budget']
+
+
+def test_settled_vram_never_accepts_below_required():
+    from backends.ace_step.hardware import settled_vram
+    samples=iter([5.30,5.47,5.50,5.55,5.58])
+    pauses=[]
+    assert settled_vram(5.606,lambda:next(samples),pauses.append)==[5.30,5.47,5.50,5.55,5.58]
+    assert pauses==[.25]*4
+
+
+def test_settled_vram_stops_on_recovery_or_large_shortfall():
+    from backends.ace_step.hardware import settled_vram
+    samples=iter([5.45,5.61])
+    assert settled_vram(5.606,lambda:next(samples),lambda _:None)==[5.45,5.61]
+    assert settled_vram(5.606,lambda:4.9,lambda _:None)==[4.9]
