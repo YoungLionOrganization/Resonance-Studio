@@ -12,14 +12,14 @@ if __package__:
     from .checkpoint_backing import rebind_checkpoint
     from .system_probe import trim_host_allocator
     from .audio_code_cache import install_batch_code_cache
-    from .audio_codec import decode_selected
+    from .audio_codec import decode_selected, codec_fingerprint, compare_codec_fingerprints
     from .streaming import BlockStreamer, decoder_blocks
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
 else:
     from checkpoint_backing import rebind_checkpoint
     from system_probe import trim_host_allocator
     from audio_code_cache import install_batch_code_cache
-    from audio_codec import decode_selected
+    from audio_codec import decode_selected, codec_fingerprint, compare_codec_fingerprints
     from streaming import BlockStreamer, decoder_blocks
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
 
@@ -162,20 +162,41 @@ class ComponentLifecycle:
                     else:
                         raise RuntimeError("Audio codec: unsupported decode signature")
                     native_result=None
+                    native_fingerprints=[]
+                    split_fingerprints=[]
                     if mode=="verify":
-                        native_result=original(*args,**kwargs)
+                        current_context=self.handler._load_model_context
+                        @contextmanager
+                        def fingerprint_context(component):
+                            with current_context(component):
+                                if component=="model" and not native_fingerprints:
+                                    model=self.handler.model
+                                    native_fingerprints.append(codec_fingerprint(
+                                        model.tokenizer.quantizer,model.detokenizer))
+                                    del model
+                                yield
+                        self.handler._load_model_context=fingerprint_context
+                        try:
+                            native_result=original(*args,**kwargs)
+                        finally:
+                            self.handler._load_model_context=current_context
                         self.verify_releases()
                     if "model" in self.modules or "model" in self.active:
                         raise RuntimeError("Audio codec: full DiT must not be resident")
                     self.verify_releases()
                     result=decode_selected(self.handler,original,self.checkpoint,code,
-                                           self.guard,self.cleanup,self.emit)
+                                           self.guard,self.cleanup,self.emit,
+                                           fingerprint=split_fingerprints.append if mode=="verify" else None)
                     if mode=="verify":
                         import torch
                         if native_result is None or result is None:
                             if native_result is not result:
                                 raise RuntimeError("Audio codec: native/split result mismatch")
                         else:
+                            if len(native_fingerprints)!=1 or len(split_fingerprints)!=1:
+                                raise RuntimeError("Audio codec: missing native/split fingerprint")
+                            evidence=compare_codec_fingerprints(native_fingerprints[0],split_fingerprints[0])
+                            self.emit("audio_codec",mode="verify",state="fingerprints",**evidence)
                             torch.testing.assert_close(result,native_result,rtol=0,atol=0)
                             self.emit("audio_codec",mode="verify",state="parity_pass",exact=True)
                         return native_result
