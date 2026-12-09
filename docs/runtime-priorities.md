@@ -146,6 +146,31 @@ split codec + 1.7B LM, one full DiT materialization in both:
   `gpu-validation` directory. Compare against cache disabled with
   otherwise identical settings. No real cache speed or memory claim yet.
 
+## Physical GPU cache qualification — 2026-12-09
+
+Revision `20dda8dd`, RTX 5060, 15 s Turbo + 1.7B LM, direct GPU LM,
+split codec, unloading_lazy, stream placement, 1024 MiB cache.
+- First run rejected at admission: usable VRAM 4.831 GiB vs required
+  5 GiB for LM. Preserve desktop reserve and admission safeguards.
+- Second run passed; 33.589 s wall, 28.053 s generation, one DiT
+  materialization, 24 blocks / 8 forwards / 192 calls, 15 s 48 kHz
+  stereo WAV. Tiny three-forward GPU cache parity also passed.
+- Cached 8 blocks, 960.29 MiB, 56 hits, no pressure evictions.
+  H2D 17,117,913,088 bytes vs uncached 24,166,465,536;
+  avoided H2D 7,048,552,448 bytes (29.17%).
+- Peak sampled RSS 8.215 GiB, process swap 522.39 MiB, peak CUDA
+  allocation 3.551 GiB, minimum host available 7.468 GiB.
+  Request CPU 37.056 s, physical reads 10,156,040,192 bytes.
+  Device-wide peak 5662 MiB, mean utilization 17.12%.
+  Initial RAM/cache state differs from previous runs; no controlled
+  attribution of swap or disk changes. Cache remains opt-in.
+- Next candidate: incremental host allocator reclaim every 512 MiB
+  of exact checkpoint rebinding; avoid repeated full GC, retain exact
+  weight comparisons and final cleanup. Report before/during/after
+  rebind RSS, swap and host availability. This does not avoid the
+  native initial DiT load or guarantee lower peak RSS. Verify using
+  the same cache configuration and default gpu-validation directory.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
