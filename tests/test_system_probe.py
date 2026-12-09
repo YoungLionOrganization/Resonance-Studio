@@ -48,3 +48,16 @@ def test_portable_io_does_not_claim_physical_disk_bytes(monkeypatch):
     assert result['process_io_accounted_write_bytes']==20
     assert 'process_io_read_bytes' not in result
     assert result['process_cpu_seconds']>=0
+
+
+def test_rss_attribution_uses_proc_status_without_expensive_probe(tmp_path, monkeypatch):
+    status=tmp_path/'status'
+    status.write_text('VmRSS: 900 kB\nVmSwap: 12 kB\nRssAnon: 600 kB\nRssFile: 250 kB\nRssShmem: 50 kB\n')
+    original=probe.proc_bytes
+    monkeypatch.setattr(probe,'proc_bytes',lambda path,keys:
+        original(status,keys) if path=='/proc/self/status' else {})
+    monkeypatch.setattr(probe,'memory_bytes',lambda:{})
+    assert probe.process_memory(detailed=False)=={
+        'process_rss_bytes':900*1024,'process_swap_bytes':12*1024,
+        'process_rss_anon_bytes':600*1024,'process_rss_file_bytes':250*1024,
+        'process_rss_shmem_bytes':50*1024}
