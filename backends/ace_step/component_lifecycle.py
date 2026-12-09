@@ -1,0 +1,268 @@
+"""Independent checkpoint lifetimes for ACE's unquantized component hooks.
+
+The proxy is a readiness handle, not a Tensor or nn.Module. Native loaders
+still construct the actual modules. A real module is installed on the
+handler throughout each component context. Unsupported access fails openly.
+"""
+from contextlib import contextmanager, nullcontext
+from functools import wraps
+from pathlib import Path
+import weakref
+if __package__:
+    from .checkpoint_backing import trim_host_allocator, rebind_checkpoint
+    from .streaming import BlockStreamer, decoder_blocks
+    from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
+else:
+    from checkpoint_backing import trim_host_allocator, rebind_checkpoint
+    from streaming import BlockStreamer, decoder_blocks
+    from cuda_audit import CudaExecutionAudit, VaeCudaAudit
+
+
+LOADERS = {"model":"_load_main_model_from_checkpoint",
+           "vae":"_load_vae_model",
+           "text_encoder":"_load_text_encoder_and_tokenizer"}
+
+
+class ComponentHandle:
+    def __init__(self, owner, name):
+        self.owner, self.name = owner, name
+
+    def __getattr__(self, key):
+        # Configuration is lightweight and needed before actual diffusion.
+        if self.name == "model" and key == "config":
+            return self.owner.handler.config
+        return getattr(self.owner.materialize(self.name), key)
+
+    def __call__(self, *args, **kwargs):
+        return self.owner.materialize(self.name)(*args, **kwargs)
+
+
+class ComponentLifecycle:
+    def __init__(self, handler, mode, settings, checkpoint, guard, emit, *, bootstrap=None, cleanup=None):
+        if mode not in ("unloading","lazy","unloading_lazy"):
+            raise ValueError("Unsupported component lifecycle: "+mode)
+        self.handler, self.mode, self.settings = handler,mode,settings
+        self.checkpoint,self.guard,self.emit=Path(checkpoint),guard,emit
+        self.lazy=mode in ("lazy","unloading_lazy")
+        self.evict_after=mode in ("unloading","unloading_lazy")
+        self.bootstrap=bootstrap or self.bootstrap_native
+        self.cleanup=cleanup or self.cleanup_native
+        self.handles={name:ComponentHandle(self,name) for name in LOADERS}
+        self.reloaders={}
+        self.modules={}
+        self.active=set()
+        self.decoder_forwards=0
+        self.vae_decodes=0
+        self.native_context=getattr(handler,"_load_model_context",None)
+        self.loaders={name:getattr(handler,method,None) for name,method in LOADERS.items()}
+        if not callable(self.native_context) or not callable(getattr(handler,"_recursive_to_device",None)) or not all(map(callable,self.loaders.values())):
+            raise RuntimeError("Component lifecycle unsupported: ACE independent loader/context hooks missing")
+
+    @staticmethod
+    def cleanup_native():
+        import torch
+        trim_host_allocator()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def bootstrap_native(self,name,args,kwargs):
+        """Prepare only metadata/tokenizer/latent, never model weights."""
+        from inspect import signature
+        bound=signature(self.loaders[name]).bind(*args,**kwargs)
+        bound.apply_defaults()
+        opts=bound.arguments
+        h=self.handler
+        if name=="model":
+            import torch
+            from transformers import AutoConfig
+            path=Path(opts["model_checkpoint_path"])
+            h.config=AutoConfig.from_pretrained(str(path),trust_remote_code=True,local_files_only=True)
+            h.config._attn_implementation="eager" if not opts.get("use_flash_attention") else "flash_attention_2"
+            h._sync_alignment_config()
+            h.silence_latent=torch.load(path/"silence_latent.pt",map_location="cpu",weights_only=True).transpose(1,2).to(dtype=h.dtype)
+            return "eager"
+        root=Path(opts["checkpoint_dir"])
+        if name=="text_encoder":
+            from transformers import AutoTokenizer
+            path=root/"Qwen3-Embedding-0.6B"
+            h.text_tokenizer=AutoTokenizer.from_pretrained(str(path),local_files_only=True)
+        else:
+            # This implementation only qualifies the official local VAE.
+            if opts.get("vae_variant") not in (None,"official"):
+                raise RuntimeError("Component lifecycle: custom VAE not qualified")
+            path=root/"vae"
+        if not path.is_dir():
+            raise RuntimeError("Missing component checkpoint: "+str(path))
+        return str(path)
+
+    @contextmanager
+    def initialization(self):
+        h=self.handler
+        def wrap(name,original):
+            @wraps(original)
+            def load(*args,**kwargs):
+                if name in self.reloaders:
+                    raise RuntimeError("Component lifecycle: repeated initialization of "+name)
+                self.reloaders[name]=(original,args,dict(kwargs))
+                if self.lazy:
+                    result=self.bootstrap(name,args,kwargs)
+                    self.emit("component_lifecycle",component=name,state="deferred",mode=self.mode)
+                else:
+                    self.guard(name,"load")
+                    result=original(*args,**kwargs)
+                    obj=getattr(h,name,None)
+                    if obj is None:
+                        raise RuntimeError("Component lifecycle: missing initialized "+name)
+                    self.modules[name]=obj
+                    self.emit("component_lifecycle",component=name,state="loaded",mode=self.mode)
+                setattr(h,name,self.handles[name])
+                return result
+            return load
+        try:
+            for name,method in LOADERS.items():
+                setattr(h,method,wrap(name,self.loaders[name]))
+            yield
+        finally:
+            for name,method in LOADERS.items():
+                setattr(h,method,self.loaders[name])
+
+    def install(self):
+        if set(self.reloaders)!=set(LOADERS):
+            raise RuntimeError("Component lifecycle: incomplete upstream initialization hooks")
+        self.handler._load_model_context=self.context
+
+    def materialize(self,name):
+        if name in self.modules:
+            return self.modules[name]
+        if name not in self.reloaders:
+            raise RuntimeError("Component lifecycle: component not registered: "+name)
+        if self.evict_after:
+            for other in tuple(self.modules):
+                if other!=name and other not in self.active:
+                    self.evict(other)
+        self.guard(name,"load")
+        h=self.handler
+        original,args,kwargs=self.reloaders[name]
+        setattr(h,name,None)
+        try:
+            original(*args,**kwargs)
+            obj=getattr(h,name,None)
+            if obj is None or isinstance(obj,ComponentHandle):
+                raise RuntimeError("Component lifecycle: loader did not produce "+name)
+            self.modules[name]=obj
+            self.emit("component_lifecycle",component=name,state="loaded",mode=self.mode)
+            return obj
+        finally:
+            setattr(h,name,self.handles[name])
+
+    def evict(self,name):
+        if name in self.active:
+            raise RuntimeError("Component lifecycle: cannot evict active "+name)
+        obj=self.modules.pop(name,None)
+        if obj is None:
+            return
+        setattr(self.handler,name,self.handles[name])
+        ref=weakref.ref(obj)
+        del obj
+        self.cleanup()
+        # Other upstream references can keep the module alive. Do not report
+        # reclamation or proceed to another load if the module escaped.
+        if ref() is not None:
+            raise RuntimeError("Component lifecycle: outstanding reference prevents release of "+name)
+        self.emit("component_lifecycle",component=name,state="released",mode=self.mode)
+
+    @contextmanager
+    def execution(self,name,obj):
+        """Native placement or the existing verified decoder block mechanism."""
+        h=self.handler
+        s=self.settings
+        streamer=None
+        if name=="model" and (s.get("streaming") or s.get("backed_whole")):
+            obj.eval().requires_grad_(False)
+            mapped=0
+            if s.get("stream_checkpoint_backing"):
+                _,blocks=decoder_blocks(obj)
+                mapped=rebind_checkpoint(obj,blocks,self.checkpoint)
+                del blocks
+            streamer=BlockStreamer(obj,s["device"],reserve_mib=s.get("stream_reserve_mib",1536),
+                max_blocks=s.get("stream_max_blocks",4),budget_mib=s.get("stream_budget_mib",0),
+                reuse_cpu=bool(mapped),whole=bool(s.get("backed_whole")),
+                emit=lambda **stats:self.emit("streaming",**stats))
+            streamer.checkpoint_backed_bytes=mapped
+            streamer.activate()
+            try:
+                h.silence_latent=h.silence_latent.to(h.device).to(h.dtype)
+                yield streamer
+            finally:
+                streamer.deactivate()
+        elif self.evict_after:
+            # No GPU -> RAM copy of discarded modules.
+            dtype=h._get_vae_dtype() if name=="vae" else h.dtype
+            h._recursive_to_device(obj,h.device,dtype)
+            if name=="model":
+                h.silence_latent=h.silence_latent.to(h.device).to(h.dtype)
+            yield None
+        else:
+            with self.native_context(name):
+                yield None
+
+    @contextmanager
+    def context(self,name):
+        if name not in LOADERS:
+            with self.native_context(name):
+                yield
+            return
+        if name in self.active:
+            yield
+            return
+        if self.evict_after:
+            for other in tuple(self.modules):
+                if other!=name and other not in self.active:
+                    self.evict(other)
+        obj=self.materialize(name)
+        self.guard(name,"execute")
+        self.active.add(name)
+        setattr(self.handler,name,obj)
+        audit=vae=None
+        succeeded=False
+        try:
+            with self.execution(name,obj) as streamer:
+                audit=CudaExecutionAudit(obj,self.settings["device"]) if name=="model" and self.settings.get("verify_cuda") else None
+                vae=VaeCudaAudit(obj,self.settings["device"]) if name=="vae" and self.settings.get("gpu_stage") else None
+                with (audit if audit else nullcontext()), (vae if vae else nullcontext()):
+                    yield
+                    if audit and audit.completed:
+                        self.emit("cuda_audit",**audit.result())
+                        self.decoder_forwards+=audit.completed
+                    if streamer and streamer.completed_forwards:
+                        streamer.require_progress(0)
+                        if not audit:
+                            self.decoder_forwards+=streamer.completed_forwards
+                    if vae and vae.calls:
+                        self.emit("vae_cuda_audit",**vae.result())
+                        self.vae_decodes+=vae.calls
+            succeeded=True
+        finally:
+            # Audit and streaming objects retain modules; drop before release.
+            audit=vae=streamer=None
+            setattr(self.handler,name,self.handles[name])
+            self.active.remove(name)
+            del obj
+            if self.evict_after and succeeded:
+                self.evict(name)
+
+    def require_generation(self,before):
+        if self.settings.get("verify_cuda") and self.decoder_forwards<=before[0]:
+            raise RuntimeError("Component lifecycle: no verified CUDA decoder forward")
+        if self.settings.get("gpu_stage") and self.vae_decodes<=before[1]:
+            raise RuntimeError("Component lifecycle: no verified CUDA VAE decoding")
+
+    def close(self):
+        self.handler._load_model_context=self.native_context
+        self.modules.clear()
+        for name in LOADERS:
+            setattr(self.handler,name,None)
+        self.reloaders.clear()
+        self.handles.clear()
+        self.loaders.clear()
+        self.cleanup()
