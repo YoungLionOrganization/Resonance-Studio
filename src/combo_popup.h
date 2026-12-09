@@ -68,18 +68,16 @@ protected:
                 setHovered({});
             }
         }
-        return QItemDelegate::eventFilter(object,event);
+        return false;
     }
 
 private:
     void setHovered(const QModelIndex &index)
     {
         if (hovered == index) return;
-        const auto old = QModelIndex(hovered);
         hovered = index;
         // The native selection may have changed while moving the pointer;
         // repaint the whole small popup to avoid a stale second highlight.
-        Q_UNUSED(old);
         popup->viewport()->update();
     }
 
