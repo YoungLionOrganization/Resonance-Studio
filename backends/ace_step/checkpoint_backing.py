@@ -69,7 +69,7 @@ def rebind_checkpoint(model, blocks, folder, *, reclaim_mib=512, emit=None):
                     # Release freed native heap pages incrementally instead of
                     # retaining allocator slack until every shard is remapped.
                     if total-reclaimed_at >= interval:
-                        trim_host_allocator()
+                        trim_host_allocator(collect=False)
                         reclaimed_at = total
                         report('reclaim')
     selected.clear()
