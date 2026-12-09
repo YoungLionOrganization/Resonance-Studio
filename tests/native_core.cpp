@@ -62,6 +62,9 @@ int main(int argc, char **argv)
     CHECK(system.ramTotalMiB > 0);
     CHECK(system.ramAvailableMiB >= 0 && system.ramAvailableMiB <= system.ramTotalMiB);
 #endif
+    HardwareSample meminfo;
+    HardwareMonitor::parseLinuxMeminfo("MemTotal:       16318412 kB\nMemFree: 1 kB\nMemAvailable:    8159206 kB\nSwapFree: 2048 kB\nBogus: x kB\n", meminfo);
+    CHECK(meminfo.ramTotalMiB == 15935 && meminfo.ramAvailableMiB == 7967 && meminfo.swapAvailableMiB == 2);
     HardwareSample sample;
     CHECK(HardwareMonitor::parseNvidia("RTX 5060, 78, 2345, 8151\n", sample));
     CHECK(sample.gpuUtilization == 78 && sample.vramUsedMiB == 2345 && sample.vramTotalMiB == 8151);

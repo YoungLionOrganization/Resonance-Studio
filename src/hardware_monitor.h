@@ -15,6 +15,7 @@ public:
     ~HardwareMonitor() override;
     void start();
     static HardwareSample readSystem();
+    static void parseLinuxMeminfo(const QByteArray &meminfo, HardwareSample &sample);
     static bool parseNvidia(const QByteArray &output, HardwareSample &sample);
 private:
     void poll();

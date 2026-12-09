@@ -41,19 +41,10 @@ HardwareSample HardwareMonitor::readSystem()
 {
     HardwareSample result;
 #ifdef Q_OS_LINUX
+    // procfs reports a zero file size, so QFile::atEnd() is true before the
+    // first read. Read until the kernel signals EOF instead.
     QFile file("/proc/meminfo");
-    if (file.open(QIODevice::ReadOnly)) {
-        while (!file.atEnd()) {
-            const auto parts = file.readLine().simplified().split(' ');
-            if (parts.size() < 2) continue;
-            bool ok = false;
-            const auto value = parts[1].toLongLong(&ok);
-            if (!ok) continue;
-            if (parts[0] == "MemTotal:") result.ramTotalMiB = value / 1024;
-            else if (parts[0] == "MemAvailable:") result.ramAvailableMiB = value / 1024;
-            else if (parts[0] == "SwapFree:") result.swapAvailableMiB = value / 1024;
-        }
-    }
+    if (file.open(QIODevice::ReadOnly)) parseLinuxMeminfo(file.readAll(), result);
 #elif defined(Q_OS_WIN)
     MEMORYSTATUSEX state{};
     state.dwLength = sizeof(state);
@@ -81,6 +72,19 @@ HardwareSample HardwareMonitor::readSystem()
     mach_port_deallocate(mach_task_self(), host);
 #endif
     return result;
+}
+void HardwareMonitor::parseLinuxMeminfo(const QByteArray &meminfo, HardwareSample &sample)
+{
+    for (const auto &line : meminfo.split('\n')) {
+        const auto parts = line.simplified().split(' ');
+        if (parts.size() < 2) continue;
+        bool ok = false;
+        const auto value = parts[1].toLongLong(&ok);
+        if (!ok || value < 0) continue;
+        if (parts[0] == "MemTotal:") sample.ramTotalMiB = value / 1024;
+        else if (parts[0] == "MemAvailable:") sample.ramAvailableMiB = value / 1024;
+        else if (parts[0] == "SwapFree:") sample.swapAvailableMiB = value / 1024;
+    }
 }
 bool HardwareMonitor::parseNvidia(const QByteArray &output, HardwareSample &sample)
 {
