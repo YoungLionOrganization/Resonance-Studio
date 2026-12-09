@@ -206,11 +206,12 @@ class Runtime:
         if available is None or available<required:
             raise RuntimeError(f'Component {name} {phase}: {available} GiB RAM available, {required:.3f} GiB required')
         if phase=='execute':
-            free,_=self.hardware(settings)
-            usable=free-settings.get('desktop_vram_reserve_gib',0)
+            reserve_gpu=settings.get('desktop_vram_reserve_gib',0)
             required_gpu=(2.5 if settings.get('streaming') else dit_cuda_budget(work)) if name=='model' else 2*size+.75
+            samples=settled_vram(required_gpu+reserve_gpu,lambda:self.hardware(settings)[0],time.sleep)
+            usable=samples[-1]-reserve_gpu
             self.emit('memory_plan',stage='component:'+name+':vram',usable_vram_gib=round(usable,3),
-                      required_vram_gib=round(required_gpu,3))
+                      required_vram_gib=round(required_gpu,3),vram_admission_samples_gib=samples)
             if usable<required_gpu:
                 raise RuntimeError(f'CUDA out of memory: {name} requires {required_gpu:.3f} GiB usable VRAM, has {usable:.3f}')
 
@@ -563,10 +564,11 @@ class Runtime:
             if available is None or available < required:
                 raise RuntimeError(f'Sequential {stage}: {available} GiB RAM available, {required:.3f} GiB required')
         def require_vram(required, stage):
-            free, _ = self.hardware(settings)
-            usable = free-settings['desktop_vram_reserve_gib']
+            reserve_gpu=settings['desktop_vram_reserve_gib']
+            samples=settled_vram(required+reserve_gpu,lambda:self.hardware(settings)[0],time.sleep)
+            usable=samples[-1]-reserve_gpu
             self.emit('memory_plan', stage=stage, usable_vram_gib=round(usable,3),
-                      required_vram_gib=round(required,3))
+                      required_vram_gib=round(required,3),vram_admission_samples_gib=samples)
             if usable < required:
                 raise RuntimeError(f'Sequential {stage}: {usable:.3f} GiB VRAM available, {required:.3f} GiB required')
         self.unload()
