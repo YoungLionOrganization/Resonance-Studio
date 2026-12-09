@@ -65,6 +65,15 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   performance benchmark. Native remains default; do not run split-only
   qualification until exact parity passes on the same revision.
 
+- Follow-up physical verification at `bcfc21e0`: 37/38 fingerprints
+  matched, native and split attention both SDPA. The only mismatch was
+  `quantizer:buffer:layers.0.implicit_codebook` (64000 x 6, BF16).
+  Output differed in 13,343/24,000 elements; max absolute error 0.046875.
+  The FSQ constructor now uses the native inference dtype with an
+  exception-safe scoped default-dtype override, rather than constructing
+  the derived codebook in FP32 and casting afterwards. This is a
+  targeted candidate fix; require a new physical exact parity run.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
