@@ -83,6 +83,21 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   complete forwards and 24,166,465,536 H2D streamed bytes.
   Next qualify split-only with exactly one full DiT materialization.
   Do not treat verify-mode timing as a controlled performance benchmark.
+- Physical split-only run at `9aabe7d6`, same ACE revision and RTX 5060:
+  passed, exactly one full DiT materialization, one codec release and one
+  cache miss/hit (48,000 bytes each). Valid 15 s stereo 48 kHz WAV;
+  wall 36.447 s, generation 30.496 s, peak sampled RSS 8.194 GiB,
+  peak sampled swap 0.721 GiB, peak CUDA allocation 3.554 GiB.
+  All 24 decoder blocks, eight forwards, 192 calls, six VAE decode calls;
+  H2D 24,166,465,536 bytes (22.51 GiB), unchanged from verify and baseline.
+  Device-wide mean GPU utilization 15.28%, maximum 90%.
+  LM load stage 15.028 s and LM generation 2.535 s; model context
+  5.385 s, CUDA decoder audit 3.990 s. These are separate measured
+  stages, not additive across nested timings.
+  Compared to the earlier 41.867 s reference the observed wall time
+  is 12.95% lower, but this is not a controlled comparison.
+  The single-materialization milestone is qualified for this configuration;
+  native remains the default pending broader qualification.
 - Keep all physical verification outputs in the default `gpu-validation`
   directory; each run creates a unique timestamp/UUID subdirectory.
 
@@ -97,7 +112,8 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   parity on the installed ACE revision, cache-hit evidence, one full DiT
   materialization, actual latency and memory improvements before defaulting
   to split. Exact parity and cache hit now verified for the reported runtime;
-  split-only materialization and controlled benchmarks remain pending.
+  split-only materialization is now verified for this configuration.
+  Broader qualification and controlled benchmarks remain pending.
   The native route remains the default.
 - [ ] P0: Reproducible benchmark matrix, including 15/60/180 s, repeated
   jobs, cold/warm cache, different memory pressures, automatic and explicit
@@ -120,7 +136,7 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
 
 ## Reminder for conversation endings
 
-Report remaining: unnecessary DiT reloads, GPU transfer/cache, measured
+Report remaining: broader codec qualification, GPU transfer/cache, measured
 scheduler, direct GPU lazy loading, portability/adapter qualification,
 and full benchmark/quality validation. Keep it short and mark new
 measurements or completions only when verified.
