@@ -12,7 +12,7 @@ import time
 
 if __package__:
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
-    from .checkpoint_backing import trim_host_allocator
+    from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
@@ -21,7 +21,7 @@ if __package__:
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
-    from checkpoint_backing import trim_host_allocator
+    from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace

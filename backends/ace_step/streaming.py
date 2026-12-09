@@ -7,9 +7,11 @@ from contextlib import contextmanager
 import inspect
 from collections import Counter
 if __package__:
-    from .checkpoint_backing import FrozenBlockBacking, rebind_checkpoint, trim_host_allocator
+    from .checkpoint_backing import FrozenBlockBacking, rebind_checkpoint
+    from .system_probe import trim_host_allocator
 else:
-    from checkpoint_backing import FrozenBlockBacking, rebind_checkpoint, trim_host_allocator
+    from checkpoint_backing import FrozenBlockBacking, rebind_checkpoint
+    from system_probe import trim_host_allocator
 
 MIB = 1024**2
 

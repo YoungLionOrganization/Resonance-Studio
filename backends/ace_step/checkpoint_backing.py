@@ -7,16 +7,10 @@ from pathlib import Path
 import json
 import gc
 
-
-def trim_host_allocator():
-    gc.collect()
-    try:
-        import ctypes
-        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
-        if trim is not None:
-            trim(0)
-    except (OSError, AttributeError):
-        pass
+if __package__:
+    from .system_probe import trim_host_allocator
+else:
+    from system_probe import trim_host_allocator
 
 
 def slots(block):

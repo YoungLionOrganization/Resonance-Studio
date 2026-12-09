@@ -17,3 +17,14 @@ def test_portable_memory_is_shared_by_admission_and_telemetry(monkeypatch):
     sample=snapshot('cpu')
     assert sample['host_available_bytes']==8*probe.GIB
     assert system_memory()['swap_free'] is None
+
+
+def test_allocator_trim_is_glibc_only(monkeypatch):
+    import ctypes
+    def unsupported(name):
+        raise TypeError('CDLL(None) is unsupported on Windows')
+    monkeypatch.setattr(ctypes, 'CDLL', unsupported)
+    monkeypatch.setattr(probe.sys, 'platform', 'win32')
+    probe.trim_host_allocator()
+    monkeypatch.setattr(probe.sys, 'platform', 'linux')
+    probe.trim_host_allocator()

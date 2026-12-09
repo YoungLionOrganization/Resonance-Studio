@@ -9,11 +9,13 @@ from functools import wraps
 from pathlib import Path
 import weakref
 if __package__:
-    from .checkpoint_backing import trim_host_allocator, rebind_checkpoint
+    from .checkpoint_backing import rebind_checkpoint
+    from .system_probe import trim_host_allocator
     from .streaming import BlockStreamer, decoder_blocks
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
 else:
-    from checkpoint_backing import trim_host_allocator, rebind_checkpoint
+    from checkpoint_backing import rebind_checkpoint
+    from system_probe import trim_host_allocator
     from streaming import BlockStreamer, decoder_blocks
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
 

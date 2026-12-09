@@ -3,8 +3,10 @@
 Unknown values remain absent. Swap/commit capacity is never usable RAM.
 Linux uses procfs; optional psutil supplies portable measurements elsewhere.
 """
+import gc
 import os
 import platform
+import sys
 from pathlib import Path
 
 GIB = 1024**3
@@ -105,3 +107,20 @@ def process_memory():
     if available is not None:
         result['host_available_bytes'] = available
     return result
+
+
+def trim_host_allocator():
+    """Return freed heap pages to the OS where the C library supports it.
+
+    malloc_trim is a glibc extension; other platforms only run the collector.
+    """
+    gc.collect()
+    if not sys.platform.startswith('linux'):
+        return
+    try:
+        import ctypes
+        trim = getattr(ctypes.CDLL(None), 'malloc_trim', None)
+        if trim is not None:
+            trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
