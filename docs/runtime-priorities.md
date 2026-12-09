@@ -49,6 +49,22 @@ all tasks, long audio, repeated generation, other GPUs or desktop responsiveness
   tensor loading and exact native parity verification. No physical
   parity or single full DiT materialization verified yet.
 
+## Physical codec qualification — 2026-12-09
+
+Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
+- One run was rejected before loading: available host RAM 8.131 GiB,
+  required 8.139 GiB. Retain admission thresholds.
+- A separate verify run admitted streaming and completed selective codec
+  load/decode/release (32 tensors, 210,076,812 checkpoint bytes, no
+  decoder materialization in the selective path). Exact parity failed:
+  10,290 / 24,000 elements differed, max absolute difference 0.037109375.
+  No diffusion/audio result or cache hit was verified.
+- Verification now records native/split attention implementation and
+  per-tensor fingerprints including nonpersistent buffers before exact
+  output comparison. This is diagnostic only, not an inference fix or
+  performance benchmark. Native remains default; do not run split-only
+  qualification until exact parity passes on the same revision.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
