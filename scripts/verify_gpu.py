@@ -234,6 +234,7 @@ def run_case(args, model, profile, directory):
                   lm_loader_policy=args.lm_loader or ("bf16_host" if args.low_memory_lm else "auto" if profile == "adaptive" else "standard"),
                   placement_policy=args.placement,
                   lifecycle_policy=args.lifecycle,
+                  audio_codec=args.audio_codec,
                   desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
                   desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
@@ -277,10 +278,15 @@ def run_case(args, model, profile, directory):
                 raise ValueError('Missing release evidence for '+component)
     if mode in ('unloading','unloading_lazy') and args.lm and not any(e.get('component')=='lm' and e.get('state')=='released' for e in lifecycle_events):
         raise ValueError('Missing LM release evidence')
+    codec_events=report_events(directory,'audio_codec')
+    if args.audio_codec!='native' and not any(e.get('mode')=='split' and e.get('state')=='released' for e in codec_events):
+        raise ValueError('No selective codec release evidence')
+    if args.audio_codec=='verify' and not any(e.get('state')=='parity_pass' and e.get('exact') for e in codec_events):
+        raise ValueError('No exact native codec parity evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
-                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device, checkpoint_backing=False):
@@ -308,6 +314,7 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--audio-codec", choices=("native","verify","split"), default="native", help="Experimental selective codec; verify exact native parity first")
     parser.add_argument("--lifecycle", choices=("auto","offloading","unloading","lazy","unloading_lazy"), default="auto", help="Independent component lifecycle for adaptive mode")
     parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid","sequential"), default="auto", help="Placement policy for adaptive mode")
     parser.add_argument("--lm-loader", choices=("auto","standard","bf16_host","direct_gpu"), default=None)
@@ -357,7 +364,7 @@ def main():
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
                     case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)

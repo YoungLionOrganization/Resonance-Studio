@@ -12,12 +12,14 @@ if __package__:
     from .checkpoint_backing import rebind_checkpoint
     from .system_probe import trim_host_allocator
     from .audio_code_cache import install_batch_code_cache
+    from .audio_codec import decode_selected
     from .streaming import BlockStreamer, decoder_blocks
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
 else:
     from checkpoint_backing import rebind_checkpoint
     from system_probe import trim_host_allocator
     from audio_code_cache import install_batch_code_cache
+    from audio_codec import decode_selected
     from streaming import BlockStreamer, decoder_blocks
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
 
@@ -146,8 +148,37 @@ class ComponentLifecycle:
                 self.boundaries[name]=original
                 @wraps(original)
                 def decode_codes(*args,**kwargs):
-                    result=original(*args,**kwargs)
+                    mode=self.settings.get("audio_codec","native")
+                    if mode=="native":
+                        result=original(*args,**kwargs)
+                        self.verify_releases()
+                        return result
+                    if mode not in ("split","verify") or self.mode!="unloading_lazy" or self.settings.get("flash"):
+                        raise RuntimeError("Audio codec: unsupported split configuration")
+                    if len(args)==1 and not kwargs:
+                        code=args[0]
+                    elif not args and set(kwargs)=={"code_str"}:
+                        code=kwargs["code_str"]
+                    else:
+                        raise RuntimeError("Audio codec: unsupported decode signature")
+                    native_result=None
+                    if mode=="verify":
+                        native_result=original(*args,**kwargs)
+                        self.verify_releases()
+                    if "model" in self.modules or "model" in self.active:
+                        raise RuntimeError("Audio codec: full DiT must not be resident")
                     self.verify_releases()
+                    result=decode_selected(self.handler,original,self.checkpoint,code,
+                                           self.guard,self.cleanup,self.emit)
+                    if mode=="verify":
+                        import torch
+                        if native_result is None or result is None:
+                            if native_result is not result:
+                                raise RuntimeError("Audio codec: native/split result mismatch")
+                        else:
+                            torch.testing.assert_close(result,native_result,rtol=0,atol=0)
+                            self.emit("audio_codec",mode="verify",state="parity_pass",exact=True)
+                        return native_result
                     return result
                 setattr(self.handler,name,decode_codes)
                 prepare=getattr(self.handler,"_prepare_batch",None)

@@ -191,13 +191,14 @@ class Runtime:
         return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), bool(settings.get('verify_cuda')) if settings.get('effective_lifecycle','offloading')!='offloading' else False, (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), settings.get('audio_codec','native'), bool(settings.get('verify_cuda')) if settings.get('effective_lifecycle','offloading')!='offloading' else False, (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
 
-    def component_guard(self, settings, work, name, phase):
+    def component_guard(self, settings, work, name, phase, size=None):
         root=Path(settings['repo']).expanduser()/'checkpoints'
-        size=work['dit_gib'] if name=='model' else weight_gib(root,'vae' if name=='vae' else 'Qwen3-Embedding-0.6B') or work['aux_gib']
+        if size is None:
+            size=work['dit_gib'] if name=='model' else weight_gib(root,'vae' if name=='vae' else 'Qwen3-Embedding-0.6B') or work['aux_gib']
         reserve=settings.get('desktop_ram_reserve_gib',2)
-        required=reserve+(size+1.5 if name=='model' else 2*size+1.5) if phase=='load' else reserve
+        required=reserve+(size+1.5 if name=='model' else 4*size+1.5 if name=='audio_codec' else 2*size+1.5) if phase=='load' else reserve
         samples=settled_ram(required,ram_available,trim_host_allocator,time.sleep)
         available=samples[-1]
         self.emit('memory_plan',stage='component:'+name+':'+phase,available_ram_gib=available,
@@ -250,7 +251,7 @@ class Runtime:
                 if mode!='offloading':
                     work=settings.get('component_workload') or workload(settings,{'model':model},settings['init_llm'])
                     self.lifecycle=ComponentLifecycle(self.dit,mode,settings,checkpoints/model,
-                        lambda name,phase:self.component_guard(settings,work,name,phase),self.emit)
+                        lambda name,phase,size=None:self.component_guard(settings,work,name,phase,size),self.emit)
                 with stage('load:dit_and_aux'), (self.lifecycle.initialization() if self.lifecycle else nullcontext()):
                     init_checked(supported_call(self.dit.initialize_service, opts, self.warn, ('project_root', 'config_path', 'device')), 'DiT')
                 if self.lifecycle:
@@ -460,6 +461,10 @@ class Runtime:
                       streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
                       vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
                       dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)
+            if settings.get('audio_codec','native') not in ('native','split','verify'):
+                raise RuntimeError('Unknown audio codec mode')
+            if settings.get('audio_codec','native')!='native' and (profile.get('effective_lifecycle')!='unloading_lazy' or op!='generate' or work['model']!='acestep-v15-turbo'):
+                raise RuntimeError('Split audio codec requires Turbo unloading_lazy generation')
             if profile.get('desktop_policy') and rejection:
                 raise RuntimeError('Adaptive admission rejected: '+rejection)
             if profile.get('policy_error'):
