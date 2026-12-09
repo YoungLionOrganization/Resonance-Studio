@@ -78,7 +78,67 @@ def dit_cuda_budget(work):
     return work['dit_gib'] + 1.0 + min(max(duration, 0), 600)/300 + extra
 
 
+def desktop_reserves(profile, memory, total):
+    """Reserve memory for other applications; swap is never an admission budget."""
+    ram_total = memory.get('ram_total') or 16
+    ram = profile.get('desktop_ram_reserve_mib', 0) / 1024
+    vram = profile.get('desktop_vram_reserve_mib', 0) / 1024
+    return (max(1.0, ram) if ram else min(8.0, max(2.0, ram_total * .15)),
+            max(.25, vram) if vram else min(2.0, max(.5, total * .08)))
+
+
+def desktop_profile(profile, work, memory, free, total, stage):
+    p = dict(profile, vae_chunk=256, serial=True, backend='pt', quantization=None)
+    ram_reserve, vram_reserve = desktop_reserves(p, memory, total)
+    usable = max(0, free-vram_reserve)
+    p.update(desktop_ram_reserve_gib=ram_reserve, desktop_vram_reserve_gib=vram_reserve,
+             desktop_usable_vram_gib=usable, desktop_policy=True)
+    if not p['device'].startswith('cuda'):
+        # CPU is a deliberate device selection, not a surprise GPU fallback.
+        p.update(offload=False, offload_dit=False, streaming=False, lm_cpu=True, vae_cpu=True,
+                 desktop_strategy='cpu', gpu_stage=False)
+        return p
+    combined = dit_cuda_budget(work) + work['aux_gib'] + (
+        lm_cuda_budget(work) if work['lm_gib'] else 0)
+    resident = stage == 'initial' and usable >= combined
+    p.update(offload=not resident, offload_dit=not resident,
+             lm_cpu=False, vae_cpu=False, gpu_stage=True,
+             desktop_strategy='resident' if resident else 'staged',
+             streaming=False, backed_whole=False)
+    if not resident:
+        stream = work['need_dit'] and (usable < dit_cuda_budget(work)
+                    or stage in ('gpu_stage_stream','gpu_stage_single'))
+        p.update(streaming=stream, desktop_strategy='stream' if stream else 'staged',
+                 backed_whole=bool(work['need_dit'] and not stream and p.get('stream_checkpoint_backing')))
+        # Respect desktop VRAM reserve even in the live block allocator.
+        p['stream_reserve_mib'] = max(256, int(p.get('stream_reserve_mib',1536))) + int(vram_reserve*1024)
+        if stage == 'gpu_stage_single':
+            p['stream_max_blocks'] = 1
+        if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single'):
+            p['vae_chunk'] = 128
+    p['stream_checkpoint_backing'] = bool(not resident and work['need_dit'] and p.get('stream_checkpoint_backing'))
+    p['gpu_stage_lm_over_budget'] = bool(work['lm_gib'] and usable < lm_cuda_budget(work))
+    return p
+
+
+def desktop_admission(work, profile, cache_hit=False):
+    reserve = profile['desktop_ram_reserve_gib']
+    if cache_hit:
+        return warm_ram_required(work) + reserve
+    if profile['desktop_strategy'] == 'cpu':
+        # Conservatively allow FP32 copies for CPU models.
+        return 2*(work['dit_gib']+work['lm_gib']+work['aux_gib']) + 1.5 + reserve
+    if profile['desktop_strategy'] == 'resident':
+        # Cold load can still require host staging, even for resident CUDA.
+        return max(work['dit_gib'], work['lm_gib'], work['aux_gib']) + 1.5 + reserve
+    if profile.get('stream_checkpoint_backing'):
+        return staged_ram_required(work, profile) + reserve
+    return ram_required(work, profile) + reserve
+
+
 def adapt_profile(profile, work, memory, free, total, stage='initial'):
+    if profile.get('memory_mode') == 'adaptive':
+        return desktop_profile(profile, work, memory, free, total, stage)
     """Estimate headroom, not a promise of fit. Respect manual first attempt."""
     p = dict(profile, vae_chunk=None)
     if not p['device'].startswith('cuda') or (p.get('memory_mode') == 'manual' and stage == 'initial'):

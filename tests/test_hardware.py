@@ -105,3 +105,32 @@ def test_gpu_stage_prioritizes_full_dit_and_cuda_vae(tmp_path):
     assert not smaller['vae_cpu'] and not smaller['lm_cpu']
     rejected=adapt_profile(p,w,{},4,7.58)
     assert rejected['gpu_stage_lm_over_budget']
+
+
+def test_adaptive_desktop_placement_and_reserves(tmp_path):
+    from backends.ace_step.hardware import desktop_admission
+    w=workload(dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B'),dict(audio_duration=15),True)
+    p=profile(memory_mode='adaptive',stream_checkpoint_backing=True)
+    memory={'ram_total':16,'ram_free':10}
+    big=adapt_profile(p,w,memory,18,24)
+    assert big['desktop_strategy']=='resident' and not big['offload'] and not big['lm_cpu']
+    staged=adapt_profile(p,w,memory,6.8,8)
+    assert staged['desktop_strategy']=='staged' and staged['backed_whole']
+    assert not staged['vae_cpu'] and not staged['lm_cpu']
+    assert staged['desktop_ram_reserve_gib']==2.4
+    assert desktop_admission(w,staged)>7.4
+    limited=adapt_profile(p,w,memory,5.6,8)
+    assert limited['streaming'] and limited['desktop_strategy']=='stream'
+    assert limited['stream_reserve_mib']>1536
+    assert not limited['lm_cpu']
+    busy=adapt_profile(p,w,memory,3,8)
+    assert busy['gpu_stage_lm_over_budget']
+    assert desktop_admission(w,staged,True)<desktop_admission(w,staged)
+    cpu=adapt_profile(dict(p,device='cpu'),w,memory,0,0)
+    assert cpu['desktop_strategy']=='cpu' and desktop_admission(w,cpu)>16
+
+def test_adaptive_manual_desktop_reserve(tmp_path):
+    w=workload(dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-0.6B'),dict(audio_duration=15),False)
+    p=adapt_profile(profile(memory_mode='adaptive',desktop_ram_reserve_mib=4096,desktop_vram_reserve_mib=1024),w,{'ram_total':32},6,8)
+    assert p['desktop_ram_reserve_gib']==4 and p['desktop_usable_vram_gib']==5
+    assert p['streaming']
