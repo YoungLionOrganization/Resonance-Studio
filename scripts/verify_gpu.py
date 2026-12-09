@@ -227,9 +227,11 @@ def run_case(args, model, profile, directory):
     engine = dict(repo=str(args.ace_repo), config=model, lm=args.lm or "acestep-5Hz-lm-0.6B",
                   device=args.device, backend="pt", init_llm=bool(args.lm), offload=True,
                   offload_dit=True, flash=False, memory_mode=profile,
-                  quantization="off" if profile in ("stream","gpu_stage") else args.quantization,
+                  quantization="off" if profile in ("stream","gpu_stage","adaptive") else args.quantization,
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
                   stream_checkpoint_backing=args.checkpoint_backing,
+                  desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
+                  desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
     job = dict(op="generate", id=uuid.uuid4().hex, output=str(directory),
                params=raw, project=dict(instrumental=True), engine=engine)
@@ -248,7 +250,7 @@ def run_case(args, model, profile, directory):
     if args.checkpoint_backing and profile in ('stream','gpu_stage') and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
         raise ValueError('No checkpoint-backed streaming evidence')
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
-    if profile == 'gpu_stage' and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
+    if profile in ('gpu_stage','adaptive') and (not vae_audits or any(not e['device'].startswith('cuda:') or e['decode_calls'] < 1 for e in vae_audits)):
         raise ValueError('No successful CUDA VAE decode evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
@@ -275,12 +277,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ace-repo", type=Path, required=True)
     parser.add_argument("--models", nargs="+", help="Explicit DiT checkpoint names; default discovers all installed DiT directories")
-    parser.add_argument("--profiles", nargs="+", choices=("auto", "safe", "gpu", "stream", "gpu_stage"), default=["auto", "stream"])
+    parser.add_argument("--profiles", nargs="+", choices=("auto", "safe", "gpu", "stream", "gpu_stage", "adaptive"), default=["auto", "stream"])
     parser.add_argument("--lm", help="Optional 5Hz LM checkpoint; default direct DiT")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)
+    parser.add_argument("--desktop-vram-reserve-mib", type=int, default=0)
     parser.add_argument("--max-blocks", type=int, default=4)
     parser.add_argument("--checkpoint-backing", action="store_true", help="Experimental exact checkpoint-backed decoder streaming")
     parser.add_argument("--reserve-mib", type=int, default=1536)

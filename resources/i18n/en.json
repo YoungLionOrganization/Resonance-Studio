@@ -207,5 +207,11 @@
   "Checkpoint-backed streaming": "Checkpoint-backed streaming",
   "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.",
   "GPU priority (stage-wise)": "GPU priority (stage-wise)",
-  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE."
+  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.",
+  "Adaptive desktop": "Adaptive desktop",
+  "Desktop RAM reserve": "Desktop RAM reserve",
+  "Desktop VRAM reserve": "Desktop VRAM reserve",
+  "Release idle cache after": "Release idle cache after",
+  "Idle model cache released to protect desktop resources.": "Idle model cache released to protect desktop resources.",
+  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback."
 }

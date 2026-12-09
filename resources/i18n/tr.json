@@ -207,5 +207,11 @@
   "Checkpoint-backed streaming": "Checkpoint destekli streaming",
   "Experimental: reuse exact checkpoint weights and check RAM before loading the LM.": "Deneysel: özgün checkpoint ağırlıklarını yeniden kullan ve LM yüklemeden önce RAM'i kontrol et.",
   "GPU priority (stage-wise)": "GPU öncelikli (aşamalı)",
-  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU önceliği mümkünse tüm bileşeni CUDA'da çalıştırır; gerektiğinde blok streaming kullanır. VAE GPU'da çalışır."
+  "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE.": "GPU önceliği mümkünse tüm bileşeni CUDA'da çalıştırır; gerektiğinde blok streaming kullanır. VAE GPU'da çalışır.",
+  "Adaptive desktop": "Uyarlanabilir masaüstü",
+  "Desktop RAM reserve": "Masaüstü RAM rezervi",
+  "Desktop VRAM reserve": "Masaüstü VRAM rezervi",
+  "Release idle cache after": "Boştaki modeli boşaltma süresi",
+  "Idle model cache released to protect desktop resources.": "Masaüstü kaynaklarını korumak için boştaki model belleği boşaltıldı.",
+  "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback.": "Uyarlanabilir masaüstü sistem belleği ayırır, CUDA'yı tercih eder ve boştaki modelleri boşaltır. Kapasite yetersizse zorunlu CPU fallback yerine üretim durur."
 }

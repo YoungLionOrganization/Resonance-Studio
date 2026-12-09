@@ -108,7 +108,9 @@ private:
     QLabel *summaryLabel{}, *hardwareLabel{};
     QComboBox *inputMode{};
     QTabWidget *advancedTabs{};
-    int pressureSamples = 0;
+    int pressureSamples = 0, idlePressureSamples = 0;
+    qint64 idleSinceMs = 0;
+    bool idleAdaptive = false;
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};

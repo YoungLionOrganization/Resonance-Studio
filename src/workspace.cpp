@@ -166,8 +166,23 @@ void Workspace::setupHardwareMonitor()
             fields << QString("RAM %1/%2 MiB").arg(s.ramTotalMiB-s.ramAvailableMiB).arg(s.ramTotalMiB);
         hardwareLabel->setText(fields.join("  |  "));
         hardwareLabel->setToolTip(s.gpuName);
-        const bool critical = s.ramAvailableMiB >= 0 && s.ramAvailableMiB < 768 &&
-            s.swapAvailableMiB >= 0 && s.swapAvailableMiB < 1024;
+        const auto engine=active.value("engine").toObject();
+        const bool adaptive=engine.value("memory_mode").toString()=="adaptive";
+        const auto configured=adaptive?engine.value("desktop_ram_reserve_mib").toInt():settings.value("desktop-ram-reserve",0).toInt();
+        const auto reserve=configured>0?qMax<qint64>(1024,configured):qBound<qint64>(2048,s.ramTotalMiB*15/100,8192);
+        const auto emergency=qBound<qint64>(768,reserve/2,2048);
+        const bool critical = s.ramAvailableMiB >= 0 && (adaptive ?
+            s.ramAvailableMiB < emergency :
+            (s.ramAvailableMiB < 768 && s.swapAvailableMiB >= 0 && s.swapAvailableMiB < 1024));
+        const bool idle=active.isEmpty() && idleAdaptive && worker && workerReady && !workerStopping;
+        idlePressureSamples=idle && s.ramAvailableMiB>=0 && s.ramAvailableMiB<reserve ? idlePressureSamples+1:0;
+        const auto timeout=settings.value("desktop-idle-seconds",120).toInt();
+        if(idle && (idlePressureSamples>=3 || (timeout>0 && idleSinceMs>0 &&
+                   QDateTime::currentMSecsSinceEpoch()-idleSinceMs>=qint64(timeout)*1000))){
+            idlePressureSamples=0;idleSinceMs=0;
+            writeLog(trKey("Idle model cache released to protect desktop resources."));
+            stopWorker();
+        }
         pressureSamples = critical && !active.isEmpty() ? pressureSamples + 1 : 0;
         if (pressureSamples >= 3) {
             pressureSamples = 0;
@@ -824,7 +839,9 @@ QJsonObject Workspace::engineSettings() const
         {"lm", settings.value("ace-lm", "acestep-5Hz-lm-0.6B").toString()},
         {"device", settings.value("ace-device", "cuda").toString()},
         {"backend", "pt"},
-        {"memory_mode", settings.value("ace-memory", "auto").toString()},
+        {"memory_mode", settings.value("ace-memory", "adaptive").toString()},
+        {"desktop_ram_reserve_mib", settings.value("desktop-ram-reserve", 0).toInt()},
+        {"desktop_vram_reserve_mib", settings.value("desktop-vram-reserve", 0).toInt()},
         {"stream_max_blocks", settings.value("ace-stream-blocks", 4).toInt()},
         {"stream_reserve_mib", settings.value("ace-stream-reserve", 1536).toInt()},
         {"stream_budget_mib", settings.value("ace-stream-budget", 0).toInt()},
@@ -922,7 +939,15 @@ void Workspace::chooseEngineSettings()
     const auto engine = engineSettings();
     QDialog dialog(this);
     dialog.setWindowTitle(trKey("Engine settings"));
-    QFormLayout form(&dialog);
+    dialog.resize(620,680);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *scroll=new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    auto *body=new QWidget;
+    QFormLayout form(body);
+    form.setRowWrapPolicy(QFormLayout::WrapLongRows);
+    scroll->setWidget(body);
+    layout->addWidget(scroll,1);
     auto *environment = new QLineEdit(engine.value("env").toString(), &dialog);
     form.addRow(trKey("Python environment"), environment);
     auto *dit = new QComboBox(&dialog);
@@ -943,6 +968,7 @@ void Workspace::chooseEngineSettings()
     device->setCurrentText(engine.value("device").toString());
     form.addRow(trKey("Device"), device);
     auto *mode = new QComboBox(&dialog);
+    mode->addItem(trKey("Adaptive desktop"), "adaptive");
     mode->addItem(trKey("Auto"), "auto");
     mode->addItem(trKey("GPU preferred"), "gpu");
     mode->addItem(trKey("GPU priority (stage-wise)"), "gpu_stage");
@@ -950,6 +976,18 @@ void Workspace::chooseEngineSettings()
     mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
     form.addRow(trKey("Memory profile"), mode);
+    auto *ramReserve=new QSpinBox(&dialog);
+    ramReserve->setRange(0,65536);ramReserve->setSingleStep(256);ramReserve->setSpecialValueText(trKey("Auto"));ramReserve->setSuffix(" MiB");
+    ramReserve->setValue(engine.value("desktop_ram_reserve_mib").toInt());
+    form.addRow(trKey("Desktop RAM reserve"),ramReserve);
+    auto *vramReserve=new QSpinBox(&dialog);
+    vramReserve->setRange(0,65536);vramReserve->setSingleStep(256);vramReserve->setSpecialValueText(trKey("Auto"));vramReserve->setSuffix(" MiB");
+    vramReserve->setValue(engine.value("desktop_vram_reserve_mib").toInt());
+    form.addRow(trKey("Desktop VRAM reserve"),vramReserve);
+    auto *idleTimeout=new QSpinBox(&dialog);
+    idleTimeout->setRange(0,3600);idleTimeout->setSingleStep(30);idleTimeout->setSpecialValueText(trKey("Off"));idleTimeout->setSuffix(" s");
+    idleTimeout->setValue(settings.value("desktop-idle-seconds",120).toInt());
+    form.addRow(trKey("Release idle cache after"),idleTimeout);
     auto *streamBlocks = new QSpinBox(&dialog);
     streamBlocks->setRange(1, 64);
     streamBlocks->setValue(engine.value("stream_max_blocks").toInt(4));
@@ -981,14 +1019,16 @@ void Workspace::chooseEngineSettings()
     quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
     form.addRow(trKey("Quantization"), quant);
     auto updateStreamControls = [=] {
+        const bool adaptive=mode->currentData().toString()=="adaptive";
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
-        const bool streaming = mode->currentData().toString() == "stream" || gpuStage;
+        const bool streaming = mode->currentData().toString() == "stream" || gpuStage || adaptive;
+        ramReserve->setEnabled(adaptive);vramReserve->setEnabled(adaptive);idleTimeout->setEnabled(adaptive);
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
         streamBudget->setEnabled(streaming);
         backing->setEnabled(streaming);
         streamNotice->setVisible(streaming);
-        streamNotice->setText(trKey(gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
+        streamNotice->setText(trKey(adaptive ? "Adaptive desktop reserves system memory, prefers CUDA and releases idle models. Insufficient capacity stops generation rather than forcing CPU fallback." : gpuStage ? "GPU priority uses whole-component CUDA execution when possible, with block streaming fallback and GPU VAE." : "Experimental streaming uses unquantized eager DiT, CPU VAE, adaptive LM placement and synchronous transfers."));
         quant->setEnabled(!streaming);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
@@ -1001,8 +1041,11 @@ void Workspace::chooseEngineSettings()
     buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form.addRow(buttons);
+    layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
+    settings.setValue("desktop-ram-reserve",ramReserve->value());
+    settings.setValue("desktop-vram-reserve",vramReserve->value());
+    settings.setValue("desktop-idle-seconds",idleTimeout->value());
     settings.setValue("ace-env", environment->text());
     settings.setValue("ace-dit", dit->currentText());
     settings.setValue("ace-lm", lm->currentText());
@@ -1176,6 +1219,8 @@ void Workspace::startNext()
         return;
     }
     active = pending.dequeue();
+    idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
+    idleSinceMs=0;idlePressureSamples=0;
     activeTelemetry = QJsonArray{};
     auto *state = queueTable->item(active.value("row").toInt(), 1);
     state->setData(Qt::UserRole, "Running");
@@ -1426,6 +1471,7 @@ void Workspace::finishJob(const QString &state, const QString &message)
     saveJobDiagnostics(state);
     activeTelemetry=QJsonArray{};
     active = {};
+    idleSinceMs=QDateTime::currentMSecsSinceEpoch();
     progress->hide();
     updateQueueActions();
     if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
