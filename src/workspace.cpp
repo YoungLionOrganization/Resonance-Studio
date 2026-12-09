@@ -966,6 +966,30 @@ bool Workspace::smokeTest()
     if(project().value("inference_steps").toInt()!=50 || project().value("shift").toDouble()!=1.0) return false;
     applyProject(saved);
     if(project()!=saved)return false;
+    // Inactive GPU preferences must not poison a CPU/legacy request, and
+    // switching back must retain the user's opt-in configuration.
+    settings.setValue("ace-device","cuda");
+    settings.setValue("ace-memory","adaptive");
+    settings.setValue("ace-placement-policy","stream");
+    settings.setValue("ace-lifecycle-policy","unloading_lazy");
+    settings.setValue("ace-stream-backing",true);
+    settings.setValue("ace-audio-codec","split");
+    settings.setValue("ace-layer-cache-mib",1024);
+    const auto gpu = engineSettings();
+    if (gpu.value("audio_codec").toString()!="split" || gpu.value("stream_cache_mib").toInt()!=1024) return false;
+    settings.setValue("ace-memory","safe");
+    const auto safe = engineSettings();
+    if (safe.value("placement_policy").toString()!="auto" ||
+        safe.value("lifecycle_policy").toString()!="auto" ||
+        safe.value("audio_codec").toString()!="native" || safe.value("stream_cache_mib").toInt()!=0) return false;
+    settings.setValue("ace-memory","adaptive");
+    settings.setValue("ace-device","cpu");
+    const auto cpu = engineSettings();
+    if (cpu.value("placement_policy").toString()!="auto" ||
+        cpu.value("lifecycle_policy").toString()!="auto" ||
+        cpu.value("audio_codec").toString()!="native" || cpu.value("stream_cache_mib").toInt()!=0) return false;
+    settings.setValue("ace-device","cuda");
+    if (engineSettings()!=gpu) return false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }
