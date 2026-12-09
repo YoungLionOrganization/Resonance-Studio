@@ -75,6 +75,7 @@ private:
     void appendAudio(const QJsonObject &audio);
     void setupLibrary();
     void refreshLibrary();
+    void filterLibrary();
     void importHistory();
     QJsonObject selectedAudio() const;
     void playSelected();
