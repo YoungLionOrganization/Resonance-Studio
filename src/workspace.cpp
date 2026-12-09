@@ -1060,6 +1060,7 @@ bool Workspace::smokeTest()
     if (engineSettings()!=gpu) return false;
     // Smoke mode uses an isolated history directory; no real user records.
     const auto historyDir = QFileInfo(settings.fileName()).absolutePath();
+    if (!QDir().mkpath(historyDir)) return false;
     const auto alphaPath = QDir(historyDir).filePath("alpha.wav");
     const auto betaPath = QDir(historyDir).filePath("beta.wav");
     for (const auto &path : {alphaPath,betaPath}) {
