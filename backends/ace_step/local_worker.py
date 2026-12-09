@@ -1,7 +1,6 @@
 """Local ACE-Step inference over newline-delimited JSON; no server."""
 import gc
 from contextlib import nullcontext
-import inspect
 import importlib
 import json
 import os
@@ -11,6 +10,7 @@ import time
 
 if __package__:
     from .wire import run_stdio
+    from .ace_compat import bind_repository, supported_call, checked, init_checked
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
@@ -21,6 +21,7 @@ if __package__:
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
     from wire import run_stdio
+    from ace_compat import bind_repository, supported_call, checked, init_checked
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
@@ -63,32 +64,6 @@ def split_params(raw, project):
     if not config.get('use_random_seed', True):
         config['seeds'] = [params['seed'] + i for i in range(config.get('batch_size', 1))]
     return params, config
-
-
-def supported_call(fn, kwargs, warn, required=()):
-    sig = inspect.signature(fn)
-    if any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values()):
-        return fn(**kwargs)
-    omitted = set(kwargs) - set(sig.parameters)
-    if omitted & set(required):
-        raise RuntimeError('Unsupported required ACE parameters: ' + ', '.join(sorted(omitted & set(required))))
-    if omitted:
-        warn('Unsupported optional ACE parameters: ' + ', '.join(sorted(omitted)))
-    return fn(**{k: v for k, v in kwargs.items() if k in sig.parameters})
-
-
-def checked(result):
-    if not result.success:
-        raise RuntimeError(str(getattr(result, 'error', None) or getattr(result, 'status_message', None) or 'ACE operation failed'))
-    return result
-
-
-def init_checked(result, kind):
-    if isinstance(result, tuple) and len(result) >= 2:
-        if not result[1]:
-            raise RuntimeError(f'{kind}: {result[0]}')
-    elif result is False:
-        raise RuntimeError(f'{kind} initialization failed')
 
 
 def sample_dict(result):
@@ -140,6 +115,7 @@ class Runtime:
     def __init__(self, emit):
         self.emit = emit
         self.dit = self.lm = self.key = None
+        self.repository = None
         self.original_vae_cpu = os.environ.get('ACESTEP_VAE_ON_CPU')
         self.recovery_profiles = {}
         self.probed_devices = set()
@@ -350,11 +326,8 @@ class Runtime:
         if op not in ('generate', 'sample', 'format', 'load', 'diagnose'):
             raise ValueError('Unknown operation')
         settings = dict(request['engine'])
-        repo = str(Path(settings['repo']).expanduser().resolve())
-        if not (Path(repo) / 'acestep').is_dir():
-            raise ValueError('ACE-Step source directory not found')
-        if repo not in sys.path:
-            sys.path.insert(0, repo)
+        self.repository = bind_repository(settings['repo'], self.repository)
+        settings['repo'] = self.repository
         free, total = self.hardware(settings)
         raw = request.get('params', {})
         duration = raw.get('audio_duration')
