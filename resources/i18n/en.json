@@ -249,5 +249,9 @@
   "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.": "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.",
   "Experimental codec requires Turbo text2music without source or reference audio.": "Experimental codec requires Turbo text2music without source or reference audio.",
   "CPU inference threads": "CPU inference threads",
-  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default."
+  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.",
+  "Runtime and models": "Runtime and models",
+  "Memory and execution": "Memory and execution",
+  "Experimental optimizations": "Experimental optimizations",
+  "Language model": "Language model"
 }
