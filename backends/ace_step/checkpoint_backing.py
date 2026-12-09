@@ -8,9 +8,9 @@ import json
 import gc
 
 if __package__:
-    from .system_probe import trim_host_allocator
+    from .system_probe import trim_host_allocator, process_memory
 else:
-    from system_probe import trim_host_allocator
+    from system_probe import trim_host_allocator, process_memory
 
 
 def slots(block):
@@ -20,7 +20,7 @@ def slots(block):
                 yield module, key, param
 
 
-def rebind_checkpoint(model, blocks, folder):
+def rebind_checkpoint(model, blocks, folder, *, reclaim_mib=512, emit=None):
     import torch
     from safetensors import safe_open
     folder = Path(folder)
@@ -39,6 +39,16 @@ def rebind_checkpoint(model, blocks, folder):
                 raise RuntimeError("Checkpoint backing: missing decoder weight "+name)
             sources.setdefault(shard, []).append(name)
     total = 0
+    reclaimed_at = 0
+    interval = max(1, int(reclaim_mib))*1024**2
+    def report(stage):
+        if emit is not None:
+            try:
+                memory = process_memory(detailed=False)
+            except Exception:
+                memory = {}
+            emit(stage=stage, mapped_bytes=total, **memory)
+    report("before_rebind")
     # A failure aborts loading; the caller discards the entire handler.
     with torch.no_grad():
         for shard, keys in sources.items():
@@ -56,8 +66,15 @@ def rebind_checkpoint(model, blocks, folder):
                     module._parameters[key] = torch.nn.Parameter(mapped, requires_grad=False)
                     total += mapped.numel()*mapped.element_size()
                     del old, mapped
+                    # Release freed native heap pages incrementally instead of
+                    # retaining allocator slack until every shard is remapped.
+                    if total-reclaimed_at >= interval:
+                        trim_host_allocator()
+                        reclaimed_at = total
+                        report('reclaim')
     selected.clear()
     trim_host_allocator()
+    report('after_rebind')
     return total
 
 
