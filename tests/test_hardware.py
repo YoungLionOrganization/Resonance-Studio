@@ -187,3 +187,16 @@ def test_candidate_rejections_report_both_budgets(tmp_path):
     assert stream['ram_shortfall_gib']>1.6
     rich=placement_candidates(p,w,{'ram_total':64,'ram_free':40},4,8)
     assert [r['strategy'] for r in rich if r['feasible']]==['hybrid']
+
+
+def test_sequential_admission_retains_separate_phase_guards(tmp_path):
+    from backends.ace_step.hardware import desktop_admission, staged_ram_required, lm_load_ram_required
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    w=workload(s,dict(audio_duration=15),True)
+    p=adapt_profile(profile(**s,memory_mode='adaptive',placement_policy='sequential',
+        stream_checkpoint_backing=True),w,{'ram_total':16,'ram_free':12},6,8)
+    assert p['sequential'] and p['desktop_strategy']=='sequential'
+    assert not p['lm_cpu'] and not p['vae_cpu']
+    assert desktop_admission(w,p)==max(staged_ram_required(w,p),lm_load_ram_required(w,p))+p['desktop_ram_reserve_gib']
+    no_lm=dict(w,lm_gib=0)
+    assert adapt_profile(profile(**s,memory_mode='adaptive',placement_policy='sequential'),no_lm,{'ram_total':16},6,8)['policy_error']

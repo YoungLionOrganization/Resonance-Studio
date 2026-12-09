@@ -393,3 +393,42 @@ On a GPU with sufficient VRAM for all components, use
 `--placement resident --lm-loader direct_gpu` to qualify direct
 LM loading. Do not expect that combination to fit the RTX 5060 8 GB
 with the 1.7B LM and Turbo simultaneously.
+
+
+### Low-resource admission regression (4be9fcc)
+
+A 15-second Turbo + 1.7B LM job was rejected with 7.914 GiB
+available RAM (9.559 GiB estimated admission threshold) and 4.935
+GiB usable VRAM (5.0 GiB estimated LM requirement). No inference
+or model loading occurred. CUDA parity probes passed. The planner
+now records candidate-specific RAM/VRAM rejection reasons and an
+explicit admission status; automatic placement considers feasible
+alternatives without changing the selected model or parameters.
+
+An experimental explicit placement `sequential` runs LM first,
+releases its weights, then loads DiT at ACE's existing generation
+boundary. It preserves upstream seeds, metadata and semantic codes.
+It is limited to LM-assisted text2music without draft/format or
+source/reference input. It checks RAM and VRAM independently again
+at each phase, retains desktop reserves and does not enter the
+automatic candidate set until physical testing. It can optionally
+use direct GPU LM loading. The exact local ACE revision remains
+unqualified. This method avoids overlapping model lifetimes but
+does not remove the conservative single-stage DiT admission
+requirement; the reported 7.914 GiB RAM state may still be rejected.
+It reloads per variant and gives up warm-model caching.
+
+Test first with sufficient available RAM and VRAM:
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles adaptive \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing \
+  --placement sequential --lm-loader direct_gpu
+```
+
+A passing result must include verified LM release, full CUDA
+decoder execution and CUDA VAE decode. Compare stage RSS, swap,
+latency and actual GPU allocation. Failure is evidence for further
+qualification, not grounds to disable admission safeguards.

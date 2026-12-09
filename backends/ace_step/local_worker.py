@@ -11,7 +11,7 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -19,7 +19,7 @@ if __package__:
     from .lm_loading import low_memory_lm
     from .sequential import SequentialDispatch
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -464,6 +464,7 @@ class Runtime:
                 rejection='System RAM availability unknown'
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
                       admission_status='rejected' if rejection else 'admitted',
+                      selected_strategy=None if rejection else profile.get('desktop_strategy'),
                       rejection_reason=rejection, placement_candidates=candidates,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
@@ -543,11 +544,19 @@ class Runtime:
                       admission_ram_gib=round(required,3))
             if available is None or available < required:
                 raise RuntimeError(f'Sequential {stage}: {available} GiB RAM available, {required:.3f} GiB required')
+        def require_vram(required, stage):
+            free, _ = self.hardware(settings)
+            usable = free-settings['desktop_vram_reserve_gib']
+            self.emit('memory_plan', stage=stage, usable_vram_gib=round(usable,3),
+                      required_vram_gib=round(required,3))
+            if usable < required:
+                raise RuntimeError(f'Sequential {stage}: {usable:.3f} GiB VRAM available, {required:.3f} GiB required')
         self.unload()
         lm_settings = dict(settings, offload=False, offload_dit=False, streaming=False,
                            backed_whole=False, stream_checkpoint_backing=False, sequential=False,
                            init_llm=True)
         require_ram(lm_load_ram_required(work,lm_settings)+reserve, 'sequential_lm')
+        require_vram(lm_cuda_budget(work),'sequential_lm_vram')
         with trace.stage('sequential:lm_load'):
             self.load(lm_settings,model,need_dit=False,trace=trace)
         lm = self.lm
@@ -571,6 +580,7 @@ class Runtime:
                 raise RuntimeError('Sequential mode: LM release could not be verified')
             self.emit('component_lifecycle',component='lm',state='released')
             require_ram(staged_ram_required(work,settings)+reserve,'sequential_dit')
+            require_vram(2.5 if settings.get('streaming') else dit_cuda_budget(work),'sequential_dit_vram')
             dit_settings = dict(settings, init_llm=False, sequential=False,
                                 low_memory_lm=False, direct_gpu_lm=False)
             with trace.stage('sequential:dit_load'):
@@ -582,6 +592,8 @@ class Runtime:
             vae = VaeCudaAudit(handler.vae,settings['device'])
             with trace.observe_components(handler,None), (audit if audit else nullcontext()), vae:
                 result = handler.generate_music(*args,**kwargs)
+                if not isinstance(result,dict) or not result.get('success'):
+                    return result
                 if self.streamer is not None:
                     self.streamer.require_progress(before)
                 if audit:
