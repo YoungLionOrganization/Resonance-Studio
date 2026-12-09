@@ -121,6 +121,31 @@ Revision `d844872d`, ACE `f36ff660`, RTX 5060, PyTorch 2.10.0+cu128:
   before changing the automatic policy. GPU layer residency trades
   VRAM for reduced transfer; preserve activation/desktop headroom.
 
+## Resource comparison — 2026-12-09
+
+Physical runs at `7ad85c2a`, same ACE revision and RTX 5060, 15 s Turbo
+split codec + 1.7B LM, one full DiT materialization in both:
+- BF16 host: wall 39.746 s; LM load 16.814 s; peak sampled RSS 8.782 GiB;
+  process swap 0.999 GiB; minimum available RAM 6.749 GiB; request CPU
+  39.281 s; physical reads 9,800,372,224 bytes.
+- Direct GPU: wall 35.688 s; LM load 13.076 s; peak sampled RSS 8.238 GiB;
+  process swap 1.080 GiB; minimum available RAM 7.057 GiB; request CPU
+  39.251 s; physical reads 9,180,790,784 bytes.
+- Both peak CUDA allocation 3,815,822,336 bytes, streamed H2D
+  24,166,465,536 bytes, 24 blocks / 8 forwards / 192 calls.
+  Initial RAM and cache state differed. Do not default to direct GPU
+  based on one pair, especially with increased swap. DiT materialization
+  is the highest sampled RSS stage; LM loading remains a latency bottleneck.
+- Experimental opt-in bounded GPU layer cache retains a prefix of frozen
+  checkpoint-backed decoder blocks within one component context only.
+  It reserves room for a regular streaming group and activation headroom,
+  evicts on budget pressure and reports cache hits, saved H2D bytes,
+  peak cache weight bytes and pressure evictions. Default remains zero.
+  Validate tiny repeated-forward parity and real split-only generation
+  with `--layer-cache-mib 1024 --placement stream`; use the default
+  `gpu-validation` directory. Compare against cache disabled with
+  otherwise identical settings. No real cache speed or memory claim yet.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
