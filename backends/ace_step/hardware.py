@@ -150,6 +150,18 @@ def settled_ram(required, sample, reclaim, pause, *, near=0.125):
     return values
 
 
+def settled_vram(required, sample, pause, *, near=.375):
+    """Bounded re-sampling of a marginal VRAM shortfall; never lower reserves."""
+    values = [sample()]
+    for _ in range(4):
+        free = values[-1]
+        if free is None or free >= required or required-free > near:
+            break
+        pause(.25)
+        values.append(sample())
+    return values
+
+
 def isolated_dit_ram_required(work):
     # Main checkpoint and each auxiliary loader have separate lifetimes.
     # The auxiliary bound allows a temporary FP32 copy; not measured peaks.
