@@ -90,9 +90,11 @@ def system_memory(path='/proc/meminfo', *, include_cpu=True):
 
 
 def process_memory(*, detailed=True):
-    values = proc_bytes('/proc/self/status', ('VmRSS','VmSwap'))
+    values = proc_bytes('/proc/self/status', ('VmRSS','VmSwap','RssAnon','RssFile','RssShmem'))
     result = {key:values[source] for key,source in
-              (('process_rss_bytes','VmRSS'),('process_swap_bytes','VmSwap')) if source in values}
+              (('process_rss_bytes','VmRSS'),('process_swap_bytes','VmSwap'),
+               ('process_rss_anon_bytes','RssAnon'),('process_rss_file_bytes','RssFile'),
+               ('process_rss_shmem_bytes','RssShmem')) if source in values}
     if 'process_rss_bytes' not in result:
         try:
             import psutil
