@@ -229,7 +229,7 @@ def run_case(args, model, profile, directory):
                   offload_dit=True, flash=False, memory_mode=profile,
                   quantization="off" if profile in ("stream","gpu_stage","adaptive") else args.quantization,
                   oom_retry=True, verify_cuda=True, stream_max_blocks=args.max_blocks,
-                  stream_checkpoint_backing=args.checkpoint_backing,
+                  stream_checkpoint_backing=args.checkpoint_backing, stream_cache_mib=args.layer_cache_mib,
                   low_memory_lm=args.low_memory_lm,
                   lm_loader_policy=args.lm_loader or ("bf16_host" if args.low_memory_lm else "auto" if profile == "adaptive" else "standard"),
                   placement_policy=args.placement,
@@ -255,6 +255,10 @@ def run_case(args, model, profile, directory):
     planned_backing = any(e.get('checkpoint_backing') for e in memory_plans(directory))
     if args.checkpoint_backing and (profile == 'stream' or (profile in ('gpu_stage','adaptive') and planned_backing)) and not any(e.get('checkpoint_backed_bytes',0)>0 and e.get('avoided_return_bytes',0)>0 for e in streams):
         raise ValueError('No checkpoint-backed streaming evidence')
+    if args.layer_cache_mib:
+        if not any(e.get('cache_hits',0)>0 and e.get('cache_saved_h2d_bytes',0)>0
+                   and 0<e.get('cache_peak_bytes',0)<=args.layer_cache_mib*1024**2 for e in streams):
+            raise ValueError('No verified bounded layer cache reuse; inspect available VRAM')
     vae_audits = [e for e in events if e.get('event') == 'vae_cuda_audit']
     plans = [e for e in memory_plans(directory) if e.get('stage') != 'before_lm_load']
     final_plan = next((p for p in reversed(plans) if p.get('desktop_strategy')), {})
@@ -325,6 +329,7 @@ def main():
     parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)
     parser.add_argument("--desktop-vram-reserve-mib", type=int, default=0)
     parser.add_argument("--max-blocks", type=int, default=4)
+    parser.add_argument("--layer-cache-mib", type=int, default=0, help="Experimental bounded GPU decoder cache; 0 disables")
     parser.add_argument("--checkpoint-backing", action="store_true", help="Experimental exact checkpoint-backed decoder streaming")
     parser.add_argument("--reserve-mib", type=int, default=1536)
     parser.add_argument("--timeout", type=int, default=1800)
@@ -336,6 +341,10 @@ def main():
         parser.error("ACE-Step source directory not found")
     if not args.device.startswith("cuda") or not 10 <= args.duration <= 600 or not 1 <= args.max_blocks <= 64 or args.reserve_mib < 256 or args.timeout <= 0 or args.steps < 0:
         parser.error("Invalid CUDA verification parameters")
+    if not 0 <= args.layer_cache_mib <= 8192:
+        parser.error("Layer cache must be between 0 and 8192 MiB")
+    if args.layer_cache_mib and (not args.checkpoint_backing or args.audio_codec != 'split' or args.lifecycle != 'unloading_lazy' or args.profiles != ['adaptive']):
+        parser.error("Layer cache requires adaptive, checkpoint backing, split codec and unloading_lazy")
     models = args.models or sorted(p.name for p in (args.ace_repo/"checkpoints").glob("acestep-v15*") if p.is_dir())
     names = models + ([args.lm] if args.lm else [])
     if not models or any(Path(name).name != name or name in (".", "..") for name in names):
