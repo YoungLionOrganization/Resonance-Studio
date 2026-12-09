@@ -24,6 +24,24 @@ profiles and initial conditions. These are not controlled benchmarks.
 The user report validated this specific combination, not automatic lifecycle,
 all tasks, long audio, repeated generation, other GPUs or desktop responsiveness.
 
+## Portability and architecture progress
+
+- `51b0718`, `3671df7`, `5d0cd6a`: procfs EOF parsing, explicit UTF-8 IPC,
+  and platform-scoped allocator cleanup. `87e1ef9`: macOS runner update.
+- CI run 48330342184: Linux and Windows each passed native build, 2 native
+  tests, staged installation and 74 Python tests (1 skipped). macOS job
+  was cancelled; no macOS build qualification yet. No physical inference
+  was performed by that CI.
+- `1c3838c`: separated model-independent wire transport; test malformed
+  JSON, Unicode round trip, EOF and shutdown cleanup.
+- `4e80507`: isolated ACE compatibility helpers and reject mixed checkout
+  imports in a single worker process.
+- `92678b5`: unified cold selection, diagnosis and retry profile construction;
+  reevaluate lifecycle when fresh available RAM changes even if placement
+  does not. Candidate selection cannot bypass explicit CUDA LM requirement.
+- Combined CI and a new real checkpoint run are still required. No new
+  physical performance claims or completed optimization milestones.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;

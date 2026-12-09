@@ -13,8 +13,10 @@ premature rewrite of the model implementation.
 - `src/workspace_library.cpp`: history, audio library and playback integration.
 - `src/runtime_paths.*`: relocatable worker and configured interpreter discovery.
 - `src/hardware_monitor.*`: OS memory status and optional NVIDIA status.
-- `backends/ace_step/local_worker.py`: ACE request execution and adapter.
-- `backends/ace_step/hardware.py`: checkpoint sizing, memory budgets, pure policy selection.
+- `backends/ace_step/local_worker.py`: ACE request execution and orchestration.
+- `backends/ace_step/wire.py`: model-independent UTF-8 JSON Lines transport and worker shutdown.
+- `backends/ace_step/ace_compat.py`: checkout binding, upstream call signatures and result validation.
+- `backends/ace_step/hardware.py`: checkpoint sizing, memory budgets, pure policy selection, cold candidate selection and retry profile construction.
 - `backends/ace_step/system_probe.py`: platform-specific host memory measurements.
 - `backends/ace_step/component_lifecycle.py`, `streaming.py`,
   `lm_loading.py`, `sequential.py`: ACE-specific inference mechanisms.
@@ -32,8 +34,9 @@ A single pending command per worker; newline-delimited UTF-8 JSON.
 Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
 Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
 optional diagnostic events. Waiting jobs retain their request snapshots.
-Restart on interpreter or repository changes; cancelling terminates the
-worker, not other applications. The wire keys remain stable and
+Restart on interpreter or repository changes; the worker rejects switching ACE
+checkouts in an existing process because Python's imported modules cannot be
+safely hot-swapped. Cancelling terminates the worker, not other applications. The wire keys remain stable and
 language-neutral. A future independent backend must implement this
 contract; do not create a speculative registry or second backend.
 
@@ -55,3 +58,7 @@ backend contract tests, not actual audio inference.
 
 See [runtime priorities](runtime-priorities.md) for measured results,
 open work and release blockers.
+
+Cold diagnosis and execution use the same candidate selection function and
+resource snapshot; execution retains compatible warm caches when admission
+allows. A diagnostic plan is not a reservation or guarantee of later fit.
