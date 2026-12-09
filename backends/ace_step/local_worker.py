@@ -14,13 +14,13 @@ if __package__:
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
-    from .cuda_audit import CudaExecutionAudit
+    from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
 else:
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
-    from cuda_audit import CudaExecutionAudit
+    from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace
 
 if not os.environ.get("PYTORCH_ALLOC_CONF") and not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
@@ -235,7 +235,7 @@ class Runtime:
         key = (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
                settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
                settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'))
+               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'))
         if self.key == key:
             return
         self.unload()
@@ -331,6 +331,10 @@ class Runtime:
         cuda = settings['device'].startswith('cuda')
         if settings.get('verify_cuda') and not cuda:
             raise RuntimeError('CUDA verification requires CUDA; no CPU fallback')
+        if settings.get('memory_mode') == 'gpu_stage' and not cuda:
+            raise RuntimeError('GPU priority requires CUDA; no CPU fallback')
+        if initial.get('gpu_stage_lm_over_budget'):
+            raise RuntimeError('GPU priority: insufficient free VRAM for the selected LM; use a smaller LM or free VRAM')
         if settings.get('memory_mode') == 'stream' and not cuda:
             raise StreamingUnsupported('Streaming requires CUDA; no CPU fallback')
         if op == 'generate' and cuda and 0 < total <= 12 and lm_required and duration and duration > 480:
@@ -342,7 +346,9 @@ class Runtime:
                 stages.append('stream_single')
             if lm_required and not initial['lm_cpu']:
                 stages.append('stream_cpu_lm')
-        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') != 'stream':
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') == 'gpu_stage':
+            stages.extend(['gpu_stage_tiled', 'gpu_stage_stream', 'gpu_stage_single'])
+        if stages == ['initial'] and cuda and settings.get('oom_retry', True) and settings.get('memory_mode') not in ('stream','gpu_stage'):
             if not initial['offload_dit'] or not initial['offload']:
                 stages.append('offload')
             if initial.get('vae_chunk') and initial['vae_chunk'] > 128:
@@ -376,14 +382,18 @@ class Runtime:
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
                       lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
-                      streaming=bool(profile.get('streaming')), workload=work)
+                      streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
+                      vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
+                      dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)
             if available is not None and available < admission:
                 self.warn('Host RAM admission estimate exceeds current available RAM')
-                if profile.get('streaming'):
-                    raise RuntimeError(f'Insufficient available host RAM for streaming CPU weights: {available:.2f} GiB available, {admission:.2f} GiB estimated; close applications or use a smaller model')
+                if profile.get('streaming') or profile.get('gpu_stage'):
+                    raise RuntimeError(f'Insufficient available host RAM for GPU/offload weights: {available:.2f} GiB available, {admission:.2f} GiB estimated; close applications or use a smaller model')
             self.warn(f"Profile {stage}: DiT offload={profile['offload_dit']}, CPU VAE={profile['vae_cpu']}, CPU LM={profile['lm_cpu']}, VAE chunk={profile.get('vae_chunk')}")
             if profile['vae_cpu']:
                 os.environ['ACESTEP_VAE_ON_CPU'] = '1'
+            elif profile.get('gpu_stage'):
+                os.environ['ACESTEP_VAE_ON_CPU'] = '0'
             elif self.original_vae_cpu is None:
                 os.environ.pop('ACESTEP_VAE_ON_CPU', None)
             else:
@@ -481,12 +491,15 @@ class Runtime:
             if settings.get('streaming') and self.streamer is None:
                 raise StreamingUnsupported('Streaming profile was not installed')
             audit = CudaExecutionAudit(self.dit.model, settings['device']) if settings.get('verify_cuda') else None
-            with trace.observe_components(self.dit, self.lm), trace.stage('generation'), (audit if audit is not None else nullcontext()):
+            vae_audit = VaeCudaAudit(self.dit.vae, settings['device']) if settings.get('gpu_stage') else None
+            with trace.observe_components(self.dit, self.lm), trace.stage('generation'), (audit if audit is not None else nullcontext()), (vae_audit if vae_audit is not None else nullcontext()):
                 result = checked(supported_call(generate_music, dict(dit_handler=self.dit, llm_handler=self.lm, params=p, config=c, save_dir=str(folder), progress=progress), self.warn, ('dit_handler','llm_handler','params','config','save_dir')))
                 if settings.get('streaming'):
                     self.streamer.require_progress(before_stream)
                 if audit is not None:
                     self.emit('cuda_audit', **audit.result())
+                if vae_audit is not None:
+                    self.emit('vae_cuda_audit', **vae_audit.result())
             if settings['device'].startswith('cuda'):
                 torch.cuda.synchronize(settings['device'])
                 self.emit('metrics', device=settings['device'],

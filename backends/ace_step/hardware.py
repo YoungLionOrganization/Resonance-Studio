@@ -71,6 +71,13 @@ def lm_cuda_budget(work):
     return work['lm_gib'] + 1.5 + min(max(duration, 0), 600)/300
 
 
+def dit_cuda_budget(work):
+    # Heuristic headroom, not measured activation size. Larger tasks need more.
+    duration = work.get('duration') or 180
+    extra = 0.75 if work['task'] != 'text2music' else 0
+    return work['dit_gib'] + 1.0 + min(max(duration, 0), 600)/300 + extra
+
+
 def adapt_profile(profile, work, memory, free, total, stage='initial'):
     """Estimate headroom, not a promise of fit. Respect manual first attempt."""
     p = dict(profile, vae_chunk=None)
@@ -104,6 +111,18 @@ def adapt_profile(profile, work, memory, free, total, stage='initial'):
         p.update(offload=True, offload_dit=True, serial=True, backend='pt', vae_cpu=True)
         p['lm_cpu'] = (not work['lm_gib'] or free < lm_cuda_budget(work)
                        or stage in ('stream_cpu_lm', 'safe'))
+    if p.get('memory_mode') == 'gpu_stage':
+        # Sequential whole-component GPU execution. Idle components can be
+        # offloaded, but never force LM/VAE computation onto CPU.
+        stream = work['need_dit'] and (free < dit_cuda_budget(work) or stage in ('gpu_stage_stream', 'gpu_stage_single'))
+        p.update(offload=True, offload_dit=True, serial=True, backend='pt',
+                 quantization=None, streaming=stream, lm_cpu=False, vae_cpu=False,
+                 gpu_stage=True, stream_checkpoint_backing=bool(stream and p.get('stream_checkpoint_backing')))
+        p['vae_chunk'] = 128 if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single') else 256
+        if stage == 'gpu_stage_single':
+            p['stream_max_blocks'] = 1
+        if work['lm_gib'] and free < lm_cuda_budget(work):
+            p['gpu_stage_lm_over_budget'] = True
     return p
 
 
