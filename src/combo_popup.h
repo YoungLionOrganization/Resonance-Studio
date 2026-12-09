@@ -6,6 +6,9 @@
 #include <QItemDelegate>
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
+#include <QStyleOptionViewItem>
+#include <QColor>
+#include <QPointer>
 
 // Keep Qt's popup, keyboard navigation and activation semantics. Paint the
 // active row with the item delegate rather than relying on QSS :hover.
@@ -58,6 +61,7 @@ public:
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
     {
+        if (!popup) return false;
         if (object == popup->viewport() || object == popup) {
             if (event->type() == QEvent::MouseMove && object == popup->viewport()) {
                 const auto index = popup->indexAt(static_cast<QMouseEvent *>(event)->position().toPoint());
@@ -81,7 +85,7 @@ private:
         popup->viewport()->update();
     }
 
-    QAbstractItemView *popup;
+    QPointer<QAbstractItemView> popup;
     QPersistentModelIndex hovered;
 };
 
@@ -95,7 +99,13 @@ public:
 
     void showPopup() override
     {
+        // Some native style changes can recreate the default delegate.
+        auto *delegate = dynamic_cast<ComboPopupDelegate *>(itemDelegate());
+        if (!delegate) {
+            delegate = new ComboPopupDelegate(view());
+            setItemDelegate(delegate);
+        }
         QComboBox::showPopup();
-        static_cast<ComboPopupDelegate *>(itemDelegate())->prepare();
+        delegate->prepare();
     }
 };
