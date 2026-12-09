@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "runtime_paths.h"
 #include "audio_library.h"
 #include "audio_player.h"
 #include "hardware_monitor.h"
@@ -450,7 +451,7 @@ void Workspace::setupDocks()
 
 void Workspace::chooseRepository()
 {
-    const auto current = settings.value("ace-repository", QDir::homePath() + "/AI/music/ACE-Step-1.5").toString();
+    const auto current = settings.value("ace-repository", defaultAceRepository()).toString();
     const auto path = QFileDialog::getExistingDirectory(this, trKey("ACE-Step repository"), current);
     if (path.isEmpty()) return;
     if (!QFileInfo(QDir(path).filePath("checkpoints")).isDir()) {
@@ -466,7 +467,7 @@ void Workspace::refreshModels()
     auto *combo = qobject_cast<QComboBox *>(fields.value("model"));
     if (!combo) return;
     const auto selected = combo->currentData().toString();
-    const auto root = settings.value("ace-repository", QDir::homePath() + "/AI/music/ACE-Step-1.5").toString();
+    const auto root = settings.value("ace-repository", defaultAceRepository()).toString();
     const QDir checkpoints(QDir(root).filePath("checkpoints"));
     const QSignalBlocker blocker(combo);
     combo->clear();

@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QStringList>
+#include <QStandardPaths>
 
 QString workerScript(const QString &applicationDir, const QString &overrideDirectory)
 {
@@ -31,4 +32,25 @@ QString pythonInterpreter(const QString &environment)
         if (file.isFile()) return file.absoluteFilePath();
     }
     return {};
+}
+
+namespace {
+QString runtimeDefault(const QString &relative, const QString &legacy)
+{
+    const auto base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const auto preferred = QDir(base.isEmpty() ? QDir::homePath() : base).filePath(relative);
+    if (QFileInfo(preferred).isDir()) return preferred;
+    const auto previous = QDir::home().filePath(legacy);
+    return QFileInfo(previous).isDir() ? previous : preferred;
+}
+}
+
+QString defaultAceRepository()
+{
+    return runtimeDefault("runtime/ace-step", "AI/music/ACE-Step-1.5");
+}
+
+QString defaultPythonEnvironment()
+{
+    return runtimeDefault("runtime/python", "AI/.envs/ace");
 }

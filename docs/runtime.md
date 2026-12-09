@@ -18,8 +18,10 @@ Gradio UI, Ollama, separate desktop AI application or cloud API is required.
 | Hardware status | Linux procfs; Windows native memory API; macOS native memory estimate in desktop. Python uses optional psutil for portable telemetry, with a native Windows RAM fallback. NVIDIA status is optional. |
 | Audio | Qt Multimedia platform backend and codecs; ACE audio dependencies vary by requested format |
 
-Default development paths are ~/AI/music/ACE-Step-1.5 and ~/AI/.envs/ace,
-both configurable. The app accepts an explicit Python executable or an
+New installations default to the platform application-data directory under
+runtime/ace-step and runtime/python. Existing ~/AI/music/ACE-Step-1.5 and
+~/AI/.envs/ace directories are discovered for backward compatibility;
+explicit saved settings take precedence. No downloads are triggered. The app accepts an explicit Python executable or an
 environment directory (venv or supported Conda layout). It does not require
 the source checkout used to compile the desktop. To stage the app and
 worker, use `cmake --install build --config Release --prefix stage`.

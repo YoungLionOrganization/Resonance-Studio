@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "runtime_paths.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QDir>
@@ -8,8 +9,8 @@
 QJsonObject Workspace::engineSettings() const
 {
     return {
-        {"repo", settings.value("ace-repository", QDir::homePath()+"/AI/music/ACE-Step-1.5").toString()},
-        {"env", settings.value("ace-env", QDir::homePath()+"/AI/.envs/ace").toString()},
+        {"repo", settings.value("ace-repository", defaultAceRepository()).toString()},
+        {"env", settings.value("ace-env", defaultPythonEnvironment()).toString()},
         {"config", settings.value("ace-dit", "acestep-v15-turbo").toString()},
         {"lm", settings.value("ace-lm", "acestep-5Hz-lm-0.6B").toString()},
         {"device", settings.value("ace-device", "auto").toString()},
