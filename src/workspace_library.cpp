@@ -24,15 +24,17 @@ void Workspace::setupLibrary()
 void Workspace::refreshLibrary()
 {
     if (!audioLibrary) return;
+    const auto previous = selectedAudio().value("path").toString();
+    const bool updates = libraryTable->updatesEnabled();
+    libraryTable->setUpdatesEnabled(false);
     libraryTable->setRowCount(0);
-    const auto query = librarySearch->text().trimmed();
-    for (const auto &entry : audioLibrary->records()) {
+    const auto &records = audioLibrary->records();
+    libraryTable->setRowCount(records.size());
+    int row = 0, restoreRow = -1;
+    for (const auto &entry : records) {
         const auto record = entry.toObject();
         const auto name = record.value("title").toString();
         const auto path = record.value("path").toString();
-        if (!name.contains(query, Qt::CaseInsensitive) && !path.contains(query, Qt::CaseInsensitive)) continue;
-        const auto row = libraryTable->rowCount();
-        libraryTable->insertRow(row);
         auto *item = new QTableWidgetItem(name.isEmpty() ? QFileInfo(path).baseName() : name);
         item->setData(Qt::UserRole, record.toVariantMap());
         item->setToolTip(path);
@@ -41,12 +43,36 @@ void Workspace::refreshLibrary()
         libraryTable->setItem(row, 2, new QTableWidgetItem(record.value("date").toString().replace('T', ' ').left(16)));
         const auto meta = record.value("meta").toObject().value("metas").toObject();
         libraryTable->setItem(row, 3, new QTableWidgetItem(meta.value("bpm").toVariant().toString()));
+        if (!previous.isEmpty() && path == previous) restoreRow = row;
+        ++row;
     }
+    filterLibrary();
+    if (restoreRow >= 0 && !libraryTable->isRowHidden(restoreRow))
+        libraryTable->selectRow(restoreRow);
+    libraryTable->setUpdatesEnabled(updates);
+}
+
+void Workspace::filterLibrary()
+{
+    const auto query = librarySearch->text().trimmed();
+    const bool updates = libraryTable->updatesEnabled();
+    libraryTable->setUpdatesEnabled(false);
+    for (int row = 0; row < libraryTable->rowCount(); ++row) {
+        const auto *item = libraryTable->item(row,0);
+        const bool matches = item && (item->text().contains(query,Qt::CaseInsensitive) ||
+                                     item->toolTip().contains(query,Qt::CaseInsensitive));
+        libraryTable->setRowHidden(row,!matches);
+    }
+    const auto current = libraryTable->currentRow();
+    if (current >= 0 && libraryTable->isRowHidden(current))
+        libraryTable->selectionModel()->clear();
+    libraryTable->setUpdatesEnabled(updates);
 }
 
 QJsonObject Workspace::selectedAudio() const
 {
-    const auto *item = libraryTable->item(libraryTable->currentRow(), 0);
+    const auto row = libraryTable->currentRow();
+    const auto *item = row >= 0 && !libraryTable->isRowHidden(row) ? libraryTable->item(row, 0) : nullptr;
     return item ? QJsonObject::fromVariantMap(item->data(Qt::UserRole).toMap()) : QJsonObject{};
 }
 
