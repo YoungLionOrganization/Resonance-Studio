@@ -277,3 +277,12 @@ def test_whole_component_budget_rejection_cleans_up(fake_cuda):
         streamer.activate()
     assert not streamer.active and not streamer.resident
     assert all(p.device.type=="cpu" for p in model.parameters())
+
+def test_gpu_utilization_parser_and_summary():
+    from scripts.gpu_usage import parse_gpu_rows, summarize
+    devices=parse_gpu_rows("0, GPU-a, 70, 6000, 8000\n1, GPU-b, N/A, 1, 8000\n")
+    assert len(devices)==1 and devices[0]["utilization_percent"]==70
+    second=dict(devices[0],utilization_percent=90,memory_used_mib=6500)
+    report=summarize([{"devices":devices},{"devices":[second]}])
+    assert report[0]["mean_utilization_percent"]==80
+    assert report[0]["peak_memory_used_mib"]==6500

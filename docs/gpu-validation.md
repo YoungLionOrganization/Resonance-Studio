@@ -191,3 +191,39 @@ silent fallback. The previous stream profile is unchanged when disabled.
 Check report.json for checkpoint_backed_bytes, avoided_return_bytes,
 admission_ram_gib, before_lm_load and sampled stage memory. Compare at similar
 initial RAM/VRAM availability. The new path is not yet physically qualified.
+
+
+## GPU priority: whole-component execution first (experimental)
+
+The 9 December checkpoint-backed run of 6f3853d passed all 24 decoder
+blocks, eight forwards and 192 calls. It avoided 22.51 GiB of decoder
+return transfers and took 65.00 seconds (27.32 seconds generation,
+33.29 seconds model loading). Peak sampled RSS was 12.85 GiB,
+swap 6.23 GiB, peak CUDA allocation 3.55 GiB. Available RAM at the
+start was 11.345 GiB. This validates checkpoint-backed streaming, not
+successful operation at 9–10 GiB available RAM.
+
+The new gpu_stage profile prioritizes full unquantized DiT CUDA
+residency during each upstream component context when the estimated
+budget fits. With checkpoint backing, all frozen decoder blocks remain
+resident across diffusion forwards, preserving original mapped CPU
+weights for later restoration. On budget failure/OOM it retries a
+smaller VAE chunk or partial decoder streaming. LM is planned for CUDA
+component offload; CPU LM fallback is not selected. VAE CPU forcing
+is disabled and actual VAE decode weights are checked for CUDA
+residency. The upstream version may still fail or need smaller
+workloads; the new profile is not yet physically qualified.
+It does not eliminate CPU storage or all component transfers.
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles gpu_stage stream \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing
+```
+
+Compare observed max_resident_blocks (24 for whole-component execution),
+decoder transfer_bytes, CUDA VAE audit, process RSS/swap, and elapsed
+time. Optional nvidia-smi samples report device-wide utilization and
+VRAM including other processes. Average utilization includes startup
+and model loading; it is not the kernel-only utilization or SM occupancy.

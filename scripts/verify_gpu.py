@@ -19,6 +19,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backends.ace_step.config import payload
+from scripts.gpu_usage import GpuUsageSampler, usage_report
 
 
 def checkpoint_files(folder):
@@ -156,10 +157,10 @@ def tiny_cuda_parity(device, checkpoint_backing=False):
         expected = model.to(device)(x).clone()
         model.to("cpu")
         reports = []
-        cases = [(1, False), (3, False)] + ([(1, True), (3, True)] if checkpoint_backing else [])
-        for max_blocks, reuse in cases:
+        cases = [(1, False, False), (3, False, False)] + ([(1, True, False), (3, True, False), (5, True, True)] if checkpoint_backing else [])
+        for max_blocks, reuse, whole in cases:
             streamer = BlockStreamer(model, device, reserve_mib=256,
-                                     max_blocks=max_blocks, reuse_cpu=reuse)
+                                     max_blocks=max_blocks, reuse_cpu=reuse, whole=whole)
             streamer.activate()
             try:
                 actual = model(x)
@@ -169,11 +170,15 @@ def tiny_cuda_parity(device, checkpoint_backing=False):
                 assert stats["completed_forwards"] == 1
                 assert stats["executed_blocks"] == 5
                 assert stats["max_resident_blocks"] <= max_blocks
-                if reuse:
-                    assert stats["avoided_return_bytes"] > 0
-                reports.append(dict(stats, cpu_backing=reuse))
+                if whole:
+                    torch.testing.assert_close(model(x), expected, rtol=1e-5, atol=1e-6)
+                    assert streamer.group_loads == 1
             finally:
                 streamer.deactivate()
+            stats = streamer.stats()
+            if reuse:
+                assert stats["avoided_return_bytes"] > 0
+            reports.append(dict(stats, cpu_backing=reuse))
             assert all(p.device.type == "cpu" for p in model.parameters())
     return reports
 
@@ -231,7 +236,7 @@ def run_case(args, model, profile, directory):
     (directory/"request.json").write_text(json.dumps(job, indent=2))
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUTF8="1")
     start = time.monotonic()
-    with (directory/"events.jsonl").open("w") as out, (directory/"worker.log").open("w") as err:
+    with GpuUsageSampler(directory), (directory/"events.jsonl").open("w") as out, (directory/"worker.log").open("w") as err:
         result = subprocess.run([sys.executable, "-u", str(ROOT/"backends/ace_step/local_worker.py")],
                                 cwd=args.ace_repo, env=env,
                                 input=json.dumps(job)+"\n"+json.dumps(dict(op="shutdown"))+"\n",
@@ -248,7 +253,7 @@ def run_case(args, model, profile, directory):
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
-                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
+                streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device, checkpoint_backing=False):
@@ -319,7 +324,7 @@ def main():
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
                     case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
+                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)
