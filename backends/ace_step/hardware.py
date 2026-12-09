@@ -1,5 +1,7 @@
 """Conservative hardware planning. No torch import and no checkpoint mutation."""
 from pathlib import Path
+from contextlib import contextmanager
+import os
 
 if __package__:
     from .system_probe import GIB, system_memory
@@ -474,3 +476,44 @@ def cold_profile(settings, work, memory, free, total, stage='initial'):
                                        work, memory, free, total, stage)
             selected['placement_policy'] = 'auto'
     return selected, candidates
+
+
+def available_cpu_threads():
+    """Respect the process CPU affinity where the OS exposes it."""
+    try:
+        count = len(os.sched_getaffinity(0))
+        if count:
+            return count
+    except (AttributeError, OSError, NotImplementedError):
+        pass
+    return os.cpu_count() or 1
+
+
+def validate_cpu_threads(value):
+    if type(value) is not int or not 0 <= value <= 256:
+        raise ValueError('CPU inference threads must be an integer between 0 and 256')
+    return value
+
+
+@contextmanager
+def cpu_thread_budget(torch, requested, emit):
+    """Limit intra-op CPU work for one serialized worker request.
+
+    Zero preserves the runtime default. Inter-op pools, external BLAS
+    libraries and OS scheduling are intentionally not modified.
+    """
+    requested = validate_cpu_threads(requested)
+    if not requested:
+        yield
+        return
+    previous = torch.get_num_threads()
+    effective = min(previous, requested, available_cpu_threads())
+    try:
+        if effective != previous:
+            torch.set_num_threads(effective)
+        emit('cpu_thread_budget', requested=requested, effective=effective,
+             previous=previous, scope='pytorch_intra_op')
+        yield
+    finally:
+        if torch.get_num_threads() != previous:
+            torch.set_num_threads(previous)
