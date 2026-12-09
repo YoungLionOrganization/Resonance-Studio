@@ -20,24 +20,49 @@ QTabBar::tab:selected { background: #292c31; color: #d9b66f; }
 QTabBar::tab:top:selected { border-bottom: 2px solid #d9b66f; }
 QTabBar::tab:bottom:selected { border-top: 2px solid #d9b66f; }
 QTabBar::tab:hover:!selected { background: #30343a; color: #e3e5e8; }
-/* Keep native combo/spin arrows, check indicators and scroll/slider geometry.
-   Partial subcontrol styling breaks these controls on some Qt styles. */
+/* Native spin, checkbox and scrollbar subcontrols; complete combo geometry below. */
 QLineEdit, QPlainTextEdit, QTextEdit {
     background: #17191c; color: #e3e5e8; border: 1px solid #41454b; border-radius: 4px;
     selection-background-color: #493f2d; selection-color: #e3e5e8;
 }
-QLineEdit { padding: 4px 6px; }
+QLineEdit { padding: 6px 9px; min-height: 18px; }
+QLineEdit:hover:enabled, QPlainTextEdit:hover:enabled, QTextEdit:hover:enabled { border-color: #9fa5ad; }
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: #d9b66f; }
 QPlainTextEdit, QTextEdit { padding: 6px; }
 QAbstractSpinBox QLineEdit, QComboBox QLineEdit { border: none; padding: 0; background: transparent; }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: #d9b66f; }
 QLineEdit:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { color: #747a83; background: #24272b; }
-QPushButton { background: #292c31; border: 1px solid #41454b; border-radius: 4px; padding: 5px 9px; }
-QPushButton:hover, QToolButton:hover { background: #30343a; }
+QComboBox {
+    background: #17191c; color: #e3e5e8; border: 1px solid #41454b; border-radius: 5px;
+    padding: 6px 30px 6px 9px; min-height: 18px;
+}
+QComboBox:hover:enabled { border-color: #9fa5ad; }
+QComboBox:focus, QComboBox:on { border-color: #d9b66f; }
+QComboBox:disabled { color: #747a83; background: #24272b; }
+QComboBox::drop-down {
+    subcontrol-origin: padding; subcontrol-position: top right;
+    width: 25px; border-left: 1px solid #41454b;
+    border-top-right-radius: 4px; border-bottom-right-radius: 4px;
+    background: #292c31;
+}
+QComboBox::drop-down:hover:enabled { background: #30343a; }
+QComboBox::down-arrow { image: url(:/studio/styles/dark-down.xpm); width: 11px; height: 7px; }
+QComboBox::down-arrow:disabled { image: url(:/studio/styles/dark-down-disabled.xpm); }
+QComboBox QAbstractItemView {
+    background: #17191c; color: #e3e5e8; border: 1px solid #41454b;
+    selection-background-color: #493f2d; selection-color: #e3e5e8; outline: 0;
+}
+QComboBox QAbstractItemView::item { min-height: 22px; padding: 4px 8px; }
+QPushButton { background: #292c31; border: 1px solid #41454b; border-radius: 5px; padding: 6px 12px; min-height: 18px; }
+QPushButton:hover:enabled { background: #30343a; border-color: #9fa5ad; }
+QToolButton:hover:enabled { background: #30343a; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: #373b42; }
-QPushButton:focus { border-color: #d9b66f; }
+QPushButton:focus, QPushButton:default:enabled { border-color: #d9b66f; }
+QPushButton:checked { background: #493f2d; border-color: #d9b66f; }
 QPushButton:disabled { color: #747a83; background: #24272b; }
 QPushButton#generateButton:enabled { background: #d9b66f; color: #231c12; border-color: #d9b66f; font-weight: 600; min-width: 72px; }
 QPushButton#generateButton:enabled:hover { border-color: #e3e5e8; }
+QPushButton#generateButton:enabled:pressed { background: #292c31; color: #d9b66f; border-color: #d9b66f; }
 QTableView { background: #17191c; alternate-background-color: #24272b; gridline-color: #41454b; border: 1px solid #41454b; selection-background-color: #493f2d; selection-color: #e3e5e8; }
 QHeaderView::section { background: #24272b; color: #9fa5ad; padding: 5px 6px; border: none; border-bottom: 1px solid #41454b; }
 QLabel#editorHeading { font-size: 19px; font-weight: 600; }

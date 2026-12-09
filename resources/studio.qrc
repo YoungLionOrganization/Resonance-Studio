@@ -4,7 +4,11 @@
     <file>i18n/tr.json</file>
     <file>i18n/az.json</file>
     <file>styles/dark.qss</file>
+    <file>styles/dark-down-disabled.xpm</file>
+    <file>styles/dark-down.xpm</file>
     <file>styles/light.qss</file>
+    <file>styles/light-down-disabled.xpm</file>
+    <file>styles/light-down.xpm</file>
     <file>styles/palette.json</file>
     <file>parameters.json</file>
   </qresource>
