@@ -239,5 +239,15 @@
   "Lazy": "Lazy — lazım olduqda yüklə",
   "Unloading + Lazy": "Unloading + Lazy",
   "Model lifecycle": "Model həyat dövrü",
-  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading çəkiləri saxlayır, unloading azad edir, lazy lazım olduqda yükləyir. Eksperimental müstəqil komponent rejimləri uyğun CUDA text2music tələb edir."
+  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading çəkiləri saxlayır, unloading azad edir, lazy lazım olduqda yükləyir. Eksperimental müstəqil komponent rejimləri uyğun CUDA text2music tələb edir.",
+  "DiT guidance is distilled in Turbo. Select Base or SFT for editable DiT CFG. LM CFG is separate.": "Turbo-da DiT yönləndirməsi distillə edilib. DiT CFG üçün Base və ya SFT seçin. LM CFG ayrı parametrdir.",
+  "Audio codec": "Audio kodeki",
+  "Native codec": "Standart kodek",
+  "Split codec (experimental)": "Ayrılmış kodek (eksperimental)",
+  "Verify codec parity (experimental)": "Kodek ekvivalentliyini yoxla (eksperimental)",
+  "GPU layer cache budget": "GPU qat keş büdcəsi",
+  "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.": "Ayrılmış kodek Adaptive, Unloading + Lazy və Turbo text2music tələb edir. GPU qat keşi əlavə olaraq GPU blok axını və checkpoint backing tələb edir.",
+  "Experimental codec requires Turbo text2music without source or reference audio.": "Eksperimental kodek mənbə və ya istinad audiosu olmadan Turbo text2music tələb edir.",
+  "CPU inference threads": "CPU inferensiya axınları",
+  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Bu iş üçün PyTorch intra-op axınlarını məhdudlaşdırın. Auto runtime standartını qoruyur."
 }
