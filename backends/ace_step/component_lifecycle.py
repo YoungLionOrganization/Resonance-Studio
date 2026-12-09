@@ -11,11 +11,13 @@ import weakref
 if __package__:
     from .checkpoint_backing import rebind_checkpoint
     from .system_probe import trim_host_allocator
+    from .audio_code_cache import install_batch_code_cache
     from .streaming import BlockStreamer, decoder_blocks
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
 else:
     from checkpoint_backing import rebind_checkpoint
     from system_probe import trim_host_allocator
+    from audio_code_cache import install_batch_code_cache
     from streaming import BlockStreamer, decoder_blocks
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
 
@@ -148,6 +150,12 @@ class ComponentLifecycle:
                     self.verify_releases()
                     return result
                 setattr(self.handler,name,decode_codes)
+                prepare=getattr(self.handler,"_prepare_batch",None)
+                if self.mode=="unloading_lazy" and callable(prepare):
+                    self.boundaries["_prepare_batch"]=prepare
+                    cached,batch=install_batch_code_cache(self.handler,decode_codes,prepare,self.emit)
+                    self.handler._decode_audio_codes_to_latents=cached
+                    self.handler._prepare_batch=batch
 
     def resolve(self,name):
         # A VAE context may be entered merely to decode LM audio codes
