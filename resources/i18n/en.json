@@ -239,5 +239,15 @@
   "Lazy": "Lazy",
   "Unloading + Lazy": "Unloading + Lazy",
   "Model lifecycle": "Model lifecycle",
-  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music."
+  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.",
+  "DiT guidance is distilled in Turbo. Select Base or SFT for editable DiT CFG. LM CFG is separate.": "DiT guidance is distilled in Turbo. Select Base or SFT for editable DiT CFG. LM CFG is separate.",
+  "Audio codec": "Audio codec",
+  "Native codec": "Native codec",
+  "Split codec (experimental)": "Split codec (experimental)",
+  "Verify codec parity (experimental)": "Verify codec parity (experimental)",
+  "GPU layer cache budget": "GPU layer cache budget",
+  "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.": "Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing.",
+  "Experimental codec requires Turbo text2music without source or reference audio.": "Experimental codec requires Turbo text2music without source or reference audio.",
+  "CPU inference threads": "CPU inference threads",
+  "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default.": "Limit PyTorch intra-op threads for this job. Auto preserves the runtime default."
 }
