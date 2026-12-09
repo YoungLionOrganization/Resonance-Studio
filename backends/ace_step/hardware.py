@@ -159,6 +159,33 @@ def desktop_profile(profile, work, memory, free, total, stage):
     return p
 
 
+def placement_candidates(profile, work, memory, free, total, stage='initial'):
+    """Explain cold admission for each policy without changing requested models."""
+    rows = []
+    available = memory.get('ram_free')
+    strategies = ('resident','staged','stream','hybrid') if profile['device'].startswith('cuda') else ('auto',)
+    for strategy in strategies:
+        candidate = desktop_profile(dict(profile, placement_policy=strategy), work, memory, free, total, stage)
+        candidate = select_lm_loader(candidate, work)
+        required = desktop_admission(work, candidate)
+        reasons = []
+        if candidate.get('policy_error'):
+            reasons.append(candidate['policy_error'])
+        if candidate.get('gpu_stage_lm_over_budget'):
+            reasons.append('LM exceeds CUDA budget')
+        if available is None:
+            reasons.append('Host RAM availability unknown')
+        elif available < required:
+            reasons.append('Host RAM below cold admission estimate')
+        rows.append(dict(strategy=candidate['desktop_strategy'], feasible=not reasons,
+                         reasons=reasons, ram_required_gib=round(required,3),
+                         ram_shortfall_gib=None if available is None else round(max(0,required-available),3),
+                         lm_vram_required_gib=round(lm_cuda_budget(work),3) if work['lm_gib'] and not candidate['lm_cpu'] else 0,
+                         usable_vram_gib=round(candidate['desktop_usable_vram_gib'],3),
+                         loader=candidate['effective_lm_loader']))
+    return rows
+
+
 def select_lm_loader(profile, work):
     """Separate checkpoint loading from runtime device placement."""
     p = dict(profile)

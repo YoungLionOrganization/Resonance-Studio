@@ -172,3 +172,18 @@ def test_lm_loader_policy_respects_residency(tmp_path):
     assert select_lm_loader(dict(staged,lm_loader_policy='direct_gpu'),work)['policy_error']
     hybrid=adapt_profile(p,work,{'ram_total':64,'ram_free':40},4,8)
     assert select_lm_loader(hybrid,work)['effective_lm_loader']=='standard'
+
+
+def test_candidate_rejections_report_both_budgets(tmp_path):
+    from backends.ace_step.hardware import placement_candidates
+    s=dict(repo=str(tmp_path),config='acestep-v15-turbo',lm='acestep-5Hz-lm-1.7B')
+    w=dict(workload(s,dict(audio_duration=15),True),dit_gib=4.46,lm_gib=3.45,aux_gib=1.42)
+    p=profile(**s,memory_mode='adaptive',stream_checkpoint_backing=True,lm_loader_policy='auto')
+    rows=placement_candidates(p,w,{'ram_total':14.53,'ram_free':7.914},5.541,7.5775)
+    assert not any(row['feasible'] for row in rows)
+    stream=next(row for row in rows if row['strategy']=='stream')
+    assert 'LM exceeds CUDA budget' in stream['reasons']
+    assert 'Host RAM below cold admission estimate' in stream['reasons']
+    assert stream['ram_shortfall_gib']>1.6
+    rich=placement_candidates(p,w,{'ram_total':64,'ram_free':40},4,8)
+    assert [r['strategy'] for r in rich if r['feasible']]==['hybrid']

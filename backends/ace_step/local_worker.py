@@ -11,14 +11,14 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
     from .lm_loading import low_memory_lm
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -436,7 +436,33 @@ class Runtime:
                     cold_admission = desktop_admission(work, profile)
                     available = ram_available()
                 admission = cold_admission
+            candidates = []
+            if profile.get('desktop_policy'):
+                snapshot = dict(memory, ram_free=available)
+                base = memory_profile(settings, free, total, duration=duration, lm_required=lm_required)
+                candidates = placement_candidates(base, work, snapshot, free, total, stage)
+                if settings.get('placement_policy','auto') == 'auto' and not cache_hit:
+                    feasible = next((row for row in candidates if row['feasible'] and
+                                    (stage == 'initial' or row['strategy'] != 'resident') and
+                                    (stage not in ('gpu_stage_stream','gpu_stage_single') or row['strategy'] != 'staged')), None)
+                    if feasible and feasible['strategy'] != profile['desktop_strategy']:
+                        profile = select_lm_loader(adapt_profile(dict(base, placement_policy=feasible['strategy']), work, snapshot, free, total, stage),work)
+                        profile['placement_policy']='auto'
+                        estimate=ram_required(work,profile)
+                        cold_admission=admission=desktop_admission(work,profile)
+            rejection = None
+            if profile.get('policy_error'):
+                rejection = profile['policy_error']
+            elif profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget'):
+                rejection = 'LM exceeds available desktop VRAM budget'
+            if guarded and available is not None and available < admission:
+                reason=f'Host RAM: {available:.3f} GiB available, {admission:.3f} GiB required'
+                rejection = f'{rejection}; {reason}' if rejection else reason
+            if profile.get('desktop_policy') and available is None:
+                rejection='System RAM availability unknown'
             self.emit('memory_plan', stage=stage, available_ram_gib=available,
+                      admission_status='rejected' if rejection else 'admitted',
+                      rejection_reason=rejection, placement_candidates=candidates,
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
@@ -449,6 +475,8 @@ class Runtime:
                       streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
                       vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
                       dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)
+            if profile.get('desktop_policy') and rejection:
+                raise RuntimeError('Adaptive admission rejected: '+rejection)
             if profile.get('policy_error'):
                 raise RuntimeError(profile['policy_error'])
             if profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget'):
