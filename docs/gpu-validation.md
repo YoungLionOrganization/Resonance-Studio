@@ -159,3 +159,35 @@ Re-run a short physical GPU case after changing instrumentation:
   --models acestep-v15-turbo --profiles stream \
   --lm acestep-5Hz-lm-1.7B --duration 15
 ```
+
+
+## Checkpoint-backed streaming (experimental, opt-in)
+
+The 9 December physical test of e3ae585 recorded peak process RSS 12.50 GiB,
+peak process swap 6.86 GiB (separate sampled extrema), 3.55 GiB peak CUDA
+allocation and 45.02 GiB cumulative decoder transfer traffic. The 10.83 GiB
+combined RAM estimate rejected two attempts at 9.92 and 10.03 GiB available.
+The successful attempt started at 11.59 GiB available. This is not evidence
+that lowering the admission threshold alone is safe.
+
+The new optional checkpoint-backed path remaps only frozen decoder weights
+whose checkpoint names, shapes, dtypes and values match exactly. It retains
+the original CPU parameters while temporary CUDA parameters execute, restores
+them without copying unchanged weights back, and rejects observed mutation.
+Buffer transfers retain their normal behavior. The safetensors-backed
+storage may be reclaimed by the OS; actual RAM/swap benefits require
+measurement. Admission is staged: DiT/auxiliary load is checked first,
+then LM load is checked independently after verified remapping and host
+allocator cleanup. An incompatible checkpoint fails explicitly, not with a
+silent fallback. The previous stream profile is unchanged when disabled.
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_gpu.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5" \
+  --models acestep-v15-turbo --profiles stream \
+  --lm acestep-5Hz-lm-1.7B --duration 15 --checkpoint-backing
+```
+
+Check report.json for checkpoint_backed_bytes, avoided_return_bytes,
+admission_ram_gib, before_lm_load and sampled stage memory. Compare at similar
+initial RAM/VRAM availability. The new path is not yet physically qualified.

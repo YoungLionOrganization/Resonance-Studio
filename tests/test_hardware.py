@@ -83,3 +83,12 @@ def test_streaming_direct_dit_unchanged(tmp_path):
     selected = adapt_profile(profile(memory_mode='stream', streaming=True, quantization=None), work, {}, 6.5, 7.58)
     assert selected['lm_cpu'] and selected['vae_cpu']
     assert selected['offload_dit'] and selected['serial']
+
+def test_staged_checkpoint_admission_has_separate_lm_guard(tmp_path):
+    from backends.ace_step.hardware import staged_ram_required, lm_load_ram_required
+    work=workload(dict(repo=str(tmp_path), config='acestep-v15-turbo', lm='acestep-5Hz-lm-1.7B'), dict(audio_duration=15), True)
+    p=profile(memory_mode='stream', streaming=True, quantization=None, lm_cpu=False, offload=True, offload_dit=True)
+    assert staged_ram_required(work,p)<ram_required(work,p)
+    assert abs(ram_required(work,p)-staged_ram_required(work,p)-work['lm_gib'])<1e-6
+    assert lm_load_ram_required(work,p)==work['lm_gib']+2
+    assert lm_load_ram_required(work,dict(p,lm_cpu=True))==2*work['lm_gib']+2

@@ -1,0 +1,39 @@
+# Runtime requirements and deployment
+
+## Current development build
+
+Resonance Studio is a native C++23 Qt 6 Widgets application. It launches
+a local Python worker through QProcess only when an inference job needs it.
+The worker communicates over stdin/stdout (JSON Lines). No HTTP server,
+Gradio UI, Ollama, separate desktop AI application or cloud API is required.
+
+| Component | Current requirement |
+|---|---|
+| GUI | Qt 6 Core, Gui, Widgets and Multimedia; Qt platform/media plugins |
+| Build from source | C++23 compiler, CMake, Ninja, Qt development files |
+| Inference | Existing compatible Python environment with ACE-Step dependencies, including PyTorch and safetensors |
+| Backend implementation | ACE-Step source checkout, configured in engine settings |
+| Models | Local DiT, VAE, text encoder and optional LM checkpoints |
+| NVIDIA acceleration | Compatible NVIDIA driver and CUDA-enabled PyTorch; CUDA toolkit is not inherently needed for prebuilt wheels |
+| Hardware status | Optional nvidia-smi; Linux RAM sampling uses procfs |
+| Audio | Qt Multimedia platform backend and codecs; ACE audio dependencies vary by requested format |
+
+Default Linux paths are ~/AI/music/ACE-Step-1.5 and ~/AI/.envs/ace,
+both configurable. The app starts the selected environment's bin/python
+(or Scripts/python.exe on Windows), not an arbitrary system interpreter.
+HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are set for desktop worker startup.
+The worker can retain loaded models between jobs; use Engine > Unload model
+to release them. Closing the app terminates the worker.
+
+## Distribution target (not implemented)
+
+A future installer should ship the native executable and required Qt runtime,
+a managed isolated Python runtime and version-pinned inference dependencies,
+a compatible ACE backend revision, and a model manager that downloads
+verified checkpoints on demand. Models should live in a separate shared
+cache, not be duplicated per application version. GPU drivers remain
+system requirements. The installer should support importing existing
+checkpoints/environments for advanced users, and should not require users
+to install or launch the ACE web UI. Runtime provisioning, offline
+installation, licensing and update verification remain release blockers.
+No release or installer has been published.

@@ -128,7 +128,7 @@ def git_revision(path):
         return None
 
 
-def tiny_cuda_parity(device):
+def tiny_cuda_parity(device, checkpoint_backing=False):
     """Independent real CUDA test: layer streaming must preserve eager outputs."""
     import torch
     from torch import nn
@@ -156,9 +156,10 @@ def tiny_cuda_parity(device):
         expected = model.to(device)(x).clone()
         model.to("cpu")
         reports = []
-        for max_blocks in (1, 3):
+        cases = [(1, False), (3, False)] + ([(1, True), (3, True)] if checkpoint_backing else [])
+        for max_blocks, reuse in cases:
             streamer = BlockStreamer(model, device, reserve_mib=256,
-                                     max_blocks=max_blocks)
+                                     max_blocks=max_blocks, reuse_cpu=reuse)
             streamer.activate()
             try:
                 actual = model(x)
@@ -168,7 +169,9 @@ def tiny_cuda_parity(device):
                 assert stats["completed_forwards"] == 1
                 assert stats["executed_blocks"] == 5
                 assert stats["max_resident_blocks"] <= max_blocks
-                reports.append(stats)
+                if reuse:
+                    assert stats["avoided_return_bytes"] > 0
+                reports.append(dict(stats, cpu_backing=reuse))
             finally:
                 streamer.deactivate()
             assert all(p.device.type == "cpu" for p in model.parameters())
@@ -245,7 +248,7 @@ def run_case(args, model, profile, directory):
                 streaming=streams, audio=audio, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), evidence_dir=str(directory))
 
 
-def gpu_probe(device):
+def gpu_probe(device, checkpoint_backing=False):
     import torch
     if not torch.cuda.is_available():
         raise RuntimeError("No CUDA GPU in this Python environment; actual test not run")
@@ -254,12 +257,12 @@ def gpu_probe(device):
                 gpu=torch.cuda.get_device_name(device),
                 compute_capability=torch.cuda.get_device_capability(device),
                 total_vram_bytes=torch.cuda.get_device_properties(device).total_memory,
-                tiny_cuda_parity=tiny_cuda_parity(device))
+                tiny_cuda_parity=tiny_cuda_parity(device, checkpoint_backing))
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--internal-gpu-probe":
-        print(json.dumps(gpu_probe(sys.argv[2])))
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--internal-gpu-probe":
+        print(json.dumps(gpu_probe(sys.argv[2], len(sys.argv)==4 and sys.argv[3]=="backing")))
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ace-repo", type=Path, required=True)
@@ -299,7 +302,7 @@ def main():
     save()
     try:
         # Isolate the CUDA parity probe; its context is gone before model inference.
-        probe = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--internal-gpu-probe", args.device],
+        probe = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--internal-gpu-probe", args.device] + (["backing"] if args.checkpoint_backing else []),
                                capture_output=True, text=True, timeout=120)
         if probe.returncode:
             raise RuntimeError(probe.stderr.strip() or "CUDA probe failed")
