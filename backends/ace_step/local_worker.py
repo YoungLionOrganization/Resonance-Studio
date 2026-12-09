@@ -11,7 +11,7 @@ import traceback
 import time
 
 if __package__:
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from .checkpoint_backing import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -20,7 +20,7 @@ if __package__:
     from .sequential import SequentialDispatch
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile
     from checkpoint_backing import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -104,34 +104,6 @@ def needs_lm(op, raw):
     if raw.get('task_type') in ('cover', 'repaint', 'extract'):
         return False
     return any(raw.get(k, True) for k in ('thinking', 'use_cot_metas', 'use_cot_caption', 'use_cot_language'))
-
-
-def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_required=False):
-    p = dict(settings)
-    mode = p.get('memory_mode', 'auto')
-    cuda = p['device'].startswith('cuda')
-    auto = mode != 'manual' and cuda
-    constrained = total < 12 or free < 9
-    safe = cuda and (mode == 'safe' or recovery)
-    if auto or safe:
-        p.update(offload=total < 20 or free < 16 or safe, offload_dit=constrained or safe)
-        if constrained or safe:
-            p['backend'] = 'pt'
-        if (mode in ('auto', 'gpu') and not safe and total >= 7.5 and free >= 6.5
-                and p.get('quantization', 'auto') != 'off'
-                and (duration is not None and 0 < duration <= (300 if mode == 'gpu' else 180) and not lm_required
-                     or mode == 'gpu' and duration is None and not lm_required)):
-            p.update(offload_dit=False, offload=True)
-    quant = p.get('quantization', 'auto')
-    p['quantization'] = 'int8_weight_only' if cuda and (quant == 'int8' or (quant == 'auto' and (total < 20 or free < 16))) else None
-    p.update(serial=safe or (auto and constrained), vae_cpu=safe, lm_cpu=safe)
-    if cuda and mode == 'stream':
-        # Do not combine with quantized/compiled weights until validated.
-        p.update(streaming=True, quantization=None, offload=True, offload_dit=True,
-                 serial=True, backend='pt', lm_cpu=True, vae_cpu=True)
-    else:
-        p['streaming'] = False
-    return p
 
 
 def recovery_signature(settings, request):

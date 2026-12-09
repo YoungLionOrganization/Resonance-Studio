@@ -1,40 +1,10 @@
 """Conservative hardware planning. No torch import and no checkpoint mutation."""
-import os
-import platform
 from pathlib import Path
 
-GIB = 1024**3
-
-
-def system_memory(path='/proc/meminfo', *, include_cpu=True):
-    values = {}
-    try:
-        for line in Path(path).read_text().splitlines():
-            key, value = line.split(':', 1)
-            if key in ('MemTotal', 'MemAvailable', 'SwapTotal', 'SwapFree'):
-                values[key] = round(int(value.split()[0]) / 1024**2, 3)
-    except (OSError, ValueError, IndexError):
-        pass
-    if path == '/proc/meminfo' and values.get('MemAvailable') is None:
-        try:
-            import psutil
-            vm, swap = psutil.virtual_memory(), psutil.swap_memory()
-            values.update(MemTotal=vm.total/GIB, MemAvailable=vm.available/GIB,
-                          SwapTotal=swap.total/GIB, SwapFree=swap.free/GIB)
-        except (ImportError, OSError, RuntimeError):
-            pass
-    cpu = platform.processor() or platform.machine()
-    if include_cpu:
-        try:
-            for line in Path('/proc/cpuinfo').read_text().splitlines():
-                if line.startswith('model name'):
-                    cpu = line.split(':', 1)[1].strip()
-                    break
-        except OSError:
-            pass
-    return dict(cpu=cpu, ram_total=values.get('MemTotal'), ram_free=values.get('MemAvailable'),
-                swap_total=values.get('SwapTotal'), swap_free=values.get('SwapFree'),
-                cpu_threads=os.cpu_count(), platform=platform.system())
+if __package__:
+    from .system_probe import GIB, system_memory
+else:
+    from system_probe import GIB, system_memory
 
 
 def weight_gib(root, name):
@@ -429,3 +399,31 @@ def critical_pressure(memory):
     """Require low physical RAM AND exhausted swap; unknown metrics are not evidence."""
     ram, swap = memory.get('ram_free'), memory.get('swap_free')
     return ram is not None and swap is not None and ram < 0.75 and swap < 1.0
+
+
+def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_required=False):
+    p = dict(settings)
+    mode = p.get('memory_mode', 'auto')
+    cuda = p['device'].startswith('cuda')
+    auto = mode != 'manual' and cuda
+    constrained = total < 12 or free < 9
+    safe = cuda and (mode == 'safe' or recovery)
+    if auto or safe:
+        p.update(offload=total < 20 or free < 16 or safe, offload_dit=constrained or safe)
+        if constrained or safe:
+            p['backend'] = 'pt'
+        if (mode in ('auto', 'gpu') and not safe and total >= 7.5 and free >= 6.5
+                and p.get('quantization', 'auto') != 'off'
+                and (duration is not None and 0 < duration <= (300 if mode == 'gpu' else 180) and not lm_required
+                     or mode == 'gpu' and duration is None and not lm_required)):
+            p.update(offload_dit=False, offload=True)
+    quant = p.get('quantization', 'auto')
+    p['quantization'] = 'int8_weight_only' if cuda and (quant == 'int8' or (quant == 'auto' and (total < 20 or free < 16))) else None
+    p.update(serial=safe or (auto and constrained), vae_cpu=safe, lm_cpu=safe)
+    if cuda and mode == 'stream':
+        # Do not combine with quantized/compiled weights until validated.
+        p.update(streaming=True, quantization=None, offload=True, offload_dit=True,
+                 serial=True, backend='pt', lm_cpu=True, vae_cpu=True)
+    else:
+        p['streaming'] = False
+    return p

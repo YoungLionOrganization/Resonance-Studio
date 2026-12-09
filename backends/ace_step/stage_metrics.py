@@ -4,27 +4,19 @@ Sampled peaks are lower bounds, not allocator high-water marks.
 No CUDA synchronization, allocator reset, offload changes or tensor copies.
 """
 from contextlib import contextmanager
-from pathlib import Path
 from functools import wraps
 import sys
 import time
 import threading
 
+if __package__:
+    from .system_probe import process_memory
+else:
+    from system_probe import process_memory
+
 
 def snapshot(device):
-    sample = {}
-    try:
-        for line in Path("/proc/self/status").read_text().splitlines():
-            if line.startswith("VmRSS:"):
-                sample["process_rss_bytes"] = int(line.split()[1])*1024
-            elif line.startswith("VmSwap:"):
-                sample["process_swap_bytes"] = int(line.split()[1])*1024
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                sample["host_available_bytes"] = int(line.split()[1])*1024
-                break
-    except (OSError, ValueError, IndexError):
-        pass
+    sample = process_memory()
     torch = sys.modules.get("torch")
     if torch is not None and device.startswith("cuda"):
         try:
