@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "combo_popup.h"
 #include "runtime_paths.h"
 #include <QtWidgets>
 #include <QJsonDocument>
@@ -88,25 +89,25 @@ void Workspace::chooseEngineSettings()
     section("Runtime and models");
     auto *environment = new QLineEdit(engine.value("env").toString(), &dialog);
     form.addRow(trKey("Python environment"), environment);
-    auto *dit = new QComboBox(&dialog);
+    auto *dit = new StudioComboBox(&dialog);
     dit->setEditable(true);
     auto *models = qobject_cast<QComboBox *>(fields.value("model"));
     for (int i = 0; i < models->count(); ++i)
         if (!models->itemData(i).toString().isEmpty()) dit->addItem(models->itemData(i).toString());
     dit->setCurrentText(engine.value("config").toString());
     form.addRow(trKey("Default DiT"), dit);
-    auto *lm = new QComboBox(&dialog);
+    auto *lm = new StudioComboBox(&dialog);
     lm->setEditable(true);
     const QDir checkpoints(QDir(engine.value("repo").toString()).filePath("checkpoints"));
     lm->addItems(checkpoints.entryList({"acestep-5Hz-lm-*"}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name));
     lm->setCurrentText(engine.value("lm").toString());
     form.addRow(trKey("LM model"), lm);
-    auto *device = new QComboBox(&dialog);
+    auto *device = new StudioComboBox(&dialog);
     device->addItems({"cuda", "cpu", "auto"});
     device->setCurrentText(engine.value("device").toString());
     form.addRow(trKey("Device"), device);
     section("Memory and execution");
-    auto *mode = new QComboBox(&dialog);
+    auto *mode = new StudioComboBox(&dialog);
     mode->addItem(trKey("Automatic (adaptive desktop)"), "adaptive");
     mode->addItem(trKey("Legacy automatic"), "auto");
     mode->addItem(trKey("GPU preferred"), "gpu");
@@ -115,7 +116,7 @@ void Workspace::chooseEngineSettings()
     mode->addItem(trKey("Experimental layer streaming"), "stream");
     mode->setCurrentIndex(qMax(0, mode->findData(engine.value("memory_mode").toString())));
     form.addRow(trKey("Memory profile"), mode);
-    auto *placement=new QComboBox(&dialog);
+    auto *placement=new StudioComboBox(&dialog);
     placement->addItem(trKey("Automatic placement"),"auto");
     placement->addItem(trKey("Resident GPU"),"resident");
     placement->addItem(trKey("Stage-wise GPU"),"staged");
@@ -125,7 +126,7 @@ void Workspace::chooseEngineSettings()
     placement->setCurrentIndex(qMax(0,placement->findData(settings.value("ace-placement-policy","auto").toString())));
     placement->setToolTip(trKey("Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory."));
     form.addRow(trKey("Resource placement"),placement);
-    auto *lifecycle=new QComboBox(&dialog);
+    auto *lifecycle=new StudioComboBox(&dialog);
     lifecycle->addItem(trKey("Automatic lifecycle"),"auto");
     lifecycle->addItem(trKey("Offloading"),"offloading");
     lifecycle->addItem(trKey("Unloading"),"unloading");
@@ -174,7 +175,7 @@ void Workspace::chooseEngineSettings()
     backing->setChecked(engine.value("stream_checkpoint_backing").toBool());
     backing->setToolTip(trKey("Experimental: reuse exact checkpoint weights and check RAM before loading the LM."));
     form.addRow(trKey("Checkpoint-backed streaming"), backing);
-    auto *codec = new QComboBox(&dialog);
+    auto *codec = new StudioComboBox(&dialog);
     codec->addItem(trKey("Native codec"), "native");
     codec->addItem(trKey("Split codec (experimental)"), "split");
     codec->addItem(trKey("Verify codec parity (experimental)"), "verify");
@@ -193,7 +194,7 @@ void Workspace::chooseEngineSettings()
     streamNotice->setObjectName("streamNotice");
     streamNotice->setWordWrap(true);
     form.addRow(streamNotice);
-    auto *quant = new QComboBox(&dialog);
+    auto *quant = new StudioComboBox(&dialog);
     quant->addItem(trKey("Auto"), "auto");
     quant->addItem("INT8", "int8");
     quant->addItem(trKey("Off"), "off");
@@ -236,7 +237,7 @@ void Workspace::chooseEngineSettings()
     auto *enableLm = new QCheckBox(&dialog);
     enableLm->setChecked(engine.value("init_llm").toBool());
     form.addRow(trKey("Enable LM"), enableLm);
-    auto *lmLoader=new QComboBox(&dialog);
+    auto *lmLoader=new StudioComboBox(&dialog);
     lmLoader->addItem(trKey("Automatic loader"),"auto");
     lmLoader->addItem(trKey("Native ACE loader"),"standard");
     lmLoader->addItem(trKey("Low-memory BF16 host loader"),"bf16_host");
@@ -251,7 +252,6 @@ void Workspace::chooseEngineSettings()
     connect(enableLm,&QCheckBox::toggled,&dialog,updateLmControls);
     connect(device,&QComboBox::currentTextChanged,&dialog,updateLmControls);
     updateLmControls();
-    for (auto *combo : dialog.findChildren<QComboBox *>()) combo->view()->setMouseTracking(true);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(trKey("OK"));
     buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
