@@ -180,14 +180,18 @@ def select_lifecycle(profile, work, memory):
         selected='offloading'
         if eligible:
             free=memory.get('ram_free')
-            cold=desktop_admission(work,dict(p,effective_lifecycle='offloading'))
+            eager=ram_required(work,p)+p['desktop_ram_reserve_gib']
             if free is not None:
-                if free<cold+1:
+                if free<eager:
                     selected='unloading_lazy'
-                elif free<cold+3:
+                elif free<eager+2:
                     selected='unloading'
-                else:
+                elif free<eager+5:
                     selected='lazy'
+                else:
+                    selected='offloading'
+                if p.get('sequential'):
+                    selected='unloading_lazy'
     p.update(lifecycle_policy=requested,effective_lifecycle=selected)
     if selected=='offloading':
         return p

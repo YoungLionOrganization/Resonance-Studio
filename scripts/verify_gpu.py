@@ -233,6 +233,7 @@ def run_case(args, model, profile, directory):
                   low_memory_lm=args.low_memory_lm,
                   lm_loader_policy=args.lm_loader or ("bf16_host" if args.low_memory_lm else "auto" if profile == "adaptive" else "standard"),
                   placement_policy=args.placement,
+                  lifecycle_policy=args.lifecycle,
                   desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
                   desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
@@ -265,6 +266,15 @@ def run_case(args, model, profile, directory):
         raise ValueError('No direct GPU LM load evidence')
     if args.placement == 'sequential' and not any(e.get('event')=='component_lifecycle' and e.get('component')=='lm' and e.get('state')=='released' for e in events):
         raise ValueError('No sequential LM release evidence')
+    lifecycle_events = report_events(directory, 'component_lifecycle')
+    mode = final_plan.get('effective_lifecycle','offloading')
+    for component in ('model','vae','text_encoder'):
+        if mode in ('lazy','unloading_lazy'):
+            if not any(e.get('component')==component and e.get('state')=='deferred' for e in lifecycle_events):
+                raise ValueError('Missing lazy evidence for '+component)
+        if mode in ('unloading','unloading_lazy'):
+            if not any(e.get('component')==component and e.get('state')=='released' for e in lifecycle_events):
+                raise ValueError('Missing release evidence for '+component)
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
@@ -296,6 +306,7 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
     parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--lifecycle", choices=("auto","offloading","unloading","lazy","unloading_lazy"), default="auto", help="Independent component lifecycle for adaptive mode")
     parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid","sequential"), default="auto", help="Placement policy for adaptive mode")
     parser.add_argument("--lm-loader", choices=("auto","standard","bf16_host","direct_gpu"), default=None)
     parser.add_argument("--low-memory-lm", action="store_true", help="Experimental direct BF16 safetensors LM loading")

@@ -841,6 +841,7 @@ QJsonObject Workspace::engineSettings() const
         {"backend", "pt"},
         {"memory_mode", settings.value("ace-memory", "adaptive").toString()},
         {"placement_policy", settings.value("ace-placement-policy", "auto").toString()},
+        {"lifecycle_policy", settings.value("ace-lifecycle-policy", "auto").toString()},
         {"desktop_ram_reserve_mib", settings.value("desktop-ram-reserve", 0).toInt()},
         {"desktop_vram_reserve_mib", settings.value("desktop-vram-reserve", 0).toInt()},
         {"stream_max_blocks", settings.value("ace-stream-blocks", 4).toInt()},
@@ -988,6 +989,15 @@ void Workspace::chooseEngineSettings()
     placement->setCurrentIndex(qMax(0,placement->findData(engine.value("placement_policy").toString())));
     placement->setToolTip(trKey("Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory."));
     form.addRow(trKey("Resource placement"),placement);
+    auto *lifecycle=new QComboBox(&dialog);
+    lifecycle->addItem(trKey("Automatic lifecycle"),"auto");
+    lifecycle->addItem(trKey("Offloading"),"offloading");
+    lifecycle->addItem(trKey("Unloading"),"unloading");
+    lifecycle->addItem(trKey("Lazy"),"lazy");
+    lifecycle->addItem(trKey("Unloading + Lazy"),"unloading_lazy");
+    lifecycle->setCurrentIndex(qMax(0,lifecycle->findData(engine.value("lifecycle_policy").toString())));
+    lifecycle->setToolTip(trKey("Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music."));
+    form.addRow(trKey("Model lifecycle"),lifecycle);
     auto *ramReserve=new QSpinBox(&dialog);
     ramReserve->setRange(0,65536);ramReserve->setSingleStep(256);ramReserve->setSpecialValueText(trKey("Auto"));ramReserve->setSuffix(" MiB");
     ramReserve->setValue(engine.value("desktop_ram_reserve_mib").toInt());
@@ -1035,6 +1045,7 @@ void Workspace::chooseEngineSettings()
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
         const bool streaming = mode->currentData().toString() == "stream" || gpuStage || adaptive;
         placement->setEnabled(adaptive);
+        lifecycle->setEnabled(adaptive);
         ramReserve->setEnabled(adaptive);vramReserve->setEnabled(adaptive);idleTimeout->setEnabled(adaptive);
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
@@ -1079,6 +1090,7 @@ void Workspace::chooseEngineSettings()
     settings.setValue("ace-device", device->currentText());
     settings.setValue("ace-memory", mode->currentData().toString());
     settings.setValue("ace-placement-policy", placement->currentData().toString());
+    settings.setValue("ace-lifecycle-policy", lifecycle->currentData().toString());
     settings.setValue("ace-stream-blocks", streamBlocks->value());
     settings.setValue("ace-stream-reserve", streamReserve->value());
     settings.setValue("ace-stream-budget", streamBudget->value());

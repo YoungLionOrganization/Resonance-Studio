@@ -232,5 +232,12 @@
   "Direct GPU BF16 (experimental)": "Doğrudan GPU BF16 (deneysel)",
   "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.": "Doğrudan GPU tam GPU yerleşimi ve uyumlu Transformers gerektirir. Otomatik mod uygunsa doğrulanmış BF16 yükleyiciyi kullanır.",
   "LM loading method": "LM yükleme yöntemi",
-  "Sequential LM then DiT (experimental)": "Sıralı LM ve DiT (deneysel)"
+  "Sequential LM then DiT (experimental)": "Sıralı LM ve DiT (deneysel)",
+  "Automatic lifecycle": "Otomatik yaşam döngüsü",
+  "Offloading": "Offloading — RAM'e aktar",
+  "Unloading": "Unloading — bellekten kaldır",
+  "Lazy": "Lazy — gerektiğinde yükle",
+  "Unloading + Lazy": "Unloading + Lazy",
+  "Model lifecycle": "Model yaşam döngüsü",
+  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading ağırlıkları korur, unloading serbest bırakır, lazy ihtiyaç anında yükler. Deneysel bağımsız bileşen modları uyumlu CUDA text2music gerektirir."
 }

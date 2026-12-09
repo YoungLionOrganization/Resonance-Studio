@@ -232,5 +232,12 @@
   "Direct GPU BF16 (experimental)": "Direct GPU BF16 (experimental)",
   "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.": "Direct GPU requires resident placement and compatible Transformers. Automatic uses the validated BF16 host loader when suitable.",
   "LM loading method": "LM loading method",
-  "Sequential LM then DiT (experimental)": "Sequential LM then DiT (experimental)"
+  "Sequential LM then DiT (experimental)": "Sequential LM then DiT (experimental)",
+  "Automatic lifecycle": "Automatic lifecycle",
+  "Offloading": "Offloading",
+  "Unloading": "Unloading",
+  "Lazy": "Lazy",
+  "Unloading + Lazy": "Unloading + Lazy",
+  "Model lifecycle": "Model lifecycle",
+  "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music.": "Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music."
 }
