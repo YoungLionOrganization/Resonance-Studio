@@ -170,12 +170,13 @@ def process_memory_detail():
             if key in ('process_pss_bytes','process_uss_bytes','process_swap_bytes')}
 
 
-def trim_host_allocator():
+def trim_host_allocator(*, collect=True):
     """Return freed heap pages to the OS where the C library supports it.
 
     malloc_trim is a glibc extension; other platforms only run the collector.
     """
-    gc.collect()
+    if collect:
+        gc.collect()
     if not sys.platform.startswith('linux'):
         return
     try:
