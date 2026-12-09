@@ -297,6 +297,50 @@ remains deferred.
   hidden selection and refresh restoration. No new dependency or
   physical inference performance claim.
 
+## Full device regression — RTX 5060, 10 December 2026
+
+User-provided suite for Resonance dca8b7e2 and the existing ACE environment:
+31 passed command groups, 1 failed, 1 skipped and 1 unavailable. Native
+configure/build/install and CTest (2/2) passed; Development CI #178 also
+passed. All 25 actual inference cases across the 16 GPU reports passed.
+Six installed DiTs, two installed LMs, six Turbo profiles, exact codec
+parity, split-only materialization, both BF16 loaders, bounded cache and
+15/60/180-second requests produced valid finite, non-silent audio.
+The local pytest run was skipped because no existing interpreter had pytest.
+
+Wayland smoke failed with Qt's grabbing-popup diagnostic: the synthetic
+showPopup invocation lacked compositor-issued input. Keep the synthetic
+mouse/pixel regression in offscreen CTest; on Wayland explicitly skip just
+that assertion, log the coverage gap, and run the remaining smoke checks.
+This does not establish real pointer behavior. Added --native-only and
+--test-python to verify_device.py for focused follow-up without rerunning
+the successful GPU matrix. No inference defaults changed.
+
+Representative measurements (seconds include fresh worker and validation):
+
+| Configuration | Wall seconds | Decoder H2D GiB |
+|---|---:|---:|
+| Turbo 15 s, no LM, Auto | 16.84 | Not measured |
+| Turbo 15 s, no LM, Adaptive | 20.07 | Not measured |
+| Turbo 15 s, 1.7B LM, split BF16 host (2 runs mean) | 34.19 | 22.51 |
+| Turbo 15 s, 1.7B LM, split direct GPU (2 runs mean) | 33.39 | 22.51 |
+| Direct GPU + 1024 MiB cache (2 runs mean) | 34.39 | 15.94 |
+| Direct GPU + cache + 4 CPU threads (2 runs mean) | 31.86 | 15.94 |
+| Direct GPU + cache, 60 s | 36.41 | 15.94 |
+| Direct GPU + cache, 180 s | 54.14 | 15.94 |
+
+Cached cases saved about 29.2% of logical decoder upload traffic and
+reported 56 hits and one full DiT materialization. Cache alone did not
+consistently reduce wall time in this matrix. The 4-thread cap is promising
+but two runs under differing host/cache conditions do not warrant a new
+default. 60/180 s outputs were exactly 2,880,000 / 8,640,000 frames at
+48 kHz stereo. Peak sampled RSS for split/direct/cached cases was often
+8–9 GiB, whereas independently sampled anonymous RSS was about 3–4 GiB.
+File-backed RSS is substantial, not equivalent to private heap usage;
+independent peak values cannot be summed. Swap and file-cache conditions
+varied. Further work: distinguish load/rebind costs, warm worker, real
+CPU inference, manual desktop interaction and audio quality review.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
