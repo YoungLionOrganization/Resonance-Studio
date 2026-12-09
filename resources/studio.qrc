@@ -9,6 +9,8 @@
     <file>styles/light.qss</file>
     <file>styles/light-down-disabled.xpm</file>
     <file>styles/light-down.xpm</file>
+    <file>styles/checkmark.xpm</file>
+    <file>styles/checkmixed.xpm</file>
     <file>styles/palette.json</file>
     <file>parameters.json</file>
   </qresource>
