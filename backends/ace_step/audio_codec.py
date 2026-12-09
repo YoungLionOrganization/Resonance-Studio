@@ -100,6 +100,22 @@ def load_selected(module, prefix, entries, opener=None):
     return module
 
 
+def construct_quantizer(factory, config, dtype):
+    """Match native from_pretrained's construction dtype for derived FSQ buffers.
+
+    The worker serializes requests. PyTorch's default dtype is process-global;
+    restrict the override to the constructor and restore it even on failure.
+    """
+    import torch
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(dtype)
+        return factory(dim=config.fsq_dim, levels=config.fsq_input_levels,
+                       num_quantizers=config.fsq_input_num_quantizers)
+    finally:
+        torch.set_default_dtype(previous)
+
+
 def construct_codec(handler, checkpoint, entries):
     import torch
     from transformers.dynamic_module_utils import get_class_from_dynamic_module
@@ -119,8 +135,7 @@ def construct_codec(handler, checkpoint, entries):
     # Constructors run on CPU so non-persistent FSQ/rotary buffers are initialized
     # normally. Restore RNG state; no full model or decoder constructor is called.
     with torch.random.fork_rng(devices=[]), torch.device('cpu'), torch.no_grad():
-        quantizer=native.ResidualFSQ(dim=config.fsq_dim,levels=config.fsq_input_levels,
-                                    num_quantizers=config.fsq_input_num_quantizers)
+        quantizer=construct_quantizer(native.ResidualFSQ,config,handler.dtype)
         detokenizer=native.AudioTokenDetokenizer(config)
         load_selected(quantizer,'tokenizer.quantizer.',entries)
         load_selected(detokenizer,'detokenizer.',entries)
