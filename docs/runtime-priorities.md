@@ -257,6 +257,27 @@ No new physical GPU evidence; preserve all previously qualified results.
   totals as H2D. Cache avoided H2D and checkpoint avoided return bytes
   remain separate. No new physical performance evidence.
 
+## Explicit combo popup highlight and RSS attribution — 2026-12-10
+
+The prior QSS-only popup hover was reported invisible on a real desktop.
+StudioComboBox now uses a native Qt item delegate for full-row highlight.
+Viewport mouse tracking records the actual hovered model index, without
+consuming events or modifying the committed combo value. The delegate
+uses the theme accent with contrasting text; keyboard selection retains
+Qt's navigation, and the System mode uses its palette. The same widget
+is used by workspace, application preferences and engine settings.
+The native smoke test sends mouse moves to two popup rows and verifies
+the rendered highlight color moves without changing the committed value.
+Real desktop behavior still requires confirmation.
+
+Linux process telemetry samples RssAnon, RssFile and RssShmem from the
+existing /proc/self/status read; no additional expensive smaps polling.
+Repeat summaries report these independently when available. This helps
+separate heap-like RSS from mapped files (not all anonymous RSS is heap
+and not all file RSS is checkpoint storage). Independently sampled
+peaks need not add to total peak RSS. Admission thresholds, loader
+defaults and model quality remain unchanged.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
