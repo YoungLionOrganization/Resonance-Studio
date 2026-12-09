@@ -61,3 +61,25 @@ def test_rebind_incremental_reclaim_preserves_weights(tmp_path, monkeypatch):
     assert events[-1]['mapped_bytes']==count
     assert all(e['process_rss_bytes']==123 for e in events)
     assert all(torch.equal(p,before[name]) for name,p in model.named_parameters())
+
+
+def test_rebind_rejects_external_alias_before_mutation(tmp_path):
+    model=make_model()
+    model.alias=model.decoder.layers[0].weight
+    _,blocks=decoder_blocks(model)
+    before=blocks[0].weight
+    with pytest.raises(RuntimeError,match="shared decoder parameter"):
+        rebind_checkpoint(model,blocks,tmp_path)
+    assert blocks[0].weight is before and model.alias is before
+
+
+def test_missing_late_weight_preserves_original_slots(tmp_path):
+    model=make_model()
+    _,blocks=decoder_blocks(model)
+    before=dict(model.named_parameters())
+    weights={name:p.detach().clone() for name,p in before.items()}
+    weights.pop(next(reversed(weights)))
+    save_file(weights,str(tmp_path/"model.safetensors"))
+    with pytest.raises(RuntimeError,match="missing decoder weight"):
+        rebind_checkpoint(model,blocks,tmp_path)
+    assert all(p is before[name] for name,p in model.named_parameters())
