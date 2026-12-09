@@ -180,6 +180,27 @@ def tiny_cuda_parity(device, checkpoint_backing=False):
                 assert stats["avoided_return_bytes"] > 0
             reports.append(dict(stats, cpu_backing=reuse))
             assert all(p.device.type == "cpu" for p in model.parameters())
+        if checkpoint_backing:
+            # The small deterministic decoder must reuse frozen weights across
+            # forwards, produce the same result and release every cached block.
+            streamer = BlockStreamer(model, device, reserve_mib=256,
+                                     max_blocks=2, reuse_cpu=True, cache_mib=1)
+            streamer.activate()
+            try:
+                for _ in range(3):
+                    torch.testing.assert_close(model(x), expected, rtol=1e-5, atol=1e-6)
+                stats = streamer.stats()
+                assert stats['completed_forwards'] == 3
+                assert stats['cache_hits'] > 0
+                assert stats['cache_saved_h2d_bytes'] > 0
+                assert stats['cache_peak_bytes'] <= 1024**2
+                assert stats['max_resident_blocks'] < 5
+                assert stats['transfer_bytes'] + stats['cache_saved_h2d_bytes'] == 3*sum(streamer.sizes)
+            finally:
+                streamer.deactivate()
+            assert not streamer.cached and not streamer.resident
+            assert all(p.device.type == 'cpu' for p in model.parameters())
+            reports.append(dict(streamer.stats(), cpu_backing=True))
     return reports
 
 
