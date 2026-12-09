@@ -197,8 +197,8 @@ No new physical GPU evidence; preserve all previously qualified results.
   cache and CPU thread cap. Split requires compatible Adaptive
   unloading_lazy Turbo text2music; layer cache additionally requires
   explicit stream placement and checkpoint backing. Incompatible controls
-  reset to native/zero in the settings dialog; queue rejects unsupported
-  codec tasks. Native codec and zero cache remain defaults.
+  are disabled; effective job settings use native/zero without overwriting
+  saved GPU preferences. The queue rejects unsupported codec tasks. Native codec and zero cache remain defaults.
 - Optional CPU thread cap is scoped to one serialized PyTorch inference
   attempt, limited by process affinity and the existing intra-op pool;
   restores prior value even on failure. Zero preserves default. No claim
@@ -220,6 +220,22 @@ No new physical GPU evidence; preserve all previously qualified results.
   default CPU cap, then explicit cap (e.g. 4). Compare RAM, swap, CPU,
   wall time and H2D; then expand to 60/180 s. No automatic policy changes
   based on unqualified measurements.
+
+## Desktop UI refinement — 2026-12-09
+
+- Dark Gold and Light QSS now use clearer dock and table headings,
+  stronger selected-tab hierarchy, a dedicated CFG explanation style,
+  and a readable track summary. Duplicate focus selectors removed.
+  System theme still uses the native palette, without a custom stylesheet.
+- Engine settings grouped into runtime/models, memory/execution,
+  experimental optimizations and language model, with EN/TR/AZ headings.
+- Saved adaptive GPU placement, lifecycle, codec and cache preferences
+  are retained while switching to CPU or legacy memory modes. The
+  effective worker payload masks incompatible settings; an isolated
+  native workspace smoke test covers switching away and back.
+- No new dependency, GPU defaults, quality changes or physical
+  performance claims. Native CI and visual review at normal and
+  narrow window sizes remain required.
 
 ## Open work (priority order)
 
