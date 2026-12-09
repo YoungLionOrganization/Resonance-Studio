@@ -11,7 +11,7 @@ import time
 if __package__:
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile, attempt_profile, cold_profile
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile
     from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -22,7 +22,7 @@ if __package__:
 else:
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, memory_profile, attempt_profile, cold_profile
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile
     from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -432,6 +432,23 @@ class Runtime:
                     profile['component_workload']=work
                     estimate=ram_required(work,profile)
                     cold_admission=admission=desktop_admission(work,profile)
+            vram_samples = []
+            if (profile.get('desktop_policy') and profile.get('gpu_stage_lm_over_budget')
+                    and lm_required and not cache_hit and not profile.get('policy_error')):
+                required = lm_cuda_budget(work)+profile['desktop_vram_reserve_gib']
+                if 0 < required-free <= .375:
+                    latest = [free,total]
+                    def sample_vram():
+                        latest[:] = self.hardware(settings)
+                        return latest[0]
+                    vram_samples = settled_vram(required,sample_vram,time.sleep)
+                    free,total = latest
+                    memory = system_memory()
+                    available = ram_available()
+                    profile,candidates = cold_profile(settings,work,dict(memory,ram_free=available),free,total,stage)
+                    profile['component_workload']=work
+                    estimate = ram_required(work,profile)
+                    cold_admission = admission = desktop_admission(work,profile)
             rejection = None
             if profile.get('policy_error'):
                 rejection = profile['policy_error']
@@ -448,6 +465,7 @@ class Runtime:
                       admission_status='rejected' if rejection else 'admitted',
                       selected_strategy=None if rejection else profile.get('desktop_strategy'),
                       rejection_reason=rejection, placement_candidates=candidates,
+                      vram_admission_samples_gib=[round(v,3) for v in vram_samples if v is not None],
                       admission_ram_gib=round(admission,3), checkpoint_backing=bool(profile.get('stream_checkpoint_backing')),
                       model_cache_hit=cache_hit, cold_admission_ram_gib=round(cold_admission,3),
                       desktop_strategy=profile.get('desktop_strategy'), placement_policy=profile.get('placement_policy'),
@@ -457,7 +475,7 @@ class Runtime:
                       desktop_vram_reserve_gib=profile.get('desktop_vram_reserve_gib'), desktop_usable_vram_gib=profile.get('desktop_usable_vram_gib'),
                       estimated_ram_gib=round(estimate, 3), free_vram_gib=round(free, 3),
                       swap_free_gib=system_memory(include_cpu=False).get('swap_free'),
-                      lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'cuda_bf16_offload' if profile['offload'] else 'direct_gpu_bf16' if profile.get('direct_gpu_lm') else 'cuda'),
+                      lm_placement=('none' if not lm_required else 'cpu_fp32' if profile['lm_cpu'] else 'direct_gpu_bf16' if profile.get('direct_gpu_lm') else 'cuda_bf16_offload' if profile['offload'] else 'cuda'),
                       streaming=bool(profile.get('streaming')), gpu_stage=bool(profile.get('gpu_stage')),
                       vae_placement='cpu' if profile['vae_cpu'] else 'cuda_preferred' if cuda else 'cpu',
                       dit_placement='block_stream' if profile.get('streaming') else 'whole_component' if profile.get('offload_dit') else 'resident', workload=work)
