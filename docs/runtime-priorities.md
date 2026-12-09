@@ -210,6 +210,10 @@ No new physical GPU evidence; preserve all previously qualified results.
   Report includes successful-run min/median/max, sample counts and
   failures, with unknown metrics omitted and nested stages not summed.
   Default gpu-validation root and single-run directory names unchanged.
+- Streamer teardown attempts cached, transient and static weight cleanup
+  independently even when one release fails; the first error is retained
+  and the worker must not treat that attempt as successful. Mocked CPU
+  regression test added; real CUDA error recovery remains unqualified.
 - Portable I/O counters are explicitly separate from Linux physical I/O;
   malformed procfs fields no longer hide valid adjacent metrics.
 - Next physical qualification: same 15 s profile with repeat=3, first
