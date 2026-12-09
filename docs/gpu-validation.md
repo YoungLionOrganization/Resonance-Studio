@@ -46,6 +46,33 @@ after the short test passes. Use `--quantization off` for an unquantized
 non-stream baseline if the installed TorchAO/compiled model is incompatible
 with runtime auditing. No silent CPU substitution is accepted for DiT.
 
+## Full device regression (Linux desktop)
+
+Run the sequential device suite from the repository root with the existing ACE interpreter:
+
+```bash
+"$HOME/AI/.envs/ace/bin/python" scripts/verify_device.py \
+  --ace-repo "$HOME/AI/music/ACE-Step-1.5"
+```
+
+It configures and builds an isolated build-device-validation directory,
+runs native CTest, checks installation, exercises the available Wayland/X11
+session with isolated smoke-test settings, and runs Python tests using an
+existing pytest-capable interpreter. Then it validates installed checkpoints,
+all six Turbo profiles, installed LM options, codec parity, BF16 host/direct
+GPU loading, bounded layer cache, a CPU thread cap and 15/60/180 s inference.
+Cases execute sequentially, retaining the existing admission guards. Missing
+prerequisites are explicitly recorded; no packages or models are installed.
+
+The output root remains gpu-validation. The suite writes device-report.json,
+command logs and a unique device-*.zip containing only this suite's evidence
+and new GPU reports/logs, not WAV files or checkpoint weights. Local paths
+and system information are present; inspect the archive before sharing.
+Generated audio remains in the individual GPU run directories. The suite
+does not substitute for manual playback/queue interaction, warm-worker
+inference tests or full physical CPU inference. A nonzero exit code means
+failure or incomplete coverage; the archive is still produced.
+
 ## Evidence and acceptance
 
 The separate CUDA probe checks numerical parity between a small real
