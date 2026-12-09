@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "combo_popup.h"
 #include "runtime_paths.h"
 #include "audio_library.h"
 #include "audio_player.h"
@@ -266,8 +267,7 @@ void Workspace::setupEditor()
     auto *header = new QHBoxLayout;
     header->addWidget(heading);
     header->addStretch();
-    inputMode = new QComboBox;
-    inputMode->view()->setMouseTracking(true);
+    inputMode = new StudioComboBox;
     inputMode->addItem(trKey("Manual"), "manual");
     inputMode->addItem(trKey("Song from idea"), "idea");
     bind("Manual", [this](const QString &s) { inputMode->setItemText(0, s); });
@@ -326,8 +326,7 @@ QWidget *Workspace::parameterPage(const QString &group)
         const auto options = spec.value("options").toArray();
         QWidget *widget = nullptr;
         if (kind == "combo") {
-            auto *combo = new QComboBox;
-            combo->view()->setMouseTracking(true);
+            auto *combo = new StudioComboBox;
             for (const auto &option : options) {
                 const auto pair = option.toArray();
                 const auto name = option.isArray() ? pair.at(0).toString() : option.toString();
@@ -870,10 +869,10 @@ void Workspace::showGeneralSettings()
         tabs->addTab(body,trKey(label));return form;
     };
     auto *appearance=page("Appearance");
-    auto *lang=new QComboBox;
+    auto *lang=new StudioComboBox;
     lang->addItem("English","en");lang->addItem("Türkçe","tr");lang->addItem("Azərbaycan dili","az");
     lang->setCurrentIndex(qMax(0,lang->findData(languageCode)));appearance->addRow(trKey("Language"),lang);
-    auto *theme=new QComboBox;
+    auto *theme=new StudioComboBox;
     theme->addItem(trKey("Dark Gold"),"dark");theme->addItem(trKey("Light"),"light");theme->addItem(trKey("System"),"system");
     theme->setCurrentIndex(qMax(0,theme->findData(settings.value("theme","dark"))));appearance->addRow(trKey("Theme"),theme);
     auto *font=new QSpinBox;font->setRange(0,22);font->setSpecialValueText(trKey("System"));
