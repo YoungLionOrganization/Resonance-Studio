@@ -117,7 +117,8 @@ def adapt_profile(profile, work, memory, free, total, stage='initial'):
         stream = work['need_dit'] and (free < dit_cuda_budget(work) or stage in ('gpu_stage_stream', 'gpu_stage_single'))
         p.update(offload=True, offload_dit=True, serial=True, backend='pt',
                  quantization=None, streaming=stream, lm_cpu=False, vae_cpu=False,
-                 gpu_stage=True, stream_checkpoint_backing=bool(stream and p.get('stream_checkpoint_backing')))
+                 gpu_stage=True, stream_checkpoint_backing=bool(work['need_dit'] and p.get('stream_checkpoint_backing')),
+                 backed_whole=bool(work['need_dit'] and not stream and p.get('stream_checkpoint_backing')))
         p['vae_chunk'] = 128 if stage in ('gpu_stage_tiled','gpu_stage_stream','gpu_stage_single') else 256
         if stage == 'gpu_stage_single':
             p['stream_max_blocks'] = 1

@@ -53,7 +53,7 @@ def module_bytes(module):
 
 
 class BlockStreamer:
-    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None, reuse_cpu=False):
+    def __init__(self, model, device, *, reserve_mib=1536, max_blocks=4, budget_mib=0, emit=None, reuse_cpu=False, whole=False):
         import torch
         self.torch = torch
         self.model = model
@@ -82,7 +82,8 @@ class BlockStreamer:
             raise StreamingUnsupported("Streaming requires CPU-resident initial weights")
         self.reserve = max(256, int(reserve_mib))*MIB
         self.cap = max(0, int(budget_mib))*MIB
-        self.max_blocks = max(1, min(64, len(self.blocks)-1, int(max_blocks)))
+        self.whole = whole
+        self.max_blocks = len(self.blocks) if whole else max(1, min(64, len(self.blocks)-1, int(max_blocks)))
         self.emit = emit or (lambda **_: None)
         self.hooks = []
         self.active = False
@@ -128,6 +129,8 @@ class BlockStreamer:
             self.check_residency(())
             self.move_static(self.model, self.device)
             self.check_residency(())
+            if self.whole:
+                self.load_group(0, len(self.blocks))
             for index, block in enumerate(self.blocks):
                 self.hooks.append(block.register_forward_pre_hook(self.prehook(index)))
                 self.hooks.append(block.register_forward_hook(self.posthook(index), always_call=True))
@@ -155,32 +158,35 @@ class BlockStreamer:
         if failure is not None:
             raise failure
 
+    def load_group(self, index, required_end=None):
+        free, _ = self.torch.cuda.mem_get_info(self.device)
+        cache = max(0, self.torch.cuda.memory_reserved(self.device) -
+                    self.torch.cuda.memory_allocated(self.device))
+        budget = max(0, free + cache - self.reserve)
+        # Weight budget only limits the constrained block-stream fallback.
+        if self.cap and not self.whole:
+            budget = min(budget, self.cap)
+        required = sum(self.sizes[index:required_end]) if required_end is not None else self.sizes[index]
+        if required > budget:
+            raise RuntimeError("CUDA out of memory: decoder weights exceed available activation-safe budget")
+        end = required_end if required_end is not None else group_end(self.sizes, index, budget, self.max_blocks)
+        for i in range(index, end):
+            self.resident.append(i)
+            if self.backings is None:
+                self.blocks[i].to(self.device)
+            else:
+                self.backings[i].load(self.device)
+            self.bytes_moved += self.sizes[i]
+        self.group_loads += 1
+        self.max_resident = max(self.max_resident, self.check_residency(self.resident))
+
     def prehook(self, index):
         def before(module, args):
             if not self.active or self.torch.is_grad_enabled():
                 raise StreamingUnsupported("Streamed forward requires no_grad/inference_mode")
             if index not in self.resident:
                 self.release_group()
-                free, _ = self.torch.cuda.mem_get_info(self.device)
-                # Reusable allocator cache is available to the next allocation.
-                cache = max(0, self.torch.cuda.memory_reserved(self.device) -
-                            self.torch.cuda.memory_allocated(self.device))
-                budget = max(0, free + cache - self.reserve)
-                if self.cap:
-                    budget = min(budget, self.cap)
-                if self.sizes[index] > budget:
-                    raise RuntimeError("CUDA out of memory: no room for next streamed block and activation reserve")
-                end = group_end(self.sizes, index, budget, self.max_blocks)
-                for i in range(index, end):
-                    # Record before transfer so an interrupted partial move is cleaned up.
-                    self.resident.append(i)
-                    if self.backings is None:
-                        self.blocks[i].to(self.device)
-                    else:
-                        self.backings[i].load(self.device)
-                    self.bytes_moved += self.sizes[i]
-                self.group_loads += 1
-                self.max_resident = max(self.max_resident, self.check_residency(self.resident))
+                self.load_group(index)
             if any(p.device != self.device for p in module.parameters()):
                 raise RuntimeError("Streamed block was not resident on CUDA")
             self.calls[index] += 1
@@ -190,30 +196,33 @@ class BlockStreamer:
     def posthook(self, index):
         def after(module, args, output):
             # Release after the last block of each loaded group; outputs remain on GPU.
-            if self.resident and index == self.resident[-1]:
+            if not self.whole and self.resident and index == self.resident[-1]:
                 self.release_group()
         return after
 
     def begin_forward(self, module, args):
-        self.release_group()
+        if not self.whole:
+            self.release_group()
         self.forward_calls.clear()
 
     def end_forward(self, module, args, output):
-        self.release_group()
+        if not self.whole:
+            self.release_group()
         if output is not None:
             if any(self.forward_calls[i] != 1 for i in range(len(self.blocks))):
                 raise StreamingUnsupported("Decoder forward did not execute every block exactly once")
             self.completed_forwards += 1
 
     def require_progress(self, before):
-        if self.completed_forwards <= before or not 0 < self.max_resident < len(self.blocks):
-            raise StreamingUnsupported("No complete partial-residency decoder forward was observed")
+        resident_ok = self.max_resident == len(self.blocks) if self.whole else 0 < self.max_resident < len(self.blocks)
+        if self.completed_forwards <= before or not resident_ok:
+            raise StreamingUnsupported("No complete "+("whole-component" if self.whole else "partial-residency")+" decoder forward was observed")
 
     def stats(self):
         return dict(blocks=len(self.blocks), executed_blocks=len(self.calls),
                     block_calls=sum(self.calls.values()), completed_forwards=self.completed_forwards, groups=self.group_loads,
                     max_resident_blocks=self.max_resident, transfer_bytes=self.bytes_moved,
-                    avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes)
+                    avoided_return_bytes=self.avoided_return_bytes, checkpoint_backed_bytes=self.checkpoint_backed_bytes, whole_component=self.whole)
 
     def deactivate(self):
         for hook in self.hooks:
@@ -256,7 +265,7 @@ def install_streaming(handler, settings, emit):
     streamer = BlockStreamer(model, settings["device"], reserve_mib=settings.get("stream_reserve_mib", 1536),
                             max_blocks=settings.get("stream_max_blocks", 4),
                             budget_mib=settings.get("stream_budget_mib", 0), emit=emit,
-                            reuse_cpu=bool(mapped_bytes))
+                            reuse_cpu=bool(mapped_bytes), whole=bool(settings.get('backed_whole')))
     streamer.checkpoint_backed_bytes = mapped_bytes
 
     @contextmanager
