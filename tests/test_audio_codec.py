@@ -51,3 +51,22 @@ def test_selected_weight_copy_strict_with_real_tiny_tensors(tmp_path):
     assert torch.equal(module.weight,torch.ones(3,2))
     with pytest.raises(RuntimeError,match='state mismatch'):
         load_selected(torch.nn.Linear(2,3,bias=False),'detokenizer.',entries)
+
+
+def test_codec_fingerprint_detects_nonpersistent_buffers_and_weight_changes():
+    torch=pytest.importorskip('torch')
+    from backends.ace_step.audio_codec import codec_fingerprint, compare_codec_fingerprints
+    from copy import deepcopy
+    q=torch.nn.Linear(2,3).to(dtype=torch.bfloat16)
+    d=torch.nn.Linear(3,2).to(dtype=torch.bfloat16)
+    d.register_buffer('rotary',torch.tensor([1.,2.]),persistent=False)
+    q2,d2=deepcopy(q),deepcopy(d)
+    first=codec_fingerprint(q,d)
+    assert compare_codec_fingerprints(first,codec_fingerprint(q2,d2))['difference_count']==0
+    with torch.no_grad():
+        d2.rotary[0]=0
+        q2.weight[0,0]+=1
+    diff=compare_codec_fingerprints(first,codec_fingerprint(q2,d2))
+    assert diff['difference_count']==2
+    assert {item['key'] for item in diff['differences']}=={
+        'quantizer:parameter:weight','detokenizer:buffer:rotary'}
