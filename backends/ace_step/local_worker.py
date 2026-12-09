@@ -11,7 +11,7 @@ import time
 if __package__:
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
-    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile
+    from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads
     from .system_probe import trim_host_allocator
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -22,7 +22,7 @@ if __package__:
 else:
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
-    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile
+    from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads
     from system_probe import trim_host_allocator
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
@@ -327,6 +327,7 @@ class Runtime:
         if op not in ('generate', 'sample', 'format', 'load', 'diagnose'):
             raise ValueError('Unknown operation')
         settings = dict(request['engine'])
+        validate_cpu_threads(settings.get('cpu_threads',0))
         self.repository = bind_repository(settings['repo'], self.repository)
         settings['repo'] = self.repository
         free, total = self.hardware(settings)
@@ -538,7 +539,12 @@ class Runtime:
 
     def execute(self, request, settings, attempt=0):
         # Keep measurements separate from the proven inference path.
-        with StageTrace(settings['device'], self.emit) as trace:
+        threads = settings.get('cpu_threads',0)
+        budget = nullcontext()
+        if threads:
+            import torch
+            budget = cpu_thread_budget(torch, threads, self.emit)
+        with budget, StageTrace(settings['device'], self.emit) as trace:
             with trace.stage('request'):
                 return self.execute_traced(request, settings, attempt, trace)
 
