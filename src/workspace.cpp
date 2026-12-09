@@ -416,7 +416,8 @@ void Workspace::setupDocks()
     }
     controls->addStretch();
     libraryLayout->addLayout(controls);
-    connect(search, &QLineEdit::textChanged, this, [this] { refreshLibrary(); });
+    connect(search, &QLineEdit::textChanged, this, [this] { filterLibrary(); });
+    search->setClearButtonEnabled(true);
     connect(list, &QTableWidget::itemDoubleClicked, this, [this] { playSelected(); });
     libraryDock = dock("Library", "libraryDock", library, Qt::RightDockWidgetArea);
     auto *queue = queueTable = makeTable(2);
@@ -1057,6 +1058,30 @@ bool Workspace::smokeTest()
     if (engineSettings().value("lm_loader_policy").toString()!="auto") return false;
     settings.setValue("ace-init-lm",true);
     if (engineSettings()!=gpu) return false;
+    // Smoke mode uses an isolated history directory; no real user records.
+    const auto historyDir = QFileInfo(settings.fileName()).absolutePath();
+    const auto alphaPath = QDir(historyDir).filePath("alpha.wav");
+    const auto betaPath = QDir(historyDir).filePath("beta.wav");
+    for (const auto &path : {alphaPath,betaPath}) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write("test")!=4) return false;
+    }
+    if (!audioLibrary->add(QJsonObject{{"title","Alpha"},{"path",alphaPath}}) ||
+        !audioLibrary->add(QJsonObject{{"title","Beta"},{"path",betaPath}})) return false;
+    refreshLibrary();
+    if (libraryTable->rowCount()!=2) return false;
+    auto *alpha = libraryTable->item(1,0);
+    libraryTable->selectRow(1);
+    librarySearch->setText("alpha");
+    if (libraryTable->rowCount()!=2 || !libraryTable->isRowHidden(0) ||
+        libraryTable->isRowHidden(1) || libraryTable->item(1,0)!=alpha ||
+        selectedAudio().value("path").toString()!=alphaPath) return false;
+    librarySearch->setText("beta");
+    if (!libraryTable->isRowHidden(1) || !selectedAudio().isEmpty()) return false;
+    librarySearch->clear();
+    libraryTable->selectRow(1);
+    refreshLibrary();
+    if (selectedAudio().value("path").toString()!=alphaPath) return false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }
