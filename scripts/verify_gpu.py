@@ -255,7 +255,7 @@ def run_case(args, model, profile, directory):
                   lm_loader_policy=args.lm_loader or ("bf16_host" if args.low_memory_lm else "auto" if profile == "adaptive" else "standard"),
                   placement_policy=args.placement,
                   lifecycle_policy=args.lifecycle,
-                  audio_codec=args.audio_codec,
+                  audio_codec=args.audio_codec, cpu_threads=args.cpu_threads,
                   desktop_ram_reserve_mib=args.desktop_ram_reserve_mib,
                   desktop_vram_reserve_mib=args.desktop_vram_reserve_mib,
                   stream_reserve_mib=args.reserve_mib)
@@ -311,10 +311,15 @@ def run_case(args, model, profile, directory):
         raise ValueError('No selective codec release evidence')
     if args.audio_codec=='verify' and not any(e.get('state')=='parity_pass' and e.get('exact') for e in codec_events):
         raise ValueError('No exact native codec parity evidence')
+    if args.cpu_threads:
+        budgets = report_events(directory, 'cpu_thread_budget')
+        if not budgets or any(e.get('requested') != args.cpu_threads or
+                              not 1 <= e.get('effective',0) <= args.cpu_threads for e in budgets):
+            raise ValueError('Missing or invalid CPU thread budget evidence')
     audio = [validate_audio(item["path"], directory, args.duration) for item in outputs]
     return dict(model=model, profile=profile, status="passed", duration_seconds=time.monotonic()-start,
                 checkpoint_files=manifests, cuda_audits=audits, vae_cuda_audits=vae_audits, metrics=metrics,
-                streaming=streams, audio=audio, dit_materializations=dit_load_count, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                streaming=streams, audio=audio, dit_materializations=dit_load_count, memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), cpu_thread_budget=report_events(directory,'cpu_thread_budget'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
 
 
 def gpu_probe(device, checkpoint_backing=False):
@@ -350,6 +355,7 @@ def main():
     parser.add_argument("--desktop-ram-reserve-mib", type=int, default=0)
     parser.add_argument("--desktop-vram-reserve-mib", type=int, default=0)
     parser.add_argument("--max-blocks", type=int, default=4)
+    parser.add_argument("--cpu-threads", type=int, default=0, help="Optional PyTorch intra-op thread cap; 0 preserves default")
     parser.add_argument("--layer-cache-mib", type=int, default=0, help="Experimental bounded GPU decoder cache; 0 disables")
     parser.add_argument("--checkpoint-backing", action="store_true", help="Experimental exact checkpoint-backed decoder streaming")
     parser.add_argument("--reserve-mib", type=int, default=1536)
@@ -362,6 +368,8 @@ def main():
         parser.error("ACE-Step source directory not found")
     if not args.device.startswith("cuda") or not 10 <= args.duration <= 600 or not 1 <= args.max_blocks <= 64 or args.reserve_mib < 256 or args.timeout <= 0 or args.steps < 0:
         parser.error("Invalid CUDA verification parameters")
+    if not 0 <= args.cpu_threads <= 256:
+        parser.error("CPU thread cap must be between 0 and 256")
     if not 0 <= args.layer_cache_mib <= 8192:
         parser.error("Layer cache must be between 0 and 8192 MiB")
     if args.layer_cache_mib and (not args.checkpoint_backing or args.audio_codec != 'split' or args.lifecycle != 'unloading_lazy' or args.profiles != ['adaptive']):
@@ -397,7 +405,7 @@ def main():
                     case = run_case(args, model, profile, directory)
                 except Exception as exc:
                     case = dict(model=model, profile=profile, status="failed", error=str(exc),
-                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
+                                memory_plans=memory_plans(directory), stage_metrics=report_events(directory, 'stage_metrics'), checkpoint_rebind=report_events(directory,'checkpoint_rebind'), cpu_thread_budget=report_events(directory,'cpu_thread_budget'), model_cache=report_events(directory, 'model_cache'), lm_loaders=report_events(directory, 'lm_loader'), component_lifecycle=report_events(directory, 'component_lifecycle'), audio_code_cache=report_events(directory,'audio_code_cache'), audio_codec=report_events(directory,'audio_codec'), gpu_usage=usage_report(directory), evidence_dir=str(directory))
                 report["cases"].append(case)
                 save()
                 print(f"  {case['status']}: {case.get('error', case.get('duration_seconds'))}", flush=True)
