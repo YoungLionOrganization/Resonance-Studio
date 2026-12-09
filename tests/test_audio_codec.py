@@ -70,3 +70,23 @@ def test_codec_fingerprint_detects_nonpersistent_buffers_and_weight_changes():
     assert diff['difference_count']==2
     assert {item['key'] for item in diff['differences']}=={
         'quantizer:parameter:weight','detokenizer:buffer:rotary'}
+
+
+def test_quantizer_construction_uses_native_dtype_and_restores_default():
+    torch=pytest.importorskip('torch')
+    from backends.ace_step.audio_codec import construct_quantizer
+    config=SimpleNamespace(fsq_dim=8,fsq_input_levels=[8,5],fsq_input_num_quantizers=1)
+    original=torch.get_default_dtype()
+    def factory(**kwargs):
+        assert kwargs==dict(dim=8,levels=[8,5],num_quantizers=1)
+        assert torch.get_default_dtype()==torch.bfloat16
+        return torch.arange(8)/7*2-1
+    actual=construct_quantizer(factory,config,torch.bfloat16)
+    assert actual.dtype==torch.bfloat16
+    assert torch.get_default_dtype()==original
+    def broken(**kwargs):
+        assert torch.get_default_dtype()==torch.bfloat16
+        raise RuntimeError('constructor failure')
+    with pytest.raises(RuntimeError,match='constructor failure'):
+        construct_quantizer(broken,config,torch.bfloat16)
+    assert torch.get_default_dtype()==original
