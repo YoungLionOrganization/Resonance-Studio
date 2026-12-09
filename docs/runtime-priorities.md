@@ -171,6 +171,22 @@ split codec, unloading_lazy, stream placement, 1024 MiB cache.
   native initial DiT load or guarantee lower peak RSS. Verify using
   the same cache configuration and default gpu-validation directory.
 
+## Marginal VRAM admission — 2026-12-09
+
+Three physical attempts at `def6a721` with the same 1024 MiB cache
+profile were rejected before loading. Host RAM was 9.116 / 10.207 /
+9.971 GiB against 8.139 required. Usable VRAM was 4.698 / 4.865 /
+4.889 GiB against 5.000 required for the 1.7B LM. The desktop reserve
+was 0.606 GiB in all cases. No allocator-rebind or inference evidence.
+The runtime now re-samples a marginal LM VRAM shortfall (up to 0.375
+GiB) at 250 ms intervals for at most one second and recomputes the
+cold plan from fresh RAM and VRAM readings. This never lowers admission
+or changes model/precision. Persistent shortages remain rejected.
+The reported LM placement now distinguishes direct GPU from host
+offload. Re-run identical profile with sufficient available VRAM;
+keep all output in gpu-validation. Direct GPU lazy loading, measured
+LM workspace admission, and low-memory DiT loading remain open.
+
 ## Open work (priority order)
 
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
