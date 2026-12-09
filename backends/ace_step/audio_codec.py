@@ -129,7 +129,39 @@ def construct_codec(handler, checkpoint, entries):
     return quantizer,detokenizer
 
 
-def decode_selected(handler, original, checkpoint, code_str, guard, cleanup, emit):
+def codec_fingerprint(quantizer, detokenizer):
+    """Verification-only value fingerprints; retain no tensor/module references."""
+    import hashlib
+    import torch
+    signatures = {}
+    attention = {}
+    for name, module in (('quantizer', quantizer), ('detokenizer', detokenizer)):
+        attention[name] = sorted({str(getattr(child.config, '_attn_implementation', None))
+                                  for child in module.modules() if hasattr(child, 'config')})
+        for kind, tensors in (('parameter', module.named_parameters()),
+                              ('buffer', module.named_buffers())):
+            for key, tensor in tensors:
+                raw = tensor.detach().reshape(-1).contiguous().view(torch.uint8).cpu()
+                signatures[f'{name}:{kind}:{key}'] = {
+                    'shape': list(tensor.shape), 'dtype': str(tensor.dtype),
+                    'device': str(tensor.device),
+                    'sha256': hashlib.sha256(memoryview(raw.numpy())).hexdigest(),
+                }
+    return {'tensors': signatures, 'attention': attention}
+
+
+def compare_codec_fingerprints(native, split):
+    left, right = native['tensors'], split['tensors']
+    differences = []
+    for key in sorted(left.keys() | right.keys()):
+        if left.get(key) != right.get(key):
+            differences.append({'key': key, 'native': left.get(key), 'split': right.get(key)})
+    return {'native_attention': native['attention'], 'split_attention': split['attention'],
+            'native_tensors': len(left), 'split_tensors': len(right),
+            'difference_count': len(differences), 'differences': differences}
+
+
+def decode_selected(handler, original, checkpoint, code_str, guard, cleanup, emit, fingerprint=None):
     """Invoke the original upstream conversion using only its required submodels."""
     import torch
     if not isinstance(code_str,str) or not handler._parse_audio_code_string(code_str):
@@ -143,6 +175,8 @@ def decode_selected(handler, original, checkpoint, code_str, guard, cleanup, emi
     guard('audio_codec','execute',gib)
     quantizer.to(device=handler.device,dtype=handler.dtype)
     detokenizer.to(device=handler.device,dtype=handler.dtype)
+    if fingerprint is not None:
+        fingerprint(codec_fingerprint(quantizer, detokenizer))
     # Preserve native parsing, indices, dtype conversion and return semantics.
     # A restricted facade fails if a different upstream helper needs extra state.
     def model_context(name):
