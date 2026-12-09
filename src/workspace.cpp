@@ -169,8 +169,8 @@ void Workspace::setupHardwareMonitor()
         const auto engine=active.value("engine").toObject();
         const bool adaptive=engine.value("memory_mode").toString()=="adaptive";
         const auto configured=adaptive?engine.value("desktop_ram_reserve_mib").toInt():settings.value("desktop-ram-reserve",0).toInt();
-        const auto reserve=configured>0?qMax<qint64>(1024,configured):qBound<qint64>(2048,s.ramTotalMiB*15/100,8192);
-        const auto emergency=qBound<qint64>(768,reserve/2,2048);
+        const auto reserve=configured>0?qMax(qint64(1024),qint64(configured)):qBound(qint64(2048),qint64(s.ramTotalMiB*15/100),qint64(8192));
+        const auto emergency=qBound(qint64(768),qint64(reserve/2),qint64(2048));
         const bool critical = s.ramAvailableMiB >= 0 && (adaptive ?
             s.ramAvailableMiB < emergency :
             (s.ramAvailableMiB < 768 && s.swapAvailableMiB >= 0 && s.swapAvailableMiB < 1024));
