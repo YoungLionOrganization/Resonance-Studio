@@ -8,7 +8,7 @@
 
 QJsonObject Workspace::engineSettings() const
 {
-    return {
+    QJsonObject engine{
         {"repo", settings.value("ace-repository", defaultAceRepository()).toString()},
         {"env", settings.value("ace-env", defaultPythonEnvironment()).toString()},
         {"config", settings.value("ace-dit", "acestep-v15-turbo").toString()},
@@ -32,6 +32,22 @@ QJsonObject Workspace::engineSettings() const
         {"lm_loader_policy", settings.value("ace-lm-loader-policy", settings.contains("ace-low-memory-lm") && settings.value("ace-low-memory-lm").toBool() ? QString("bf16_host") : QString("auto")).toString()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
     };
+    // Saved preferences are independent of the effective job configuration.
+    // Disabled GPU-only controls must never leak into a CPU/legacy job.
+    const bool adaptiveGpu = engine.value("memory_mode").toString()=="adaptive" &&
+                             engine.value("device").toString()!="cpu";
+    if (!adaptiveGpu) {
+        engine.insert("placement_policy","auto");
+        engine.insert("lifecycle_policy","auto");
+    }
+    const auto placement = engine.value("placement_policy").toString();
+    const bool codecCompatible = adaptiveGpu && engine.value("lifecycle_policy").toString()=="unloading_lazy" &&
+        (placement=="auto" || placement=="stream" || placement=="staged" || placement=="sequential");
+    if (!codecCompatible) engine.insert("audio_codec","native");
+    if (!codecCompatible || engine.value("audio_codec").toString()!="split" ||
+        placement!="stream" || !engine.value("stream_checkpoint_backing").toBool())
+        engine.insert("stream_cache_mib",0);
+    return engine;
 }
 
 QString Workspace::outputDirectory() const
@@ -104,7 +120,7 @@ void Workspace::chooseEngineSettings()
     placement->addItem(trKey("GPU block streaming"),"stream");
     placement->addItem(trKey("Hybrid RAM + GPU"),"hybrid");
     placement->addItem(trKey("Sequential LM then DiT (experimental)"),"sequential");
-    placement->setCurrentIndex(qMax(0,placement->findData(engine.value("placement_policy").toString())));
+    placement->setCurrentIndex(qMax(0,placement->findData(settings.value("ace-placement-policy","auto").toString())));
     placement->setToolTip(trKey("Hybrid keeps LM and VAE on CPU and runs DiT on GPU. Automatic selects a feasible placement from current memory."));
     form.addRow(trKey("Resource placement"),placement);
     auto *lifecycle=new QComboBox(&dialog);
@@ -113,7 +129,7 @@ void Workspace::chooseEngineSettings()
     lifecycle->addItem(trKey("Unloading"),"unloading");
     lifecycle->addItem(trKey("Lazy"),"lazy");
     lifecycle->addItem(trKey("Unloading + Lazy"),"unloading_lazy");
-    lifecycle->setCurrentIndex(qMax(0,lifecycle->findData(engine.value("lifecycle_policy").toString())));
+    lifecycle->setCurrentIndex(qMax(0,lifecycle->findData(settings.value("ace-lifecycle-policy","auto").toString())));
     lifecycle->setToolTip(trKey("Offloading retains weights, unloading releases them, lazy loads on demand. Experimental independent component modes require compatible CUDA text2music."));
     form.addRow(trKey("Model lifecycle"),lifecycle);
     auto *ramReserve=new QSpinBox(&dialog);
@@ -160,12 +176,12 @@ void Workspace::chooseEngineSettings()
     codec->addItem(trKey("Native codec"), "native");
     codec->addItem(trKey("Split codec (experimental)"), "split");
     codec->addItem(trKey("Verify codec parity (experimental)"), "verify");
-    codec->setCurrentIndex(qMax(0, codec->findData(engine.value("audio_codec").toString())));
+    codec->setCurrentIndex(qMax(0, codec->findData(settings.value("ace-audio-codec","native").toString())));
     form.addRow(trKey("Audio codec"), codec);
     auto *layerCache = new QSpinBox(&dialog);
     layerCache->setRange(0,8192);layerCache->setSingleStep(256);
     layerCache->setSpecialValueText(trKey("Off"));layerCache->setSuffix(" MiB");
-    layerCache->setValue(engine.value("stream_cache_mib").toInt());
+    layerCache->setValue(settings.value("ace-layer-cache-mib",0).toInt());
     form.addRow(trKey("GPU layer cache budget"),layerCache);
     auto *codecNotice = new QLabel(trKey("Split codec requires Adaptive, Unloading + Lazy and Turbo text2music. GPU layer cache additionally requires GPU block streaming and checkpoint backing."), &dialog);
     codecNotice->setObjectName("codecNotice");
@@ -183,10 +199,11 @@ void Workspace::chooseEngineSettings()
     form.addRow(trKey("Quantization"), quant);
     auto updateStreamControls = [=] {
         const bool adaptive=mode->currentData().toString()=="adaptive";
+        const bool cudaCapable=device->currentText()!="cpu";
         const bool gpuStage = mode->currentData().toString() == "gpu_stage";
         const bool streaming = mode->currentData().toString() == "stream" || gpuStage || adaptive;
-        placement->setEnabled(adaptive);
-        lifecycle->setEnabled(adaptive);
+        placement->setEnabled(adaptive && cudaCapable);
+        lifecycle->setEnabled(adaptive && cudaCapable);
         ramReserve->setEnabled(adaptive);vramReserve->setEnabled(adaptive);idleTimeout->setEnabled(adaptive);
         streamBlocks->setEnabled(streaming);
         streamReserve->setEnabled(streaming);
@@ -197,6 +214,7 @@ void Workspace::chooseEngineSettings()
         quant->setEnabled(!streaming);
     };
     connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
+    connect(device, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateStreamControls);
     updateStreamControls();
     auto updateCodecControls = [=] {
         const bool compatible = mode->currentData().toString()=="adaptive" &&
@@ -204,11 +222,9 @@ void Workspace::chooseEngineSettings()
             (placement->currentData().toString()=="auto" || placement->currentData().toString()=="stream" ||
              placement->currentData().toString()=="staged" || placement->currentData().toString()=="sequential");
         codec->setEnabled(compatible);
-        if (!compatible) codec->setCurrentIndex(0);
         const bool cacheCompatible = compatible && codec->currentData().toString()=="split" &&
             placement->currentData().toString()=="stream" && backing->isChecked();
         layerCache->setEnabled(cacheCompatible);
-        if (!cacheCompatible) layerCache->setValue(0);
     };
     for (auto *combo : {mode, lifecycle, placement, device, codec})
         connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateCodecControls);
