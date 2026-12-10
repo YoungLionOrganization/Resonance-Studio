@@ -1,6 +1,6 @@
 # Runtime priorities — persistent engineering ledger
 
-Updated 2026-12-09. This is the handoff for every Resonance Studio development
+Updated 2026-12-10. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
 
 ## Measured baseline
@@ -340,6 +340,23 @@ File-backed RSS is substantial, not equivalent to private heap usage;
 independent peak values cannot be summed. Swap and file-cache conditions
 varied. Further work: distinguish load/rebind costs, warm worker, real
 CPU inference, manual desktop interaction and audio quality review.
+
+## Precision policy and dead code — 2026-12-10
+
+- `671173b`: legacy automatic, GPU-preferred and safe profiles silently
+  converted the default `auto` quantization into INT8 weight-only DiT on
+  GPUs under 20 GB. Only an explicit INT8 request now quantizes; saved
+  `auto` values keep full precision. Engine settings drop the Auto option.
+  Adaptive (the default) was already unquantized, so the qualified physical
+  route is unchanged. CI run 48553298595 passed on Linux, Windows and
+  macOS. No new physical inference was run for this change.
+- `96020ec`: removed unused `PRESETS`, `direct_dit_values`, `atomic_json`
+  and `critical_pressure` (only their own tests referenced them).
+- Remaining architectural debt observed: six user-selectable memory modes
+  (adaptive plus five legacy modes with their own retry stages) overlap
+  with adaptive placement/lifecycle; consolidating them is a user-facing
+  decision for the maintainer. `config.payload` still carries Turkish
+  validation messages, but is only used by tests and validation scripts.
 
 ## Open work (priority order)
 
