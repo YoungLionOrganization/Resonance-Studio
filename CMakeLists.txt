@@ -19,6 +19,8 @@ add_custom_target(resonance_worker ALL
 install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin)
 install(DIRECTORY backends/ace_step DESTINATION share/resonance-studio/backends
   FILES_MATCHING PATTERN "*.py")
+install(FILES mcp/resonance_mcp.py DESTINATION share/resonance-studio/mcp)
+install(FILES LICENSE DESTINATION share/resonance-studio)
 include(CTest)
 if(BUILD_TESTING)
   add_executable(native_core_tests tests/native_core.cpp src/audio_library.cpp src/hardware_monitor.cpp src/model_catalog.cpp src/runtime_paths.cpp)
