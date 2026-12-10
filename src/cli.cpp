@@ -12,7 +12,7 @@ int main(int argc,char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription("Control an explicitly enabled local YoungLion Resonance Studio session.");
     parser.addHelpOption();
-    parser.addPositionalArgument("command","status | capabilities | queue list | job status ID | call METHOD [JSON]");
+    parser.addPositionalArgument("command","status | capabilities | models list | queue list | job status ID | generate JSON | call METHOD [JSON]");
     parser.process(app);
     const auto args=parser.positionalArguments();
     QString method;
@@ -20,14 +20,16 @@ int main(int argc,char **argv)
     QTextStream err(stderr);
     if (args==QStringList{"status"}) method="status";
     else if (args==QStringList{"capabilities"}) method="capabilities";
+    else if (args==QStringList{"models","list"}) method="models.list";
     else if (args==QStringList{"queue","list"}) method="queue.list";
     else if (args.size()==3 && args[0]=="job" && args[1]=="status") {
         method="job.status"; params.insert("job_id",args[2]);
-    } else if ((args.size()==2 || args.size()==3) && args[0]=="call") {
-        method=args[1];
-        if (args.size()==3) {
+    } else if ((args.size()==2 && args[0]=="generate") || ((args.size()==2 || args.size()==3) && args[0]=="call")) {
+        const bool generate=args[0]=="generate";
+        method=generate?QString("generate"):args[1];
+        if (generate || args.size()==3) {
             QJsonParseError parse{};
-            const auto doc=QJsonDocument::fromJson(args[2].toUtf8(),&parse);
+            const auto doc=QJsonDocument::fromJson(args[generate?1:2].toUtf8(),&parse);
             if (parse.error!=QJsonParseError::NoError || !doc.isObject()) {
                 err<<"Expected a JSON object for params\n";return 2;
             }
