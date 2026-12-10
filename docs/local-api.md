@@ -25,7 +25,9 @@ To allow generation, restart the GUI explicitly with:
 ./build/resonance-studio --automation-generate
 ```
 
-Add `--automation-control` to allow targeted cancellation, retry and queue
+Add `--headless` with any `--automation*` flag to run the local session without
+showing the desktop window (for CLI/MCP-driven local runs; `--headless` without
+`--automation*` exits with code 2). Add `--automation-control` to allow targeted cancellation, retry and queue
 pause/resume, and `--automation-results` to allow result, diagnostics and
 library query access. Each flag is opt-in. Retry and resume also require generation permission. All processes under the same
 OS user share the enabled permissions; these are not per-client grants.
@@ -122,7 +124,34 @@ pauses the queue, while cancelling a waiting job leaves other jobs alone.
 External retry preserves the paused state; resume is explicit through the GUI
 or authorized CLI. Admission and emergency memory protection are unchanged.
 Records and keys are in memory, not a durable history across restarts.
-Events, finer scopes, headless and MCP remain later milestones.
+Events, finer scopes and durable history remain later milestones.
+
+## MCP stdio bridge
+
+`mcp/resonance_mcp.py` is a zero-dependency Python 3 stdio JSON-RPC 2.0 adapter
+that exposes 15 typed tools (`studio_status`, `studio_capabilities`,
+`studio_hardware`, `studio_models_list`, `studio_models_info`,
+`studio_queue_list`, `studio_job_status`, `studio_job_result`,
+`studio_job_diagnostics`, `studio_job_cancel`, `studio_job_retry`,
+`studio_queue_pause`, `studio_queue_resume`, `studio_library_list`,
+`studio_generate`) backed by `resonance-cli`.
+
+Example MCP host entry:
+
+```json
+{
+  "mcpServers": {
+    "resonance-studio": {
+      "command": "python3",
+      "args": ["/path/to/resonance-studio/share/resonance-studio/mcp/resonance_mcp.py"]
+    }
+  }
+}
+```
+
+Set `RESONANCE_CLI` if `resonance-cli` is not on `PATH` or next to the
+installed prefix. Stdout emits JSON-RPC 2.0 lines only; Studio must be started
+explicitly with the desired `--automation*` flags (and optionally `--headless`).
 
 ## Endpoint
 
@@ -153,12 +182,12 @@ print(json.loads(reply.stdout)["result"])
 ```
 
 Native transport tests use real local sockets. The `cli_read_only`,
-`cli_generation` and `cli_control` CTest cases run the CLI executable
+`cli_generation`, `cli_control` and `cli_headless` CTest cases run the CLI executable
 against Studio with isolated settings and a paused queue. They exercise
-permission decisions, job acceptance, idempotent replay, targeted cancellation,
+permission decisions, windowless `--headless` startup, job acceptance, idempotent replay, targeted cancellation,
 retry ancestry, result and diagnostics retrieval from simulated worker events,
 queue controls, hardware sample availability, wait/watch terminal outcomes and
 timeout behavior, the shared queue, draft preservation and session shutdown.
-The new cases await CI verification.
-Physical GUI/CLI inference and OS security qualification remain release
-blockers.
+End-to-end headless + CLI + MCP physical generation was verified on Linux
+(RTX 5060, `acestep-v15-turbo`, 15 s 48 kHz stereo WAV); Windows/macOS real
+inference and OS security audits remain open.

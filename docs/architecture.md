@@ -13,6 +13,8 @@ premature rewrite of the model implementation.
 - `src/workspace_library.cpp`: history, audio library and playback integration.
 - `src/runtime_paths.*`: relocatable worker and configured interpreter discovery.
 - `src/hardware_monitor.*`: OS memory status and optional NVIDIA status.
+- `src/local_session.h` and `src/cli.cpp`: user-local JSON Lines IPC transport and native `resonance-cli` client.
+- `mcp/resonance_mcp.py`: zero-dependency MCP stdio JSON-RPC 2.0 bridge over `resonance-cli`.
 - `backends/ace_step/local_worker.py`: ACE request execution and orchestration.
 - `backends/ace_step/wire.py`: model-independent UTF-8 JSON Lines transport and worker shutdown.
 - `backends/ace_step/ace_compat.py`: checkout binding, upstream call signatures and result validation.

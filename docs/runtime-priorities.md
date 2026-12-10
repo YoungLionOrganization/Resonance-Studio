@@ -468,13 +468,25 @@ cross-platform security qualification remains open. See [local API](local-api.md
   scoped `library.list` (`--automation-results` permission, `offset`/`limit`/`query`
   validation, canonical paths for existing files, no engine/project internals),
   with matching `resonance-cli models info ID` and `resonance-cli library list`
-  commands. Local Linux CTest (`6/6` native tests including `native_core` and
-  `cli_read_only`/`cli_generation`/`cli_control`) and portable Python tests
-  (`98 passed, 4 skipped`) pass; multi-OS CI and physical GPU+CLI inference
-  verification remain pending.
-- Remaining: durable job state, MCP stdio bridge,
-  finer permission scopes, optional subscriptions and explicit headless mode.
-  Inference defaults and resource safeguards are preserved.
+  commands. CI run `4866263` (`d398245`) passed on Linux, Windows and macOS.
+- Added zero-dependency `mcp/resonance_mcp.py` (15 typed tools over stdio
+  JSON-RPC 2.0 via `resonance-cli`, installed under `share/resonance-studio/mcp`
+  alongside `LICENSE`) and explicit `--headless` automation mode (requires an
+  `--automation*` flag, covered by `cli_headless` CTest and `test_mcp_bridge.py`).
+- Physical headless Studio + CLI + MCP end-to-end qualification on RTX 5060
+  (`acestep-v15-turbo`, Adaptive + `unloading_lazy`, checkpoint backing,
+  15 s instrumental, seed 42, host RAM 10,347/14,879 MiB, free VRAM 6,531/8,151 MiB):
+  MCP listed 15 tools, `studio_models_info` verified `complete=true` (677 tensors,
+  4,787,825,604 bytes, BF16), `studio_generate` queued `367e72db-b5a9-49ef-97ef-14b1f4943218`,
+  and `resonance-cli job wait` completed in `26.555 s` wall time (`9.149 s`
+  generation time after OOM fallback from `staged` to `gpu_stage_stream`, 24/24
+  blocks, 8 forwards, 192 calls, 6 CUDA VAE decode calls, peak CUDA allocated
+  2.16 GiB / 2,321,300,480 bytes, 24,166,465,536 H2D bytes). Verified 48 kHz
+  stereo 15.0 s WAV (`2,880,044` bytes), 84 diagnostics events and `library.list`
+  hit (`exists=true`).
+- Remaining: durable job state, finer permission scopes, optional subscriptions,
+  managed runtime/checkpoint provisioning, broader benchmarks and maintainer
+  release sign-off for `v0.1.0`. Inference defaults and resource safeguards are preserved.
 
 ### Implementation order and release acceptance
 
