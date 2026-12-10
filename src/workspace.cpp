@@ -1091,6 +1091,36 @@ bool Workspace::smokeTest()
     libraryTable->selectRow(1);
     refreshLibrary();
     if (selectedAudio().value("path").toString()!=alphaPath) return false;
+    // Exercise external dispatch without running inference. Both GUI and
+    // automation enqueue through the same production snapshot function.
+    const auto draft=project();
+    settings.setValue("ace-repository",historyDir);
+    settings.setValue("output-directory",QDir(historyDir).filePath("output"));
+    settings.setValue("ace-dit","acestep-v15-turbo");
+    settings.setValue("ace-audio-codec","native");
+    if (!QDir().mkpath(QDir(historyDir).filePath("checkpoints/acestep-v15-turbo"))) return false;
+    paused=true;
+    const auto before=queueTable->rowCount();
+    const QJsonObject request{{"prompt","Local API test"},{"duration",15},{"seed",42}};
+    const auto denied=sessionCommand("generate",request,false);
+    if (denied.value("error").toObject().value("code").toString()!="permission_denied") return false;
+    auto invalid=request;
+    invalid.insert("duration",601);
+    if (!sessionCommand("generate",invalid,true).contains("error")) return false;
+    invalid=request;invalid.insert("output","/invalid");
+    if (!sessionCommand("generate",invalid,true).contains("error") || queueTable->rowCount()!=before) return false;
+    const auto accepted=sessionCommand("generate",request,true).value("result").toObject();
+    const auto jobId=accepted.value("job_id").toString();
+    if (jobId.isEmpty() || !accepted.value("accepted").toBool() || queueTable->rowCount()!=before+1 ||
+        pending.size()!=1 || project()!=draft || worker->state()!=QProcess::NotRunning) return false;
+    const auto job=sessionCommand("job.status",QJsonObject{{"job_id",jobId}},false).value("result").toObject();
+    if (job.value("status").toString()!="waiting" || job.value("model").toString()!="acestep-v15-turbo") return false;
+    if (sessionCommand("queue.list",{},false).value("result").toObject().value("total").toInt()!=before+1) return false;
+    const auto savedParams=pending.head().value("params").toObject();
+    if (savedParams.value("seed").toInt()!=42 || savedParams.value("audio_duration").toInt()!=15 ||
+        savedParams.value("use_random_seed").toBool() || savedParams.value("prompt").toString()!="Local API test") return false;
+    pending.clear();
+    paused=false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }
