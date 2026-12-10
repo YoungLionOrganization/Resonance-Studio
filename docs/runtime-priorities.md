@@ -514,6 +514,22 @@ cross-platform security qualification remains open. See [local API](local-api.md
    qualified device. No weakening of RAM/VRAM safeguards. No public release
    without explicit maintainer authorization.
 
+## Installer and managed model downloads — 2026-12-11
+
+- Added protocol v1 handshake between C++ and Python, installer-only
+  relocatable interpreter preflight and isolated dependency import checks.
+- Native Qt IFW packaging and offline runtime preparation helpers; required
+  studio/runtime components and optional MCP; target-specific builds,
+  staged Unicode/space-path verification and test-hook-free packaging.
+- Model Manager can prepare bundled ACE source into user storage and
+  explicitly download official model snapshots in a separate process.
+  Revision, sizes and available LFS hashes are checked before publication.
+  Existing model folders are never overwritten.
+- Linux CI on 81a2422 passed 7 native tests and 110 Python tests (4 skipped).
+  Subsequent build changes, IFW package creation, clean-machine installation,
+  platform dependency locks, real downloads and update-feed qualification
+  remain pending. No new inference defaults or release publication.
+
 ## Open work (priority order)
 
 - [ ] P0: Local integration API, shared session controller and live CLI

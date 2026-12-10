@@ -27,18 +27,18 @@ if(RESONANCE_INSTALLER AND APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER "xyz.younglion.resonance-studio"
     MACOSX_BUNDLE_BUNDLE_NAME "YoungLion Resonance Studio"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
-  install(TARGETS resonance-studio BUNDLE DESTINATION .)
-  install(TARGETS resonance-cli RUNTIME DESTINATION resonance-studio.app/Contents/MacOS)
+  install(TARGETS resonance-studio BUNDLE DESTINATION . COMPONENT studio)
+  install(TARGETS resonance-cli RUNTIME DESTINATION resonance-studio.app/Contents/MacOS COMPONENT studio)
   set(RESONANCE_DATA_DIR resonance-studio.app/Contents/Resources)
   set_target_properties(resonance-cli PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
 else()
-  install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin)
+  install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin COMPONENT studio)
   set(RESONANCE_DATA_DIR share/resonance-studio)
 endif()
 install(DIRECTORY backends/ace_step DESTINATION ${RESONANCE_DATA_DIR}/backends
-  FILES_MATCHING PATTERN "*.py")
-install(FILES mcp/resonance_mcp.py DESTINATION ${RESONANCE_DATA_DIR}/mcp)
-install(FILES LICENSE DESTINATION ${RESONANCE_DATA_DIR})
+  COMPONENT studio FILES_MATCHING PATTERN "*.py")
+install(FILES mcp/resonance_mcp.py DESTINATION ${RESONANCE_DATA_DIR}/mcp COMPONENT mcp)
+install(FILES LICENSE DESTINATION ${RESONANCE_DATA_DIR} COMPONENT studio)
 if(RESONANCE_INSTALLER)
   if(NOT RESONANCE_PYTHON_PREFIX OR NOT RESONANCE_ACE_SOURCE)
     message(FATAL_ERROR "Installer needs a prepared relocatable Python prefix and pinned ACE source. See docs/installer.md.")
@@ -61,21 +61,21 @@ if(RESONANCE_INSTALLER)
   if(NOT _runtime_status EQUAL 0)
     message(FATAL_ERROR "Prepared runtime preflight failed")
   endif()
-  install(DIRECTORY "${RESONANCE_PYTHON_PREFIX}/" DESTINATION ${RESONANCE_DATA_DIR}/runtime/python USE_SOURCE_PERMISSIONS)
+  install(DIRECTORY "${RESONANCE_PYTHON_PREFIX}/" DESTINATION ${RESONANCE_DATA_DIR}/runtime/python COMPONENT runtime USE_SOURCE_PERMISSIONS)
   install(DIRECTORY "${RESONANCE_ACE_SOURCE}/" DESTINATION ${RESONANCE_DATA_DIR}/runtime/ace-source
-    USE_SOURCE_PERMISSIONS
+    COMPONENT runtime USE_SOURCE_PERMISSIONS
     PATTERN ".git" EXCLUDE PATTERN ".venv" EXCLUDE PATTERN "checkpoints" EXCLUDE
     PATTERN "__pycache__" EXCLUDE PATTERN ".cache" EXCLUDE PATTERN "outputs" EXCLUDE
     PATTERN ".env" EXCLUDE PATTERN ".env.*" EXCLUDE PATTERN "*.pem" EXCLUDE
     PATTERN "*.key" EXCLUDE PATTERN "*.bin" EXCLUDE
     PATTERN "*.safetensors" EXCLUDE PATTERN "*.ckpt" EXCLUDE PATTERN "*.pt" EXCLUDE
     PATTERN "*.pth" EXCLUDE PATTERN "*.wav" EXCLUDE PATTERN "*.mp3" EXCLUDE)
-  install(FILES scripts/check_runtime.py DESTINATION ${RESONANCE_DATA_DIR}/runtime)
+  install(FILES scripts/check_runtime.py DESTINATION ${RESONANCE_DATA_DIR}/runtime COMPONENT runtime)
   if(UNIX AND NOT APPLE)
     set_target_properties(resonance-studio resonance-cli PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
   endif()
   qt_generate_deploy_app_script(TARGET resonance-studio OUTPUT_SCRIPT deploy_script)
-  install(SCRIPT "${deploy_script}")
+  install(SCRIPT "${deploy_script}" COMPONENT studio)
   include(cmake/Installer.cmake)
 endif()
 include(CTest)

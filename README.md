@@ -29,6 +29,11 @@ Staged installation (copies binaries, worker scripts, `mcp/resonance_mcp.py` and
 cmake --install build --config Release --prefix stage
 ```
 
+## Installer development
+
+See [native installer, Python runtime preparation and model downloads](docs/installer.md).
+The IFW build requires a prepared, qualified platform-specific Python runtime.
+
 ## Platform and qualification limits
 
 - Linux, Windows and macOS native builds, staged installs, local IPC tests and portable Python contract tests run in Development CI.

@@ -72,6 +72,16 @@ def main():
         run(installed_prefix / python_rel, "-E", "-s", data / "runtime/check_runtime.py",
             "--expected-prefix", installed_prefix, "--ace-source", data / "runtime/ace-source",
             "--worker", data / "backends/ace_step/local_worker.py")
+        # Exercise the staged native binaries with the packaged Qt deployment.
+        native_dir = (stage / "resonance-studio.app/Contents/MacOS" if sys.platform == "darwin" else stage / "bin")
+        exe = ".exe" if os.name == "nt" else ""
+        environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        for name in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            environment.pop(name, None)
+        run(native_dir / ("resonance-cli" + exe), "--help", env=environment, timeout=30)
+        run(native_dir / ("resonance-studio" + exe), "--smoke-test", "--automation-generate",
+            "--automation-control", "--automation-results", "--cli-smoke-test",
+            native_dir / ("resonance-cli" + exe), env=environment, timeout=60)
         # The installer itself contains no test-only command-line hooks.
         run("cmake", "-S", ROOT, "-B", build, "-DBUILD_TESTING=OFF")
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)

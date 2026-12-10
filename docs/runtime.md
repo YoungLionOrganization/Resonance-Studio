@@ -32,15 +32,11 @@ HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are set for desktop worker startup.
 The worker can retain loaded models between jobs; use Engine > Unload model
 to release them. Closing the app terminates the worker.
 
-## Distribution target (not implemented)
+## Distribution target (development implementation)
 
-A future installer should ship the native executable and required Qt runtime,
-a managed isolated Python runtime and version-pinned inference dependencies,
-a compatible ACE backend revision, and a model manager that downloads
-verified checkpoints on demand. Models should live in a separate shared
-cache, not be duplicated per application version. GPU drivers remain
-system requirements. The installer should support importing existing
-checkpoints/environments for advanced users, and should not require users
-to install or launch the ACE web UI. Runtime provisioning, offline
-installation, licensing and update verification remain release blockers.
-No release or installer has been published.
+The opt-in native IFW installer pipeline now stages Qt, a qualified
+relocatable Python payload and pinned ACE source together. The Model
+Manager offers explicit bundled source preparation and official checkpoint
+downloads. See [installer build and verification](installer.md). No actual
+installer or update feed has been published. Platform-specific wheelhouse
+locks, clean-machine testing, license review and publication remain open.
