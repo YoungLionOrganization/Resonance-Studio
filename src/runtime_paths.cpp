@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QStringList>
 #include <QStandardPaths>
+#include <QCoreApplication>
 
 QString workerScript(const QString &applicationDir, const QString &overrideDirectory)
 {
@@ -56,7 +57,21 @@ QString defaultAceRepository()
     return runtimeDefault("runtime/ace-step", "AI/music/ACE-Step-1.5");
 }
 
+QString bundledRuntimePath(const QString &applicationDir,const QString &relative)
+{
+    const QDir app(applicationDir);
+    for (const auto &base : {app.filePath("../share/resonance-studio/runtime"),
+                            app.filePath("../Resources/runtime")}) {
+        const auto path=QDir(base).filePath(relative);
+        if (QFileInfo::exists(path)) return QDir::cleanPath(path);
+    }
+    return {};
+}
+
 QString defaultPythonEnvironment()
 {
-    return runtimeDefault("runtime/python", "AI/.envs/ace");
+    const auto preferred=runtimeDefault("runtime/python", "AI/.envs/ace");
+    if (!pythonInterpreter(preferred).isEmpty()) return preferred;
+    const auto bundled=bundledRuntimePath(QCoreApplication::applicationDirPath(),"python");
+    return pythonInterpreter(bundled).isEmpty()?preferred:bundled;
 }

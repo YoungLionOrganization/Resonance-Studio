@@ -5,6 +5,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Multimedia Network)
 qt_standard_project_setup()
+option(RESONANCE_INSTALLER "Enable native Qt Installer Framework packaging" OFF)
+set(RESONANCE_PYTHON_PREFIX "" CACHE PATH "Relocatable platform-native Python prefix with qualified ACE dependencies (not a venv)")
+set(RESONANCE_ACE_SOURCE "" CACHE PATH "Pinned ACE-Step source tree (no model weights required)")
+if(RESONANCE_INSTALLER AND Qt6_VERSION VERSION_LESS 6.7)
+  message(FATAL_ERROR "Installer deployment requires Qt 6.7 or newer")
+endif()
 qt_add_executable(resonance-studio src/main.cpp src/workspace.cpp src/workspace_settings.cpp src/workspace_queue.cpp src/workspace_library.cpp src/workspace.h src/audio_player.cpp src/audio_player.h src/audio_library.cpp src/audio_library.h src/hardware_monitor.cpp src/hardware_monitor.h src/model_catalog.cpp src/model_catalog.h src/runtime_paths.cpp src/runtime_paths.h resources/studio.qrc)
 set_target_properties(resonance-studio PROPERTIES AUTORCC ON)
 target_link_libraries(resonance-studio PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia Qt6::Network)
@@ -16,11 +22,56 @@ add_custom_target(resonance_worker ALL
     "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step"
     "$<TARGET_FILE_DIR:resonance-studio>/backends/ace_step"
   VERBATIM)
-install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin)
-install(DIRECTORY backends/ace_step DESTINATION share/resonance-studio/backends
+if(RESONANCE_INSTALLER AND APPLE)
+  set_target_properties(resonance-studio PROPERTIES MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_GUI_IDENTIFIER "xyz.younglion.resonance-studio"
+    MACOSX_BUNDLE_BUNDLE_NAME "YoungLion Resonance Studio"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+  install(TARGETS resonance-studio BUNDLE DESTINATION .)
+  install(TARGETS resonance-cli RUNTIME DESTINATION resonance-studio.app/Contents/MacOS)
+  set(RESONANCE_DATA_DIR resonance-studio.app/Contents/Resources)
+  set_target_properties(resonance-cli PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
+else()
+  install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin)
+  set(RESONANCE_DATA_DIR share/resonance-studio)
+endif()
+install(DIRECTORY backends/ace_step DESTINATION ${RESONANCE_DATA_DIR}/backends
   FILES_MATCHING PATTERN "*.py")
-install(FILES mcp/resonance_mcp.py DESTINATION share/resonance-studio/mcp)
-install(FILES LICENSE DESTINATION share/resonance-studio)
+install(FILES mcp/resonance_mcp.py DESTINATION ${RESONANCE_DATA_DIR}/mcp)
+install(FILES LICENSE DESTINATION ${RESONANCE_DATA_DIR})
+if(RESONANCE_INSTALLER)
+  if(NOT RESONANCE_PYTHON_PREFIX OR NOT RESONANCE_ACE_SOURCE)
+    message(FATAL_ERROR "Installer needs a prepared relocatable Python prefix and pinned ACE source. See docs/installer.md.")
+  endif()
+  if(EXISTS "${RESONANCE_PYTHON_PREFIX}/pyvenv.cfg" OR NOT IS_DIRECTORY "${RESONANCE_ACE_SOURCE}/acestep")
+    message(FATAL_ERROR "Use a relocatable Python prefix, not a venv, and a valid ACE source tree.")
+  endif()
+  if(WIN32)
+    set(_python "${RESONANCE_PYTHON_PREFIX}/python.exe")
+  else()
+    set(_python "${RESONANCE_PYTHON_PREFIX}/bin/python3")
+  endif()
+  if(NOT EXISTS "${_python}")
+    message(FATAL_ERROR "Prepared Python interpreter not found: ${_python}")
+  endif()
+  execute_process(COMMAND "${_python}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime.py"
+    --ace-source "${RESONANCE_ACE_SOURCE}" --worker "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step/local_worker.py"
+    RESULT_VARIABLE _runtime_status TIMEOUT 120)
+  if(NOT _runtime_status EQUAL 0)
+    message(FATAL_ERROR "Prepared runtime preflight failed")
+  endif()
+  install(DIRECTORY "${RESONANCE_PYTHON_PREFIX}/" DESTINATION ${RESONANCE_DATA_DIR}/runtime/python USE_SOURCE_PERMISSIONS)
+  install(DIRECTORY "${RESONANCE_ACE_SOURCE}/" DESTINATION ${RESONANCE_DATA_DIR}/runtime/ace-source
+    USE_SOURCE_PERMISSIONS
+    PATTERN ".git" EXCLUDE PATTERN ".venv" EXCLUDE PATTERN "checkpoints" EXCLUDE
+    PATTERN "__pycache__" EXCLUDE PATTERN ".cache" EXCLUDE PATTERN "outputs" EXCLUDE
+    PATTERN "*.safetensors" EXCLUDE PATTERN "*.ckpt" EXCLUDE PATTERN "*.pt" EXCLUDE
+    PATTERN "*.pth" EXCLUDE PATTERN "*.wav" EXCLUDE PATTERN "*.mp3" EXCLUDE)
+  install(FILES scripts/check_runtime.py DESTINATION ${RESONANCE_DATA_DIR}/runtime)
+  qt_generate_deploy_app_script(TARGET resonance-studio OUTPUT_SCRIPT deploy_script)
+  install(SCRIPT "${deploy_script}")
+  include(cmake/Installer.cmake)
+endif()
 include(CTest)
 if(BUILD_TESTING)
   add_executable(native_core_tests tests/native_core.cpp src/audio_library.cpp src/hardware_monitor.cpp src/model_catalog.cpp src/runtime_paths.cpp)

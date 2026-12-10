@@ -8,3 +8,6 @@ QString pythonInterpreter(const QString &environment);
 // Prefer platform app data; discover the previous developer layout if present.
 QString defaultAceRepository();
 QString defaultPythonEnvironment();
+
+// Read-only installer payload. User checkpoints are kept in the writable ACE repository.
+QString bundledRuntimePath(const QString &applicationDir,const QString &relative);

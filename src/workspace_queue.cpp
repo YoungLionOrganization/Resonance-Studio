@@ -544,6 +544,12 @@ void Workspace::workerEvent(const QJsonObject &event)
     const auto message = event.value("message").toString();
     if (kind == "ready") {
         if (workerReady) return;
+        if (event.value("protocol_version").toInt(-1)!=1) {
+            paused=true;
+            finishJob("Failed",trKey("Incompatible worker protocol. Reinstall matching application and backend."));
+            stopWorker();
+            return;
+        }
         workerReady = true;
         if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
             paused = true;

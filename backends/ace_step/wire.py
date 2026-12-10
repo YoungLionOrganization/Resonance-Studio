@@ -11,7 +11,7 @@ def serve(runtime_factory, input_stream, event_stream, error_stream):
         event_stream.write(json.dumps(dict(event=event, **data), ensure_ascii=False, default=str)+'\n')
         event_stream.flush()
     runtime = runtime_factory(emit)
-    emit('ready')
+    emit('ready', protocol_version=1)
     try:
         for line in input_stream:
             try:
