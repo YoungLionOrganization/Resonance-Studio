@@ -1,6 +1,6 @@
 # Runtime priorities — persistent engineering ledger
 
-Updated 2026-12-10. This is the handoff for every Resonance Studio development
+Updated 2026-12-11. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
 
 ## Measured baseline
@@ -463,7 +463,16 @@ cross-platform security qualification remains open. See [local API](local-api.md
   codes. No extra server scheduler, subscription service or dependency.
   Expanded real IPC smoke cases cover these contracts, including simulated
   diagnostics and non-cancelling wait timeout. New CI is pending.
-- Remaining: durable job state, library and model info API, MCP stdio bridge,
+- Added `models.info` (read-only single-model checkpoint inspection via
+  `inspectModel` with path-traversal rejection and no host path leakage) and
+  scoped `library.list` (`--automation-results` permission, `offset`/`limit`/`query`
+  validation, canonical paths for existing files, no engine/project internals),
+  with matching `resonance-cli models info ID` and `resonance-cli library list`
+  commands. Local Linux CTest (`6/6` native tests including `native_core` and
+  `cli_read_only`/`cli_generation`/`cli_control`) and portable Python tests
+  (`98 passed, 4 skipped`) pass; multi-OS CI and physical GPU+CLI inference
+  verification remain pending.
+- Remaining: durable job state, MCP stdio bridge,
   finer permission scopes, optional subscriptions and explicit headless mode.
   Inference defaults and resource safeguards are preserved.
 

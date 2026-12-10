@@ -14,6 +14,7 @@ From a normal build directory:
 ./build/resonance-cli status
 ./build/resonance-cli capabilities
 ./build/resonance-cli models list
+./build/resonance-cli models info acestep-v15-turbo
 ./build/resonance-cli hardware
 ./build/resonance-cli queue list
 ```
@@ -25,8 +26,8 @@ To allow generation, restart the GUI explicitly with:
 ```
 
 Add `--automation-control` to allow targeted cancellation, retry and queue
-pause/resume, and `--automation-results` to allow result and diagnostics path
-access. Each flag is opt-in. Retry and resume also require generation permission. All processes under the same
+pause/resume, and `--automation-results` to allow result, diagnostics and
+library query access. Each flag is opt-in. Retry and resume also require generation permission. All processes under the same
 OS user share the enabled permissions; these are not per-client grants.
 
 From a second terminal while the GUI is running:
@@ -42,6 +43,7 @@ From a second terminal while the GUI is running:
 ./build/resonance-cli --timeout 600 job watch JOB_ID
 ./build/resonance-cli queue pause
 ./build/resonance-cli queue resume
+./build/resonance-cli library list
 ./build/resonance-cli call queue.list '{"offset":0}'
 ```
 
@@ -95,6 +97,8 @@ The server limits simultaneous connections and disconnects idle clients.
 | status | Queue counts, active job ID, paused/worker state |
 | hardware.status | Cached RAM/swap/NVIDIA GPU sample, UTC timestamp and age; null for unavailable values; no synchronous probe |
 | models.list | Known DiT directories and model defaults; not checkpoint integrity proof |
+| models.info | model_id; inspect installation, completeness, size, tensor count, dtypes and DiT defaults; rejects unknown/unsafe IDs |
+| library.list | Optional offset, limit (1–100, default 50), query; compact metadata and canonical paths for existing files; results permission required |
 | queue.list | Optional integer offset; up to 100 session rows, total, next_offset |
 | queue.pause | No parameters; prevent new jobs from starting, without stopping active inference; control permission |
 | queue.resume | No parameters; resume pending jobs; control and generation permissions |
