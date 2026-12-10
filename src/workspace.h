@@ -129,6 +129,7 @@ private:
     int pressureSamples = 0, idlePressureSamples = 0;
     qint64 idleSinceMs = 0;
     bool idleAdaptive = false;
+    bool modelSetupRunning = false;
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};

@@ -460,7 +460,7 @@ void Workspace::setQueuePaused(bool value)
 
 void Workspace::startNext()
 {
-    if (closing || paused || workerStopping || !active.isEmpty() || pending.isEmpty()) return;
+    if (closing || paused || workerStopping || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
     const auto engine = pending.head().value("engine").toObject();
     const auto repo = engine.value("repo").toString();
     const auto python = pythonInterpreter(engine.value("env").toString());

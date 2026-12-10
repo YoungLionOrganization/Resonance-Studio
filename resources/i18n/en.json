@@ -1,4 +1,12 @@
 {
+  "Download selected model": "Download selected model",
+  "Download core models": "Download core models",
+  "Prepare bundled ACE runtime": "Prepare bundled ACE runtime",
+  "Finish queued jobs before downloading models.": "Finish queued jobs before downloading models.",
+  "Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten.": "Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten.",
+  "Runtime and model setup": "Runtime and model setup",
+  "Setup completed.": "Setup completed.",
+  "Setup failed or cancelled.": "Setup failed or cancelled.",
   "Incompatible worker protocol. Reinstall matching application and backend.": "Incompatible worker protocol. Reinstall matching application and backend.",
   "New music": "New music",
   "Cover": "Cover",

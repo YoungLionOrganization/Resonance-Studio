@@ -1,4 +1,12 @@
 {
+  "Download selected model": "Seçili modeli indir",
+  "Download core models": "Temel modelleri indir",
+  "Prepare bundled ACE runtime": "Paketlenmiş ACE ortamını hazırla",
+  "Finish queued jobs before downloading models.": "Model indirmeden önce kuyruktaki işleri tamamlayın.",
+  "Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten.": "Resmî ACE-Step dosyaları indirilsin mi? Modeller birkaç gigabayt disk alanı gerektirebilir. Mevcut checkpoint dosyaları değiştirilmeyecek.",
+  "Runtime and model setup": "Runtime ve model kurulumu",
+  "Setup completed.": "Kurulum tamamlandı.",
+  "Setup failed or cancelled.": "Kurulum başarısız veya iptal edildi.",
   "Incompatible worker protocol. Reinstall matching application and backend.": "Worker protokolü uyumsuz. Eşleşen uygulama ve backend sürümünü yeniden kurun.",
   "New music": "Yeni müzik",
   "Cover": "Cover",

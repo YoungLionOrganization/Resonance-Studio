@@ -536,7 +536,10 @@ void Workspace::applyModelDefaults()
 }
 void Workspace::showModelManager()
 {
-    const auto models=scanModels(QDir(engineSettings().value("repo").toString()).filePath("checkpoints"));
+    const auto engine=engineSettings();
+    const auto repo=engine.value("repo").toString();
+    const auto checkpointRoot=QDir(repo).filePath("checkpoints");
+    auto models=scanModels(checkpointRoot);
     QDialog dialog(this);dialog.setWindowTitle(trKey("Model manager"));dialog.resize(960,580);
     auto *layout=new QVBoxLayout(&dialog);
     auto *search=new QLineEdit;search->setPlaceholderText(trKey("Search models"));layout->addWidget(search);
@@ -548,7 +551,19 @@ void Workspace::showModelManager()
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
     buttons->button(QDialogButtonBox::Close)->setText(trKey("Close"));
     auto *select=buttons->addButton(trKey("Use selected model"),QDialogButtonBox::ActionRole);
-    select->setEnabled(false);layout->addWidget(buttons);
+    select->setEnabled(false);
+    auto *download=buttons->addButton(trKey("Download selected model"),QDialogButtonBox::ActionRole);
+    auto *core=buttons->addButton(trKey("Download core models"),QDialogButtonBox::ActionRole);
+    auto *prepare=buttons->addButton(trKey("Prepare bundled ACE runtime"),QDialogButtonBox::ActionRole);
+    download->setEnabled(false);
+    const auto seed=bundledRuntimePath(QCoreApplication::applicationDirPath(),"ace-source");
+    const auto prepared=[&]{return QFileInfo(QDir(repo).filePath("acestep")).isDir();};
+    const auto updateDownloadButtons=[&]{
+        core->setEnabled(prepared());
+        prepare->setEnabled(!seed.isEmpty() && !QFileInfo::exists(repo));
+    };
+    updateDownloadButtons();
+    layout->addWidget(buttons);
     const auto selected=[&]()->int{auto *item=table->item(table->currentRow(),0);return item?item->data(Qt::UserRole).toInt():-1;};
     const auto fill=[&]{
         table->setRowCount(0);
@@ -562,11 +577,12 @@ void Workspace::showModelManager()
                 m.steps?QString::number(m.steps):QString("—")};
             for(int j=0;j<cells.size();++j)table->setItem(row,j+1,new QTableWidgetItem(cells[j]));
         }
-        if(table->rowCount())table->selectRow(0);else{details->clear();select->setEnabled(false);}
+        if(table->rowCount())table->selectRow(0);else{details->clear();select->setEnabled(false);download->setEnabled(false);}
     };
     connect(table,&QTableWidget::itemSelectionChanged,&dialog,[&]{
-        int i=selected();if(i<0||i>=models.size()){details->clear();select->setEnabled(false);return;}
+        int i=selected();if(i<0||i>=models.size()){details->clear();select->setEnabled(false);download->setEnabled(false);return;}
         const auto &m=models[i];select->setEnabled(m.complete);
+        download->setEnabled(m.known && !m.installed && prepared());
         QStringList lines{m.id,trKey("Parameters")+": "+(m.nominal.isEmpty()?QString("—"):m.nominal)};
         if(m.complete)lines<<trKey("Stored tensor elements")+": "+QString::number(m.elements)
             <<trKey("Tensor count")+": "+QString::number(m.tensors)<<trKey("Weight dtype")+": "+m.dtypes.join(", ");
@@ -588,6 +604,90 @@ void Workspace::showModelManager()
         else{auto snapshot=project();snapshot.insert("model",m.id);applyProject(snapshot);
             if(settings.value("auto-model-defaults",true).toBool())applyModelDefaults();}
         updateSummary();updateModelTooltip();dialog.accept();
+    });
+    const auto runDownload=[&](const QStringList &arguments){
+        // The download helper is separate from the offline inference worker.
+        // Never change installed checkpoints or start it while a job is active.
+        if (!active.isEmpty() || !pending.isEmpty()) {
+            QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Finish queued jobs before downloading models."));
+            return;
+        }
+        const auto python=pythonInterpreter(engine.value("env").toString());
+        const auto script=QDir(QFileInfo(workerScript(QCoreApplication::applicationDirPath(),
+            qEnvironmentVariable("RESONANCE_WORKER_DIR"))).absolutePath()).filePath("model_download.py");
+        if (python.isEmpty() || !QFileInfo(script).isFile()) {
+            QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Backend or Python environment not found."));
+            return;
+        }
+        if (QMessageBox::question(&dialog,dialog.windowTitle(),
+            trKey("Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten."))!=QMessageBox::Yes) return;
+        QDialog task(&dialog);
+        task.setWindowTitle(trKey("Runtime and model setup"));
+        task.resize(680,360);
+        auto *body=new QVBoxLayout(&task);
+        auto *log=new QPlainTextEdit(&task);
+        log->setReadOnly(true);
+        log->document()->setMaximumBlockCount(1000);
+        body->addWidget(log);
+        auto *busy=new QProgressBar(&task);
+        busy->setRange(0,0);
+        body->addWidget(busy);
+        auto *closeButton=new QPushButton(trKey("Cancel"),&task);
+        body->addWidget(closeButton);
+        QProcess process;
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.insert("PYTHONUTF8","1");
+        env.insert("PYTHONUNBUFFERED","1");
+        process.setProcessEnvironment(env);
+        process.setProgram(python);
+        process.setArguments(QStringList{"-u",script,"--repo",repo}+arguments);
+        bool success=false;
+        bool finished=false;
+        const auto finish=[&](bool ok){
+            if (finished) return;
+            finished=true;success=ok;
+            busy->setRange(0,1);busy->setValue(ok?1:0);
+            log->appendPlainText(trKey(ok?"Setup completed.":"Setup failed or cancelled."));
+            closeButton->setText(trKey("Close"));
+        };
+        const auto readLog=[&]{
+            const auto text=QString::fromUtf8(process.readAll());
+            if (!text.isEmpty()) log->appendPlainText(text.trimmed());
+        };
+        connect(&process,&QProcess::readyRead,&task,readLog);
+        connect(&process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&task,[&](int code,QProcess::ExitStatus status){
+            readLog();finish(code==0 && status==QProcess::NormalExit);
+        });
+        connect(&process,&QProcess::errorOccurred,&task,[&](QProcess::ProcessError error){
+            if (error==QProcess::FailedToStart) {log->appendPlainText(process.errorString());finish(false);}
+        });
+        connect(closeButton,&QPushButton::clicked,&task,&QDialog::reject);
+        modelSetupRunning=true;
+        process.start();
+        task.exec();
+        if (process.state()!=QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(3000);
+        }
+        modelSetupRunning=false;
+        if (success) {
+            models=scanModels(checkpointRoot);
+            refreshModels();
+            updateSummary();
+        }
+        updateDownloadButtons();
+        fill();
+        startNext();
+    };
+    connect(download,&QPushButton::clicked,&dialog,[&]{
+        const int i=selected();
+        if (i>=0 && i<models.size() && models[i].known && !models[i].installed)
+            runDownload({"--model",models[i].id});
+    });
+    connect(core,&QPushButton::clicked,&dialog,[&]{runDownload({"--core"});});
+    connect(prepare,&QPushButton::clicked,&dialog,[&]{
+        if (!seed.isEmpty() && !QFileInfo::exists(repo)) runDownload({"--prepare-source",seed});
     });
     fill();dialog.exec();
 }
