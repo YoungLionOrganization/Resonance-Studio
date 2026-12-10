@@ -621,6 +621,10 @@ void Workspace::showModelManager()
         }
         if (QMessageBox::question(&dialog,dialog.windowTitle(),
             trKey("Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten."))!=QMessageBox::Yes) return;
+        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) {
+            QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Finish queued jobs before downloading models."));
+            return;
+        }
         QDialog task(&dialog);
         task.setWindowTitle(trKey("Runtime and model setup"));
         task.resize(680,360);
@@ -639,6 +643,9 @@ void Workspace::showModelManager()
         auto env=QProcessEnvironment::systemEnvironment();
         env.insert("PYTHONUTF8","1");
         env.insert("PYTHONUNBUFFERED","1");
+        env.remove("PYTHONHOME");
+        env.remove("PYTHONPATH");
+        env.insert("PYTHONNOUSERSITE","1");
         process.setProcessEnvironment(env);
         process.setProgram(python);
         process.setArguments(QStringList{"-u",script,"--repo",repo}+arguments);

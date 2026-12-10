@@ -54,8 +54,9 @@ if(RESONANCE_INSTALLER)
   if(NOT EXISTS "${_python}")
     message(FATAL_ERROR "Prepared Python interpreter not found: ${_python}")
   endif()
-  execute_process(COMMAND "${_python}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime.py"
+  execute_process(COMMAND "${_python}" -E -s "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime.py"
     --ace-source "${RESONANCE_ACE_SOURCE}" --worker "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step/local_worker.py"
+    --expected-prefix "${RESONANCE_PYTHON_PREFIX}"
     RESULT_VARIABLE _runtime_status TIMEOUT 120)
   if(NOT _runtime_status EQUAL 0)
     message(FATAL_ERROR "Prepared runtime preflight failed")
@@ -65,9 +66,14 @@ if(RESONANCE_INSTALLER)
     USE_SOURCE_PERMISSIONS
     PATTERN ".git" EXCLUDE PATTERN ".venv" EXCLUDE PATTERN "checkpoints" EXCLUDE
     PATTERN "__pycache__" EXCLUDE PATTERN ".cache" EXCLUDE PATTERN "outputs" EXCLUDE
+    PATTERN ".env" EXCLUDE PATTERN ".env.*" EXCLUDE PATTERN "*.pem" EXCLUDE
+    PATTERN "*.key" EXCLUDE PATTERN "*.bin" EXCLUDE
     PATTERN "*.safetensors" EXCLUDE PATTERN "*.ckpt" EXCLUDE PATTERN "*.pt" EXCLUDE
     PATTERN "*.pth" EXCLUDE PATTERN "*.wav" EXCLUDE PATTERN "*.mp3" EXCLUDE)
   install(FILES scripts/check_runtime.py DESTINATION ${RESONANCE_DATA_DIR}/runtime)
+  if(UNIX AND NOT APPLE)
+    set_target_properties(resonance-studio resonance-cli PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+  endif()
   qt_generate_deploy_app_script(TARGET resonance-studio OUTPUT_SCRIPT deploy_script)
   install(SCRIPT "${deploy_script}")
   include(cmake/Installer.cmake)

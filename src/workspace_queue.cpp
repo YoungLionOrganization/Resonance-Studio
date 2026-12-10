@@ -490,6 +490,9 @@ void Workspace::startNext()
         workerBuffer.clear();
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("PYTHONUTF8", "1");
+        env.remove("PYTHONHOME");
+        env.remove("PYTHONPATH");
+        env.insert("PYTHONNOUSERSITE","1");
         env.insert("HF_HUB_OFFLINE", "1");
         env.insert("TRANSFORMERS_OFFLINE", "1");
         worker->setProcessEnvironment(env);
