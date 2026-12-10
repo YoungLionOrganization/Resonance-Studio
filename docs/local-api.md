@@ -23,18 +23,27 @@ To allow generation, restart the GUI explicitly with:
 ./build/resonance-studio --automation-generate
 ```
 
+Add `--automation-control` to allow targeted cancellation and retry, and
+`--automation-results` to allow result path access. Each flag is opt-in.
+Retry also requires generation permission. All processes under the same
+OS user share the enabled permissions; these are not per-client grants.
+
 From a second terminal while the GUI is running:
 
 ```sh
-./build/resonance-cli generate '{"prompt":"Cinematic synthwave","duration":15,"instrumental":true,"model":"acestep-v15-turbo","seed":42}'
+./build/resonance-cli generate '{"prompt":"Cinematic synthwave","duration":15,"instrumental":true,"model":"acestep-v15-turbo","seed":42,"idempotency_key":"example-unique-key"}'
 ./build/resonance-cli job status JOB_ID
+./build/resonance-cli job result JOB_ID
+./build/resonance-cli job cancel JOB_ID
+./build/resonance-cli job retry JOB_ID
 ./build/resonance-cli call queue.list '{"offset":0}'
 ```
 
 CLI returns JSON to stdout; exit 0 means the method succeeded, not that an
 accepted job completed. Exit 2 indicates invalid CLI input, 3 connection or
 response error, 4 API error. No automatic retry of generation: a connection
-failure may occur after acceptance. Query the queue before resubmitting.
+failure may occur after acceptance. Repeat the same request with the same
+explicit idempotency key, or query the queue before resubmitting.
 No session starts automatically. Read-only automation cannot submit jobs.
 Both modes grant their respective access to processes running as the same
 local OS user; they do not isolate mutually untrusted apps under that user.
@@ -60,18 +69,26 @@ Example response:
 Errors contain an error object with code and message instead of result.
 Common errors: invalid_request, unsupported_version, message_too_large,
 response_too_large, invalid_params, permission_denied, unknown_method,
-queue_full, invalid_model, generation_rejected, job_not_found, session_closing.
-The request ID is correlation only, not an idempotency key. The server
-limits simultaneous connections and disconnects idle clients.
+queue_full, invalid_model, generation_rejected, job_not_found, session_closing,
+job_not_finished, invalid_job_state, idempotency_conflict, idempotency_capacity.
+The request ID is correlation only. Generation optionally takes a separate
+idempotency_key (1–128 characters). Repeating the same JSON parameters with
+the same key returns the original job ID and replayed=true, even when
+the job is already terminal. Different parameters with the same key are
+rejected. Keys are session-local and bounded to 4096; no automatic eviction.
+The server limits simultaneous connections and disconnects idle clients.
 
 | Method | Parameters / result |
 | --- | --- |
-| capabilities | Available methods, protocol, generation permission |
+| capabilities | Available methods, protocol, generation/control/results permissions |
 | status | Queue counts, active job ID, paused/worker state |
 | models.list | Known DiT directories and model defaults; not checkpoint integrity proof |
 | queue.list | Optional integer offset; up to 100 session rows, total, next_offset |
-| job.status | job_id; state, model and progress when active |
-| generate | prompt, integer duration 10–600, optional model/title/lyrics/instrumental/seed; accepted and job_id |
+| job.status | job_id; state, model, progress, optional retry_of |
+| job.result | job_id; terminal state and output paths; results permission required |
+| job.cancel | job_id; cancel only that waiting/running job; control permission |
+| job.retry | job_id; retry a failed/cancelled job, new ID and retry_of; control and generation permissions |
+| generate | prompt, integer duration 10–600, optional model/title/lyrics/instrumental/seed/idempotency_key; accepted, job_id and replayed |
 
 Generation supports new music only. Defaults are model-specific steps/CFG/
 shift and the configured engine profile, batch 1, WAV, no LM thinking, and
@@ -79,8 +96,13 @@ instrumental unless specified. The GUI draft is not modified. Source paths,
 output overrides, shell commands and engine overrides are not accepted.
 The existing worker checks model availability and memory admission. Jobs
 can still be rejected or fail after acceptance. Results appear in the GUI
-Library. Stable result-file lookup, idempotency, cancellation/retry, events,
-headless and MCP are later milestones.
+Library. Job records are independent of table contents; retries append a new
+record and retain the previous ID. Results expose only canonical file paths
+within the job output directory, not file contents. Active cancellation
+pauses the queue, while cancelling a waiting job leaves other jobs alone.
+External retry preserves the paused state; resume remains a GUI action.
+Records and keys are in memory, not a durable history across restarts.
+Events, finer scopes, headless and MCP remain later milestones.
 
 ## Endpoint
 
@@ -110,9 +132,11 @@ reply = subprocess.run(
 print(json.loads(reply.stdout)["result"])
 ```
 
-Native transport tests use real local sockets. The `cli_read_only` and
-`cli_generation` CTest cases run the CLI executable against Studio with
-isolated settings and a paused queue. They verify permission decisions,
-job acceptance, the shared queue, draft preservation and session shutdown.
+Native transport tests use real local sockets. The `cli_read_only`,
+`cli_generation` and `cli_control` CTest cases run the CLI executable
+against Studio with isolated settings and a paused queue. They exercise
+permission decisions, job acceptance, idempotent replay, targeted cancellation,
+retry ancestry, result retrieval from a simulated worker event, the shared
+queue, draft preservation and session shutdown. New cases await CI verification.
 Physical GUI/CLI inference and OS security qualification remain release
 blockers.

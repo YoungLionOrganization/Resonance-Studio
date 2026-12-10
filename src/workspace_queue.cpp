@@ -286,8 +286,10 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         const auto key=keyValue.toString();
         if (!keyValue.isUndefined() && (!keyValue.isString() || key.isEmpty() || key.size()>128))
             return error("invalid_params","idempotency_key must be a nonempty string of at most 128 characters");
-        auto fingerprint=params;
-        fingerprint.remove("idempotency_key");
+        auto body=params;
+        body.remove("idempotency_key");
+        const auto fingerprint=QCryptographicHash::hash(QJsonDocument(body).toJson(QJsonDocument::Compact),
+                                                       QCryptographicHash::Sha256);
         if (!key.isEmpty()) {
             const auto previous=generationKeys.constFind(key);
             if (previous!=generationKeys.cend()) {

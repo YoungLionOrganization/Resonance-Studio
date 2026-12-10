@@ -138,7 +138,7 @@ private:
     };
     QHash<QString,JobRecord> jobs;
     QStringList jobOrder;
-    QHash<QString,QPair<QJsonObject,QString>> generationKeys;
+    QHash<QString,QPair<QByteArray,QString>> generationKeys;
     QQueue<QJsonObject> pending;
     QJsonObject active;
     QJsonArray activeTelemetry;

@@ -438,9 +438,19 @@ cross-platform security qualification remains open. See [local API](local-api.md
   access, missing-session handling, and restart after Studio was killed.
   These checks stop at the local session. Physical GUI/CLI inference and
   OS security qualification remain open.
-- Remaining: shared job state, result lookup, scoped job
-  cancellation/retry, idempotent submission, subscriptions, finer
-  permission scopes, explicit headless mode and the MCP bridge.
+- Job records now hold request, status, progress and output paths by ID;
+  the GUI table is a projection. Retry retains the old job and appends a new
+  attempt with retry_of. The queue and worker remain owned by Workspace;
+  this is not a complete GUI-independent controller yet.
+- Added scoped job.result, job.cancel and job.retry, with explicit startup
+  flags for control and result path access. External retries preserve pause.
+  Session-local idempotency keys prevent duplicate submissions, capped at
+  4096 with compact SHA-256 request fingerprints and no silent eviction.
+- Expanded CLI smoke cases test actual IPC authorization, cancellation,
+  retry lineage, duplicate submissions and a simulated result event.
+  New CI/physical verification remains pending.
+- Remaining: durable job state, targeted diagnostics, queue resume API,
+  subscriptions, finer permission scopes, explicit headless mode and MCP.
   Inference defaults and resource safeguards are preserved.
 
 ### Implementation order and release acceptance
