@@ -161,6 +161,8 @@ void Workspace::setupHardwareMonitor()
 {
     if (QCoreApplication::arguments().contains("--smoke-test")) return;
     hardwareMonitor = new HardwareMonitor(this, [this](const HardwareSample &s) {
+        latestHardware=s;
+        latestHardwareAt=QDateTime::currentDateTimeUtc();
         QStringList fields;
         if (s.gpuUtilization >= 0)
             fields << QString("GPU 0: %1% · VRAM %2/%3 MiB").arg(s.gpuUtilization).arg(s.vramUsedMiB).arg(s.vramTotalMiB);
@@ -438,7 +440,7 @@ void Workspace::setupDocks()
     bind("Resume", [resume](const QString &s) { resume->setText(s); });
     connect(retryButton, &QPushButton::clicked, this, [this] { retrySelectedJob(); });
     connect(removeButton, &QPushButton::clicked, this, [this] { removeSelectedJob(); });
-    connect(resume, &QPushButton::clicked, this, [this] { paused = false; startNext(); updateQueueActions(); });
+    connect(resume, &QPushButton::clicked, this, [this] { setQueuePaused(false); });
     connect(queue, &QTableWidget::itemSelectionChanged, this, [this] { updateQueueActions(); });
     queueControls->addWidget(retryButton);
     queueControls->addWidget(removeButton);
@@ -628,7 +630,7 @@ void Workspace::setupMenus()
     auto *generate = action("Generate", [this] { enqueue(); });
     generation->addAction(generate);
     cancelAction = action("Cancel", [this] { cancelJob(); });
-    resumeAction = action("Resume", [this] { paused = false; startNext(); updateQueueActions(); });
+    resumeAction = action("Resume", [this] { setQueuePaused(false); });
     generation->addAction(cancelAction);
     generation->addAction(resumeAction);
     generation->addAction(action("Direct DiT (LM off)", [this] {

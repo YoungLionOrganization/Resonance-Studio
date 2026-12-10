@@ -7,6 +7,8 @@
 #include <QHash>
 #include <QQueue>
 #include <QPair>
+#include <QDateTime>
+#include "hardware_monitor.h"
 #include <QProcess>
 #include <memory>
 #include <functional>
@@ -74,6 +76,7 @@ private:
     void setJobState(const QString &id,const QString &state,const QString &message={});
     QString retryJob(const QString &id,bool resume);
     bool cancelById(const QString &id);
+    void setQueuePaused(bool value);
     void startNext();
     void readWorker();
     void workerEvent(const QJsonObject &event);
@@ -118,6 +121,8 @@ private:
     std::unique_ptr<AudioLibrary> audioLibrary;
     AudioPlayer *audioPlayer{};
     HardwareMonitor *hardwareMonitor{};
+    HardwareSample latestHardware;
+    QDateTime latestHardwareAt;
     QLabel *summaryLabel{}, *hardwareLabel{};
     QComboBox *inputMode{};
     QTabWidget *advancedTabs{};
@@ -135,6 +140,7 @@ private:
         QString message;
         int progress=0;
         QJsonArray outputs;
+        QString diagnosticsPath;
     };
     QHash<QString,JobRecord> jobs;
     QStringList jobOrder;

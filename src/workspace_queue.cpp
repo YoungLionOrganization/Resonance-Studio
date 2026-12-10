@@ -201,11 +201,11 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     using local_session::result;
     if (closing) return error("session_closing","Session is closing");
     if (method=="capabilities") {
-        QJsonArray methods{"capabilities","status","models.list","queue.list","job.status"};
+        QJsonArray methods{"capabilities","status","models.list","queue.list","job.status","hardware.status"};
         if (allowGenerate) methods.append("generate");
-        if (allowControl) methods.append("job.cancel");
-        if (allowControl && allowGenerate) methods.append("job.retry");
-        if (allowResults) methods.append("job.result");
+        if (allowControl) { methods.append("job.cancel"); methods.append("queue.pause"); }
+        if (allowControl && allowGenerate) { methods.append("job.retry"); methods.append("queue.resume"); }
+        if (allowResults) { methods.append("job.result"); methods.append("job.diagnostics"); }
         return result({{"protocol",local_session::Version},{"methods",methods},
                        {"generation_enabled",allowGenerate},{"control_enabled",allowControl},
                        {"results_enabled",allowResults},{"transport","local-json-lines"}});
@@ -214,6 +214,26 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         return result({{"paused",paused},{"pending",qint64(pending.size())},
                        {"active_job_id",active.value("id").toString()},
                        {"worker_running",worker->state()!=QProcess::NotRunning}});
+    if (method=="hardware.status") {
+        // Reuse the asynchronous desktop monitor; never launch a probe on
+        // the GUI thread in response to an automation request.
+        const auto number=[](qint64 n){return n<0?QJsonValue(QJsonValue::Null):QJsonValue(n);};
+        const auto &s=latestHardware;
+        const auto timestamp=latestHardwareAt.isValid()?QJsonValue(latestHardwareAt.toString(Qt::ISODateWithMs)):QJsonValue(QJsonValue::Null);
+        const auto age=latestHardwareAt.isValid()?QJsonValue(qMax(qint64(0),latestHardwareAt.msecsTo(QDateTime::currentDateTimeUtc()))):QJsonValue(QJsonValue::Null);
+        return result({{"sampled_at",timestamp},{"sample_age_ms",age},
+                       {"ram_total_mib",number(s.ramTotalMiB)},{"ram_available_mib",number(s.ramAvailableMiB)},
+                       {"swap_available_mib",number(s.swapAvailableMiB)},{"gpu_name",s.gpuName.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(s.gpuName)},
+                       {"gpu_utilization_percent",number(s.gpuUtilization)},{"vram_used_mib",number(s.vramUsedMiB)},
+                       {"vram_total_mib",number(s.vramTotalMiB)}});
+    }
+    if (method=="queue.pause" || method=="queue.resume") {
+        if (!allowControl || (method=="queue.resume" && !allowGenerate))
+            return error("permission_denied","Queue control requires --automation-control; resume also requires --automation-generate");
+        if (!params.isEmpty()) return error("invalid_params","Queue control takes no parameters");
+        setQueuePaused(method=="queue.pause");
+        return result({{"paused",paused},{"pending",qint64(pending.size())}});
+    }
     if (method=="models.list") {
         const auto engine=engineSettings();
         const QDir root(QDir(engine.value("repo").toString()).filePath("checkpoints"));
@@ -247,23 +267,30 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         for (int row=start;row<end;++row) items.append(jobInfo(jobOrder.at(row)));
         return result({{"jobs",items},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
     }
-    if (method=="job.status" || method=="job.result" || method=="job.cancel" || method=="job.retry") {
+    if (method=="job.status" || method=="job.result" || method=="job.diagnostics" || method=="job.cancel" || method=="job.retry") {
         if ((method=="job.cancel" || method=="job.retry") && !allowControl)
             return error("permission_denied","Start with --automation-control to allow job control");
         if (method=="job.retry" && !allowGenerate)
             return error("permission_denied","Retry also requires --automation-generate");
-        if (method=="job.result" && !allowResults)
+        if ((method=="job.result" || method=="job.diagnostics") && !allowResults)
             return error("permission_denied","Start with --automation-results to allow result paths");
         const auto id=params.value("job_id").toString();
         if (id.isEmpty()) return error("invalid_params","job_id is required");
         const auto record=jobs.constFind(id);
         if (record==jobs.cend()) return error("job_not_found","Job not found in this session");
         if (method=="job.status") return result(jobInfo(id));
-        if (method=="job.result") {
+        if (method=="job.result" || method=="job.diagnostics") {
             if (record->state!="Completed" && record->state!="Failed" && record->state!="Cancelled")
                 return error("job_not_finished","Job is not in a terminal state");
             auto data=jobInfo(id);
-            data.insert("outputs",record->outputs);
+            if (method=="job.result") data.insert("outputs",record->outputs);
+            else {
+                const QFileInfo file(record->diagnosticsPath);
+                const bool available=!record->diagnosticsPath.isEmpty() && file.isFile() &&
+                                     file.canonicalFilePath()==record->diagnosticsPath;
+                data.insert("available",available);
+                if (available) data.insert("path",record->diagnosticsPath);
+            }
             return result(data);
         }
         if (method=="job.cancel") {
@@ -351,6 +378,13 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         return result({{"job_id",id},{"accepted",true},{"replayed",false}});
     }
     return error("unknown_method","Unsupported local session method");
+}
+
+void Workspace::setQueuePaused(bool value)
+{
+    paused=value;
+    if (!paused) startNext();
+    updateQueueActions();
 }
 
 void Workspace::startNext()
@@ -498,8 +532,16 @@ void Workspace::saveJobDiagnostics(const QString &state)
         {"events",activeTelemetry},{"event_limit_reached",activeTelemetry.size()>=8192}};
     QSaveFile file(QDir(directory).filePath("diagnostics.json"));
     const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Indented);
-    if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())
+    if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()) {
         writeLog(trKey("Could not save file.")+": "+file.fileName());
+        return;
+    }
+    // Only advertise diagnostics actually written by this job.
+    const auto path=QFileInfo(file.fileName()).canonicalFilePath();
+    const auto root=QFileInfo(directory).canonicalFilePath();
+    if (!root.isEmpty() && !path.isEmpty() && QFileInfo(path).absolutePath()==root) {
+        if (auto record=jobs.find(id);record!=jobs.end()) record->diagnosticsPath=path;
+    }
 }
 
 void Workspace::finishJob(const QString &state, const QString &message)

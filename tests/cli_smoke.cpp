@@ -84,6 +84,28 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(capabilities.value("control_enabled")==allowControl && capabilities.value("results_enabled")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("job.cancel")==allowControl);
     CHECK(capabilities.value("methods").toArray().contains("job.result")==allowResults);
+    CHECK(capabilities.value("methods").toArray().contains("job.diagnostics")==allowResults);
+    CHECK(capabilities.value("methods").toArray().contains("queue.pause")==allowControl);
+    CHECK(capabilities.value("methods").toArray().contains("queue.resume")==(allowControl && allowGenerate));
+    CHECK(capabilities.value("methods").toArray().contains("hardware.status"));
+    // Smoke mode disables the hardware monitor; unknown values must not
+    // be reported as zero or trigger a synchronous hardware probe.
+    const auto unknown=call({"hardware"});
+    CHECK(unknown.value("sampled_at").isNull() && unknown.value("ram_total_mib").isNull());
+    latestHardware.ramTotalMiB=14000;
+    latestHardware.ramAvailableMiB=8000;
+    latestHardwareAt=QDateTime::currentDateTimeUtc();
+    const auto hardware=call({"hardware"});
+    CHECK(hardware.value("ram_total_mib")==14000 && hardware.value("ram_available_mib")==8000);
+    CHECK(hardware.value("vram_total_mib").isNull() && hardware.value("sampled_at").isString());
+    CHECK(hardware.value("sample_age_ms").toDouble(-1)>=0);
+    if (allowControl && allowGenerate) {
+        CHECK(call({"queue","resume"}).value("paused")==false);
+        CHECK(call({"queue","pause"}).value("paused")==true);
+    } else {
+        CHECK(call({"queue","pause"},4).value("code")=="permission_denied");
+        CHECK(call({"queue","resume"},4).value("code")=="permission_denied");
+    }
     const auto models=call({"models","list"}).value("models").toArray();
     CHECK(models.size()==1 && models.at(0).toObject().value("id")=="acestep-v15-turbo");
     CHECK(call({"queue","list"}).value("total")==0);
@@ -107,6 +129,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         const auto job=call({"job","status",id});
         CHECK(job.value("job_id")==id && job.value("status")=="waiting");
         CHECK(job.value("model")=="acestep-v15-turbo");
+        CHECK(call({"job","diagnostics",id},4).value("code")==(allowResults?"job_not_finished":"permission_denied"));
         CHECK(call({"job","result",id},4).value("code")==
               (allowResults?"job_not_finished":"permission_denied"));
         if (!allowControl) {
@@ -123,6 +146,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             CHECK(call({"job","status",retry}).value("retry_of")==id);
             CHECK(queueTable->rowCount()==2);
             CHECK(call({"job","result",id}).value("outputs").toArray().isEmpty());
+            CHECK(call({"job","diagnostics",id}).value("available")==false);
             // Simulate a worker result, not actual inference, in the
             // isolated job directory. API output must come from the record.
             active=pending.dequeue();
@@ -133,6 +157,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             CHECK(audio.open(QIODevice::WriteOnly));
             CHECK(audio.write("test")==4);
             audio.close();
+            workerEvent(QJsonObject{{"event","metrics"},{"peak_allocated_bytes",12345}});
             workerEvent(QJsonObject{{"event","result"},{"data",QJsonArray{
                 QJsonObject{{"path",audio.fileName()}}}}});
             const auto completed=call({"job","result",retry});
@@ -140,6 +165,13 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             const auto outputs=completed.value("outputs").toArray();
             CHECK(outputs.size()==1 && outputs.at(0).toObject().value("path")==QFileInfo(audio).canonicalFilePath());
             CHECK(call({"job","status",id}).value("status")=="cancelled");
+            const auto diag=call({"job","diagnostics",retry});
+            CHECK(diag.value("available")==true);
+            const auto diagPath=diag.value("path").toString();
+            CHECK(diagPath==QFileInfo(output.filePath("diagnostics.json")).canonicalFilePath());
+            QFile diagnostics(diagPath);
+            CHECK(diagnostics.open(QIODevice::ReadOnly));
+            CHECK(QJsonDocument::fromJson(diagnostics.readAll()).object().value("job_id")==retry);
             CHECK(call({"job","cancel",retry},4).value("code")=="invalid_job_state");
         }
     } else {
