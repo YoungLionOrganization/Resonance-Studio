@@ -91,8 +91,14 @@ int main(int argc, char **argv)
     CHECK(models.size()==12);
     CHECK(models.first().complete&&models.first().elements==2&&models.first().tensors==1);
     CHECK(models.first().dtypes.contains("F32"));
+    const auto single=inspectModel(temp.path(),"acestep-v15-turbo");
+    CHECK(single.installed&&single.complete&&single.elements==2&&single.tensors==1);
+    CHECK(single.dtypes.contains("F32"));
+    const auto unsafe=inspectModel(temp.path(),"../escape");
+    CHECK(!unsafe.installed&&!unsafe.complete);
     CHECK(weights.open(QIODevice::ReadWrite));
     CHECK(weights.resize(weights.size()-1));weights.close();
     CHECK(!scanModels(temp.path()).first().complete);
+    CHECK(!inspectModel(temp.path(),"acestep-v15-turbo").complete);
     return 0;
 }

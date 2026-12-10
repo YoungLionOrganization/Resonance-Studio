@@ -14,4 +14,5 @@ struct ModelInfo {
     QJsonObject config;
 };
 QList<ModelInfo> scanModels(const QString &root);
+ModelInfo inspectModel(const QString &root, const QString &id);
 ModelInfo modelDefaults(const QString &id);

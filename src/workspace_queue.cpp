@@ -201,7 +201,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     using local_session::result;
     if (closing) return error("session_closing","Session is closing");
     if (method=="capabilities") {
-        QJsonArray methods{"capabilities","status","models.list","queue.list","job.status","hardware.status"};
+        QJsonArray methods{"capabilities","status","models.list","models.info","queue.list","job.status","hardware.status"};
         if (allowGenerate) methods.append("generate");
         if (allowControl) { methods.append("job.cancel"); methods.append("queue.pause"); }
         if (allowControl && allowGenerate) { methods.append("job.retry"); methods.append("queue.resume"); }
@@ -245,6 +245,27 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
             if (m.known) models.append(QJsonObject{{"id",id},{"steps",m.steps},{"guidance",m.cfg},{"shift",m.shift}});
         }
         return result({{"models",models},{"default_model",engine.value("config")}});
+    }
+    if (method=="models.info") {
+        for (auto it=params.begin();it!=params.end();++it)
+            if (it.key()!="model_id") return error("invalid_params","Unsupported parameter: "+it.key());
+        const auto idValue=params.value("model_id");
+        const auto id=idValue.toString();
+        if (!idValue.isString() || id.isEmpty() || QFileInfo(id).fileName()!=id || id=="." || id=="..")
+            return error("invalid_params","model_id must be a valid model identifier");
+        if (!modelDefaults(id).known) return error("invalid_model","Unknown model identifier");
+        const QDir root(QDir(engineSettings().value("repo").toString()).filePath("checkpoints"));
+        const auto m=inspectModel(root.path(),id);
+        QJsonObject data{{"id",m.id},{"family",m.family},{"nominal",m.nominal},
+                         {"installed",m.installed},{"complete",m.complete},
+                         {"turbo",m.turbo},{"base",m.base},{"bytes",m.bytes},
+                         {"tensors",m.tensors},{"dtypes",QJsonArray::fromStringList(m.dtypes)}};
+        if (m.family=="DiT") {
+            data.insert("steps",m.steps);
+            data.insert("guidance",m.cfg);
+            data.insert("shift",m.shift);
+        }
+        return result(data);
     }
     const auto jobInfo=[this](const QString &id) {
         const auto record=jobs.constFind(id);

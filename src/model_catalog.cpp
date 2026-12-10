@@ -80,39 +80,44 @@ ModelInfo modelDefaults(const QString &id)
     m.shift=!m.turbo||id.endsWith("shift1")?1:3;
     return m;
 }
+ModelInfo inspectModel(const QString &rootPath, const QString &id)
+{
+    auto m=modelDefaults(id);
+    if(id.isEmpty()||QFileInfo(id).fileName()!=id||id=="."||id=="..")return m;
+    QDir root(rootPath);
+    QDir dir(root.filePath(id));m.installed=dir.exists();
+    if(m.installed){
+        m.config=jsonFile(dir.filePath("config.json"));
+        QSet<QString> names;bool ok=!m.config.isEmpty();
+        if(QFileInfo::exists(dir.filePath("model.safetensors")))ok=ok&&readWeights(dir.filePath("model.safetensors"),m,names);
+        else{
+            auto map=jsonFile(dir.filePath("model.safetensors.index.json")).value("weight_map").toObject();
+            QSet<QString> shards;
+            for(auto it=map.begin();it!=map.end();++it){
+                auto shard=it.value().toString();
+                if(shard.isEmpty()||QFileInfo(shard).fileName()!=shard||shard=="."||shard=="..")ok=false;
+                shards.insert(shard);
+            }
+            if(shards.isEmpty())ok=false;
+            for(const auto &shard:shards){
+                QSet<QString> local;
+                if(!ok||!readWeights(dir.filePath(shard),m,local)){ok=false;break;}
+                for(const auto &name:local)if(names.contains(name)||map.value(name).toString()!=shard)ok=false;
+                names.unite(local);
+            }
+            if(names.size()!=map.size())ok=false;
+        }
+        m.complete=ok;
+        if(!ok){m.bytes=0;m.elements=0;m.tensors=0;m.dtypes.clear();}
+    }
+    return m;
+}
 QList<ModelInfo> scanModels(const QString &rootPath)
 {
     QDir root(rootPath);QStringList ids=knownIds;
     for(const auto &id:root.entryList({"acestep-v15*","acestep-5Hz-lm-*"},QDir::Dirs|QDir::NoDotAndDotDot))
         if(!ids.contains(id))ids.append(id);
     QList<ModelInfo> result;
-    for(const auto &id:ids){
-        auto m=modelDefaults(id);QDir dir(root.filePath(id));m.installed=dir.exists();
-        if(m.installed){
-            m.config=jsonFile(dir.filePath("config.json"));
-            QSet<QString> names;bool ok=!m.config.isEmpty();
-            if(QFileInfo::exists(dir.filePath("model.safetensors")))ok=ok&&readWeights(dir.filePath("model.safetensors"),m,names);
-            else{
-                auto map=jsonFile(dir.filePath("model.safetensors.index.json")).value("weight_map").toObject();
-                QSet<QString> shards;
-                for(auto it=map.begin();it!=map.end();++it){
-                    auto shard=it.value().toString();
-                    if(shard.isEmpty()||QFileInfo(shard).fileName()!=shard||shard=="."||shard=="..")ok=false;
-                    shards.insert(shard);
-                }
-                if(shards.isEmpty())ok=false;
-                for(const auto &shard:shards){
-                    QSet<QString> local;
-                    if(!ok||!readWeights(dir.filePath(shard),m,local)){ok=false;break;}
-                    for(const auto &name:local)if(names.contains(name)||map.value(name).toString()!=shard)ok=false;
-                    names.unite(local);
-                }
-                if(names.size()!=map.size())ok=false;
-            }
-            m.complete=ok;
-            if(!ok){m.bytes=0;m.elements=0;m.tensors=0;m.dtypes.clear();}
-        }
-        result.append(m);
-    }
+    for(const auto &id:ids)result.append(inspectModel(rootPath,id));
     return result;
 }

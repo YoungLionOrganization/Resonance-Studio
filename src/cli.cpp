@@ -20,7 +20,7 @@ int main(int argc,char **argv)
     smokeDirectory.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(smokeDirectory);
 #endif
-    parser.addPositionalArgument("command","status | capabilities | hardware | models list | queue list|pause|resume | job status|result|diagnostics|cancel|retry|wait|watch ID | generate JSON | call METHOD [JSON]");
+    parser.addPositionalArgument("command","status | capabilities | hardware | models list|info ID | queue list|pause|resume | job status|result|diagnostics|cancel|retry|wait|watch ID | generate JSON | call METHOD [JSON]");
     parser.process(app);
     const auto args=parser.positionalArguments();
     QString method;
@@ -30,6 +30,10 @@ int main(int argc,char **argv)
     if (args==QStringList{"status"}) method="status";
     else if (args==QStringList{"capabilities"}) method="capabilities";
     else if (args==QStringList{"models","list"}) method="models.list";
+    else if (args.size()==3 && args[0]=="models" && args[1]=="info") {
+        method="models.info";
+        params.insert("model_id",args[2]);
+    }
     else if (args==QStringList{"hardware"}) method="hardware.status";
     else if (args.size()==2 && args[0]=="queue" && QStringList{"list","pause","resume"}.contains(args[1])) method="queue."+args[1];
     else if (args.size()==3 && args[0]=="job" && QStringList{"status","result","diagnostics","cancel","retry","wait","watch"}.contains(args[1])) {

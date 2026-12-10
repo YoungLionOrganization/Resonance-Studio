@@ -88,6 +88,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(capabilities.value("methods").toArray().contains("queue.pause")==allowControl);
     CHECK(capabilities.value("methods").toArray().contains("queue.resume")==(allowControl && allowGenerate));
     CHECK(capabilities.value("methods").toArray().contains("hardware.status"));
+    CHECK(capabilities.value("methods").toArray().contains("models.info"));
     // Smoke mode disables the hardware monitor; unknown values must not
     // be reported as zero or trigger a synchronous hardware probe.
     const auto unknown=call({"hardware"});
@@ -108,6 +109,12 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     }
     const auto models=call({"models","list"}).value("models").toArray();
     CHECK(models.size()==1 && models.at(0).toObject().value("id")=="acestep-v15-turbo");
+    const auto modelInfo=call({"models","info","acestep-v15-turbo"});
+    CHECK(modelInfo.value("id")=="acestep-v15-turbo" && modelInfo.value("family")=="DiT");
+    CHECK(modelInfo.value("installed")==true && modelInfo.value("complete")==false);
+    CHECK(modelInfo.value("steps")==8);
+    CHECK(call({"models","info","missing"},4).value("code")=="invalid_model");
+    CHECK(call({"models","info","../escape"},4).value("code")=="invalid_params");
     CHECK(call({"queue","list"}).value("total")==0);
     CHECK(call({"job","status","missing"},4).value("code")=="job_not_found");
 
