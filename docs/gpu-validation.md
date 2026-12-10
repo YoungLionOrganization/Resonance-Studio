@@ -42,9 +42,9 @@ Test all locally discovered DiT checkpoints (no model downloads):
 For LM-assisted generation add `--lm acestep-5Hz-lm-1.7B` or another installed
 LM. For a constrained GPU try `--max-blocks 1 --reserve-mib 1536`. Close other
 GPU-heavy workloads before the run. Use `--duration 60` or a longer workload
-after the short test passes. Use `--quantization off` for an unquantized
-non-stream baseline if the installed TorchAO/compiled model is incompatible
-with runtime auditing. No silent CPU substitution is accepted for DiT.
+after the short test passes. Legacy profiles quantize only with an explicit
+`--quantization int8`; `auto` and `off` both keep full precision. No silent
+CPU substitution is accepted for DiT.
 
 ## Full device regression (Linux desktop)
 

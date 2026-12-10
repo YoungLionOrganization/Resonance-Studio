@@ -388,7 +388,7 @@ def main():
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeat", type=int, default=1, help="Repeat each case in a fresh worker (OS file cache is not flushed)")
     parser.add_argument("--steps", type=int, default=0, help="Override model-specific 8/50 steps")
-    parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="auto")
+    parser.add_argument("--quantization", choices=("auto", "int8", "off"), default="off")
     parser.add_argument("--audio-codec", choices=("native","verify","split"), default="native", help="Experimental selective codec; verify exact native parity first")
     parser.add_argument("--lifecycle", choices=("auto","offloading","unloading","lazy","unloading_lazy"), default="auto", help="Independent component lifecycle for adaptive mode")
     parser.add_argument("--placement", choices=("auto","resident","staged","stream","hybrid","sequential"), default="auto", help="Placement policy for adaptive mode")

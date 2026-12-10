@@ -109,7 +109,7 @@ def test_parameter_mapping_and_serial_seed():
 
 
 def test_oom_recovery_preserves_requested_parameters(fake_engine, monkeypatch):
-    settings = dict(fake_engine, device="cuda")
+    settings = dict(fake_engine, device="cuda", quantization="int8")
     memory = dict(cpu="fake", ram_total=16, ram_free=12, swap_total=8, swap_free=8, cpu_threads=8)
     monkeypatch.setattr(worker, "system_memory", lambda **kwargs: memory)
     monkeypatch.setattr(worker, "ram_available", lambda: 12)

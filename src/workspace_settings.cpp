@@ -28,7 +28,7 @@ QJsonObject Workspace::engineSettings() const
         {"stream_cache_mib", settings.value("ace-layer-cache-mib", 0).toInt()},
         {"audio_codec", settings.value("ace-audio-codec", "native").toString()},
         {"cpu_threads", settings.value("ace-cpu-threads", 0).toInt()},
-        {"quantization", settings.value("ace-quant", "auto").toString()},
+        {"quantization", settings.value("ace-quant", "off").toString()},
         {"init_llm", settings.value("ace-init-lm", true).toBool()},
         {"lm_loader_policy", settings.value("ace-lm-loader-policy", settings.contains("ace-low-memory-lm") && settings.value("ace-low-memory-lm").toBool() ? QString("bf16_host") : QString("auto")).toString()},
         {"offload", true}, {"offload_dit", true}, {"flash", false}, {"oom_retry", true}
@@ -195,9 +195,9 @@ void Workspace::chooseEngineSettings()
     streamNotice->setWordWrap(true);
     form.addRow(streamNotice);
     auto *quant = new StudioComboBox(&dialog);
-    quant->addItem(trKey("Auto"), "auto");
-    quant->addItem("INT8", "int8");
+    // Full precision first: a saved legacy "auto" value maps to it.
     quant->addItem(trKey("Off"), "off");
+    quant->addItem("INT8", "int8");
     quant->setCurrentIndex(qMax(0, quant->findData(engine.value("quantization").toString())));
     form.addRow(trKey("Quantization"), quant);
     auto updateStreamControls = [=, this] {

@@ -316,3 +316,19 @@ def test_cpu_thread_budget_validates_protocol_input():
             validate_cpu_threads(invalid)
     assert validate_cpu_threads(0) == 0
     assert validate_cpu_threads(256) == 256
+
+
+def test_legacy_automatic_modes_never_quantize_implicitly():
+    from backends.ace_step.hardware import memory_profile
+    for mode in ('auto', 'gpu', 'safe'):
+        for quant in ('auto', 'off'):
+            p = memory_profile(dict(device='cuda', memory_mode=mode, quantization=quant,
+                                    backend='pt'), 7.0, 8.0, duration=30)
+            assert p['quantization'] is None
+    explicit = memory_profile(dict(device='cuda', memory_mode='auto', quantization='int8',
+                                   backend='pt'), 7.0, 8.0, duration=30)
+    assert explicit['quantization'] == 'int8_weight_only'
+    assert not explicit['offload_dit']
+    unquantized = memory_profile(dict(device='cuda', memory_mode='auto', quantization='auto',
+                                      backend='pt'), 7.0, 8.0, duration=30)
+    assert unquantized['offload_dit']

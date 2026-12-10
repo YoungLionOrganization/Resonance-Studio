@@ -423,12 +423,13 @@ def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_r
         if constrained or safe:
             p['backend'] = 'pt'
         if (mode in ('auto', 'gpu') and not safe and total >= 7.5 and free >= 6.5
-                and p.get('quantization', 'auto') != 'off'
+                and p.get('quantization') == 'int8'
                 and (duration is not None and 0 < duration <= (300 if mode == 'gpu' else 180) and not lm_required
                      or mode == 'gpu' and duration is None and not lm_required)):
             p.update(offload_dit=False, offload=True)
-    quant = p.get('quantization', 'auto')
-    p['quantization'] = 'int8_weight_only' if cuda and (quant == 'int8' or (quant == 'auto' and (total < 20 or free < 16))) else None
+    # Precision is a user decision: only an explicit INT8 request quantizes.
+    # The legacy 'auto' value is accepted and means full precision.
+    p['quantization'] = 'int8_weight_only' if cuda and p.get('quantization') == 'int8' else None
     p.update(serial=safe or (auto and constrained), vae_cpu=safe, lm_cpu=safe)
     if cuda and mode == 'stream':
         # Do not combine with quantized/compiled weights until validated.
