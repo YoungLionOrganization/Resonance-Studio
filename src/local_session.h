@@ -39,24 +39,31 @@ inline bool isPrivateDirectory(const QString &dir)
 }
 #endif
 
-inline Address address()
+inline Address addressInDirectory(const QString &dir)
 {
 #ifdef Q_OS_UNIX
-    // Private parent directory is essential on platforms where socket mode
-    // bits are not enforced. Refuse unsafe existing paths; never chmod them.
-    const auto dir = QDir(QDir::tempPath()).filePath("younglion-resonance-"+QString::number(qulonglong(getuid())));
-    const auto bytes = QFile::encodeName(dir);
-    ::mkdir(bytes.constData(),0700);
     if (!isPrivateDirectory(dir))
         return {{},{},"Local session directory is unavailable or not private"};
     return {QDir(dir).filePath("session.sock"),QDir(dir).filePath("session.lock"),{}};
 #else
-    const auto dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (dir.isEmpty() || !QDir().mkpath(dir))
         return {{},{},"Local session directory is unavailable"};
     const auto hash = QCryptographicHash::hash(dir.toUtf8(),QCryptographicHash::Sha256).toHex();
     return {"younglion-resonance-"+QString::fromLatin1(hash.left(32)),QDir(dir).filePath("session.lock"),{}};
 #endif
+}
+
+inline Address address()
+{
+#ifdef Q_OS_UNIX
+    // A private parent directory protects the socket on Unix systems
+    // that do not enforce socket mode bits.
+    const auto dir=QDir(QDir::tempPath()).filePath("younglion-resonance-"+QString::number(qulonglong(getuid())));
+    ::mkdir(QFile::encodeName(dir).constData(),0700);
+#else
+    const auto dir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+#endif
+    return addressInDirectory(dir);
 }
 
 inline QJsonObject error(const QString &code, const QString &message)

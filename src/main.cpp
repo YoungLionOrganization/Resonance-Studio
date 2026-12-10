@@ -4,6 +4,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <cstdio>
 
 int main(int argc, char **argv)
 {
@@ -12,24 +13,63 @@ int main(int argc, char **argv)
     app.setApplicationName("Resonance Studio");
     app.setApplicationVersion("0.1.0");
     app.setStyle("Fusion");
-    const bool smoke = app.arguments().contains("--smoke-test");
-    QTemporaryDir isolated;
+    const auto arguments=app.arguments();
+    const bool smoke=arguments.contains("--smoke-test");
+    const bool allowGenerate=arguments.contains("--automation-generate");
+    const bool automation=allowGenerate || arguments.contains("--automation");
+    QString smokeCli;
+#ifdef RESONANCE_CLI_SMOKE
+    const auto cliArgument=arguments.indexOf("--cli-smoke-test");
+    if (cliArgument>=0) {
+        if (!smoke || !automation || cliArgument+1>=arguments.size()) return 2;
+        smokeCli=arguments[cliArgument+1];
+        if (!QFileInfo(smokeCli).isFile()) return 2;
+    }
+#endif
+    QTemporaryDir isolated(QDir::temp().filePath("rs-XXXXXX"));
     if (smoke) {
         if (!isolated.isValid()) return 2;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, isolated.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, isolated.path());
     }
+#ifdef RESONANCE_CLI_SMOKE
+    if (!smokeCli.isEmpty() && !Workspace::prepareCliSmoke(isolated.path())) return 2;
+#endif
     Workspace window;
-    const bool allowGenerate=app.arguments().contains("--automation-generate");
-    const bool automation=allowGenerate || app.arguments().contains("--automation");
-    local_session::Server session([&window,allowGenerate](const QString &method,const QJsonObject &params) {
-        return window.sessionCommand(method,params,allowGenerate);
-    });
-    if (automation && !smoke) {
-        const auto failure=session.start(local_session::address());
-        if (!failure.isEmpty()) { qCritical("Local automation: %s",qPrintable(failure)); return 2; }
+    int exitCode;
+    {
+        local_session::Server session([&window,allowGenerate](const QString &method,const QJsonObject &params) {
+            return window.sessionCommand(method,params,allowGenerate);
+        });
+        if (automation && (!smoke || !smokeCli.isEmpty())) {
+            const auto where=smoke ? local_session::addressInDirectory(isolated.path()) : local_session::address();
+            const auto failure=session.start(where);
+            if (!failure.isEmpty()) { qCritical("Local automation: %s",qPrintable(failure)); return 2; }
+        }
+        window.show();
+        if (smoke) QTimer::singleShot(0,&app,[&]{
+#ifdef RESONANCE_CLI_SMOKE
+            if (!smokeCli.isEmpty()) {
+                app.exit(window.cliSmokeTest(smokeCli,isolated.path(),allowGenerate) ? 0 : 1);
+                return;
+            }
+#endif
+            app.exit(window.smokeTest() ? 0 : 1);
+        });
+        exitCode=app.exec();
     }
-    window.show();
-    if (smoke) QTimer::singleShot(0, &app, [&] { app.exit(window.smokeTest() ? 0 : 1); });
-    return app.exec();
+#ifdef RESONANCE_CLI_SMOKE
+    if (exitCode==0 && !smokeCli.isEmpty()) {
+#ifdef Q_OS_UNIX
+        if (QFileInfo::exists(local_session::addressInDirectory(isolated.path()).endpoint)) {
+            std::fputs("Studio left its local socket behind\n",stderr);
+            return 1;
+        }
+#endif
+        if (!Workspace::cliSmokeNoSession(smokeCli,isolated.path())) return 1;
+        std::puts("CLI session smoke passed");
+    }
+#endif
+    return exitCode;
 }

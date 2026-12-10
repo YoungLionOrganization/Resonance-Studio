@@ -12,6 +12,11 @@ int main(int argc,char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription("Control an explicitly enabled local YoungLion Resonance Studio session.");
     parser.addHelpOption();
+#ifdef RESONANCE_CLI_SMOKE
+    QCommandLineOption smokeDirectory("smoke-session-directory","Use an isolated test endpoint.","directory");
+    smokeDirectory.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(smokeDirectory);
+#endif
     parser.addPositionalArgument("command","status | capabilities | models list | queue list | job status ID | generate JSON | call METHOD [JSON]");
     parser.process(app);
     const auto args=parser.positionalArguments();
@@ -38,7 +43,12 @@ int main(int argc,char **argv)
     } else {
         err<<"Invalid command; use --help\n";return 2;
     }
+#ifdef RESONANCE_CLI_SMOKE
+    const auto where=parser.isSet(smokeDirectory) ? local_session::addressInDirectory(parser.value(smokeDirectory))
+                                                  : local_session::address();
+#else
     const auto where=local_session::address();
+#endif
     if (!where.error.isEmpty()) { err<<where.error<<'\n';return 3; }
     QLocalSocket socket;
     socket.setReadBufferSize(local_session::MaxMessage+1);

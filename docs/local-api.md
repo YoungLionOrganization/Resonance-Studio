@@ -108,6 +108,9 @@ reply = subprocess.run(
 print(json.loads(reply.stdout)["result"])
 ```
 
-Native transport tests use real local sockets; workspace tests exercise
-shared queue acceptance without model execution. Cross-platform physical
-GUI/CLI inference and security qualification remain release blockers.
+Native transport tests use real local sockets. The `cli_read_only` and
+`cli_generation` CTest cases run the CLI executable against Studio with
+isolated settings and a paused queue. They verify permission decisions,
+job acceptance, the shared queue, draft preservation and session shutdown.
+Physical GUI/CLI inference and OS security qualification remain release
+blockers.
