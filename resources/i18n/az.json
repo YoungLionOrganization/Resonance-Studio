@@ -262,5 +262,9 @@
   "Runtime and models": "Runtime və modellər",
   "Memory and execution": "Yaddaş və icra",
   "Experimental optimizations": "Eksperimental optimallaşdırmalar",
-  "Language model": "Dil modeli"
+  "Language model": "Dil modeli",
+  "All models": "Bütün modellər",
+  "Installed": "Quraşdırılıb",
+  "Estimated memory requirement": "Təxmini yaddaş tələbi",
+  "Update bundled ACE runtime": "Paketləşdirilmiş ACE runtime-ını yenilə"
 }

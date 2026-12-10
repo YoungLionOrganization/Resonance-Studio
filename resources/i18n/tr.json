@@ -262,5 +262,9 @@
   "Runtime and models": "Runtime ve modeller",
   "Memory and execution": "Bellek ve yürütme",
   "Experimental optimizations": "Deneysel optimizasyonlar",
-  "Language model": "Dil modeli"
+  "Language model": "Dil modeli",
+  "All models": "Tüm modeller",
+  "Installed": "Kurulu",
+  "Estimated memory requirement": "Tahmini bellek gereksinimi",
+  "Update bundled ACE runtime": "Paketlenmiş ACE runtime'ını güncelle"
 }

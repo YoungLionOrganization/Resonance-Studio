@@ -542,7 +542,14 @@ void Workspace::showModelManager()
     auto models=scanModels(checkpointRoot);
     QDialog dialog(this);dialog.setWindowTitle(trKey("Model manager"));dialog.resize(960,580);
     auto *layout=new QVBoxLayout(&dialog);
-    auto *search=new QLineEdit;search->setPlaceholderText(trKey("Search models"));layout->addWidget(search);
+    auto *filterRow=new QHBoxLayout;
+    auto *search=new QLineEdit;search->setPlaceholderText(trKey("Search models"));
+    auto *statusFilter=new StudioComboBox;
+    statusFilter->addItem(trKey("All models"),"all");
+    statusFilter->addItem(trKey("Installed"),"installed");
+    statusFilter->addItem(trKey("Not installed"),"missing");
+    filterRow->addWidget(search,2);filterRow->addWidget(statusFilter,1);
+    layout->addLayout(filterRow);
     auto *table=makeTable(6);table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setHorizontalHeaderLabels({trKey("Model"),trKey("Type"),trKey("Parameters"),trKey("Status"),trKey("Weights"),trKey("Steps")});
     for(int i=1;i<6;++i)table->horizontalHeader()->setSectionResizeMode(i,QHeaderView::ResizeToContents);
@@ -556,19 +563,33 @@ void Workspace::showModelManager()
     auto *core=buttons->addButton(trKey("Download core models"),QDialogButtonBox::ActionRole);
     auto *prepare=buttons->addButton(trKey("Prepare bundled ACE runtime"),QDialogButtonBox::ActionRole);
     download->setEnabled(false);
+    const auto readRev=[](const QString &dir){
+        QFile file(QDir(dir).filePath(".resonance-ace-revision"));
+        return file.open(QIODevice::ReadOnly)?QString::fromUtf8(file.readAll()).trimmed():QString{};
+    };
     const auto seed=bundledRuntimePath(QCoreApplication::applicationDirPath(),"ace-source");
     const auto prepared=[&]{return QFileInfo(QDir(repo).filePath("acestep")).isDir();};
+    const auto canUpdateBundled=[&]{
+        if (seed.isEmpty() || !QFileInfo::exists(repo) || QFileInfo::exists(QDir(repo).filePath(".git"))) return false;
+        const auto sRev=readRev(seed), uRev=readRev(repo);
+        return !sRev.isEmpty() && !uRev.isEmpty() && sRev!=uRev;
+    };
     const auto updateDownloadButtons=[&]{
         core->setEnabled(prepared());
-        prepare->setEnabled(!seed.isEmpty() && !QFileInfo::exists(repo));
+        const bool updateReady=canUpdateBundled();
+        prepare->setText(trKey(updateReady?"Update bundled ACE runtime":"Prepare bundled ACE runtime"));
+        prepare->setEnabled(!seed.isEmpty() && (!QFileInfo::exists(repo) || updateReady));
     };
     updateDownloadButtons();
     layout->addWidget(buttons);
     const auto selected=[&]()->int{auto *item=table->item(table->currentRow(),0);return item?item->data(Qt::UserRole).toInt():-1;};
     const auto fill=[&]{
         table->setRowCount(0);
+        const auto filterMode=statusFilter->currentData().toString();
         for(int i=0;i<models.size();++i){
             const auto &m=models[i];if(!m.id.contains(search->text(),Qt::CaseInsensitive))continue;
+            if(filterMode=="installed" && !m.installed)continue;
+            if(filterMode=="missing" && m.installed)continue;
             const int row=table->rowCount();table->insertRow(row);
             auto *item=new QTableWidgetItem(m.id);item->setData(Qt::UserRole,i);table->setItem(row,0,item);
             const QStringList cells{m.family,m.nominal.isEmpty()?QString("—"):m.nominal,
@@ -588,14 +609,20 @@ void Workspace::showModelManager()
             <<trKey("Tensor count")+": "+QString::number(m.tensors)<<trKey("Weight dtype")+": "+m.dtypes.join(", ");
         if(m.known&&m.family=="DiT"){
             lines<<trKey("Recommended starting settings")+QString(": %1=%2, CFG=%3, Shift=%4, ODE").arg(trKey("Steps")).arg(m.steps).arg(m.cfg).arg(m.shift);
+            lines<<trKey("Estimated memory requirement")+QString(": %1").arg(m.nominal=="4B"?"~9.5+ GiB VRAM / ~14+ GiB RAM":"~5.5+ GiB VRAM (or streaming) / ~8–10 GiB RAM");
             lines<<trKey("Supported tasks")+": text2music, cover, repaint"+(m.base?QString(", extract, lego, complete"):QString{});
-        }else if(m.family=="LM")lines<<trKey("Recommended starting settings")+": Temperature 0.85, LM CFG 2.5, Top K 0, Top P 0.9";
+        }else if(m.family=="LM"){
+            lines<<trKey("Recommended starting settings")+": Temperature 0.85, LM CFG 2.5, Top K 0, Top P 0.9";
+            const QString lmEst=m.nominal=="4B"?"~9.0+ GiB VRAM/RAM":m.nominal=="1.7B"?"~5.0+ GiB VRAM / ~5–7 GiB RAM":"~2.5+ GiB VRAM / ~3–4 GiB RAM";
+            lines<<trKey("Estimated memory requirement")+QString(": %1").arg(lmEst);
+        }
         for(const auto *key:{"model_type","hidden_size","num_hidden_layers","num_attention_heads","intermediate_size"})
             if(m.config.contains(key))lines<<QString(key)+": "+m.config.value(key).toVariant().toString();
         lines<<trKey("Structural validation is not a checksum or a GPU compatibility test.");
         details->setPlainText(lines.join('\n'));
     });
     connect(search,&QLineEdit::textChanged,&dialog,fill);
+    connect(statusFilter,&QComboBox::currentIndexChanged,&dialog,fill);
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     connect(select,&QPushButton::clicked,&dialog,[&]{
         const int i=selected();if(i<0||!models[i].complete)return;
@@ -660,7 +687,23 @@ void Workspace::showModelManager()
         };
         const auto readLog=[&]{
             const auto text=QString::fromUtf8(process.readAll());
-            if (!text.isEmpty()) log->appendPlainText(text.trimmed());
+            for (const auto &rawLine : text.split('\n',Qt::SkipEmptyParts)) {
+                const auto trimmed=rawLine.trimmed();
+                if (trimmed.startsWith("PROGRESS ")) {
+                    const auto doc=QJsonDocument::fromJson(trimmed.mid(9).toUtf8());
+                    if (doc.isObject()) {
+                        const auto obj=doc.object();
+                        const int pct=qBound(0,qRound(obj.value("percent").toDouble()),100);
+                        busy->setRange(0,100);busy->setValue(pct);
+                        const double dlMiB=obj.value("downloaded_bytes").toDouble()/(1024.0*1024.0);
+                        const double totMiB=obj.value("total_bytes").toDouble()/(1024.0*1024.0);
+                        const double spd=obj.value("speed_mib_s").toDouble();
+                        busy->setFormat(QString("%1% (%2/%3 MiB, %4 MiB/s)").arg(pct).arg(dlMiB,0,'f',1).arg(totMiB,0,'f',1).arg(spd,0,'f',2));
+                        continue;
+                    }
+                }
+                if (!trimmed.isEmpty()) log->appendPlainText(trimmed);
+            }
         };
         connect(&process,&QProcess::readyRead,&task,readLog);
         connect(&process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&task,[&](int code,QProcess::ExitStatus status){
@@ -694,7 +737,7 @@ void Workspace::showModelManager()
     });
     connect(core,&QPushButton::clicked,&dialog,[&]{runDownload({"--core"});});
     connect(prepare,&QPushButton::clicked,&dialog,[&]{
-        if (!seed.isEmpty() && !QFileInfo::exists(repo)) runDownload({"--prepare-source",seed});
+        if (!seed.isEmpty() && (!QFileInfo::exists(repo) || canUpdateBundled())) runDownload({"--prepare-source",seed});
     });
     fill();dialog.exec();
 }

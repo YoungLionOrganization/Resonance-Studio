@@ -262,5 +262,9 @@
   "Runtime and models": "Runtime and models",
   "Memory and execution": "Memory and execution",
   "Experimental optimizations": "Experimental optimizations",
-  "Language model": "Language model"
+  "Language model": "Language model",
+  "All models": "All models",
+  "Installed": "Installed",
+  "Estimated memory requirement": "Estimated memory requirement",
+  "Update bundled ACE runtime": "Update bundled ACE runtime"
 }
