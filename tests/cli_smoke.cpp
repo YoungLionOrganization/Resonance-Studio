@@ -89,10 +89,16 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(call({"queue","list"}).value("total")==0);
     CHECK(call({"job","status","missing"},4).value("code")=="job_not_found");
 
-    const auto generate=call({"generate",R"({"prompt":"CLI smoke","duration":15,"seed":42})"},allowGenerate ? 0 : 4);
+    const QString request=R"({"prompt":"CLI smoke","duration":15,"seed":42,"idempotency_key":"smoke-key"})";
+    const auto generate=call({"generate",request},allowGenerate ? 0 : 4);
     if (allowGenerate) {
         const auto id=generate.value("job_id").toString();
-        CHECK(generate.value("accepted")==true && !id.isEmpty());
+        CHECK(generate.value("accepted")==true && generate.value("replayed")==false && !id.isEmpty());
+        const auto replay=call({"generate",request});
+        CHECK(replay.value("job_id")==id && replay.value("replayed")==true);
+        CHECK(call({"generate",R"({"prompt":"Different","duration":15,"idempotency_key":"smoke-key"})"},4)
+                  .value("code")=="idempotency_conflict");
+        CHECK(pending.size()==1);
         const auto queue=call({"call","queue.list",R"({"offset":0})"});
         const auto jobs=queue.value("jobs").toArray();
         CHECK(queue.value("total")==1 && jobs.size()==1 && queueTable->rowCount()==1);

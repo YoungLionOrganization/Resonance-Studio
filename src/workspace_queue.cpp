@@ -277,12 +277,29 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     }
     if (method=="generate") {
         if (!allowGenerate) return error("permission_denied","Start with --automation-generate to allow generation");
-        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
         // Initial public surface is deliberately limited to new music.
         // Never accept arbitrary source paths, engine overrides or commands.
-        const QStringList allowed{"prompt","duration","model","instrumental","lyrics","title","seed"};
+        const QStringList allowed{"prompt","duration","model","instrumental","lyrics","title","seed","idempotency_key"};
         for (auto it=params.begin();it!=params.end();++it)
             if (!allowed.contains(it.key())) return error("invalid_params","Unsupported generation parameter: "+it.key());
+        const auto keyValue=params.value("idempotency_key");
+        const auto key=keyValue.toString();
+        if (!keyValue.isUndefined() && (!keyValue.isString() || key.isEmpty() || key.size()>128))
+            return error("invalid_params","idempotency_key must be a nonempty string of at most 128 characters");
+        auto fingerprint=params;
+        fingerprint.remove("idempotency_key");
+        if (!key.isEmpty()) {
+            const auto previous=generationKeys.constFind(key);
+            if (previous!=generationKeys.cend()) {
+                if (previous->first!=fingerprint)
+                    return error("idempotency_conflict","This key is already bound to a different request");
+                return result({{"job_id",previous->second},{"accepted",true},{"replayed",true}});
+            }
+            // Do not silently forget a key and risk duplicate generation.
+            if (generationKeys.size()>=4096)
+                return error("idempotency_capacity","Session idempotency key capacity reached");
+        }
+        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
         const auto prompt=params.value("prompt");
         const auto duration=params.value("duration");
         const auto instrumentalValue=params.value("instrumental");
@@ -328,7 +345,8 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         QString failure;
         const auto id=enqueueSnapshot(snapshot,&failure);
         if (id.isEmpty()) return error("generation_rejected",failure);
-        return result({{"job_id",id},{"accepted",true}});
+        if (!key.isEmpty()) generationKeys.insert(key,qMakePair(fingerprint,id));
+        return result({{"job_id",id},{"accepted",true},{"replayed",false}});
     }
     return error("unknown_method","Unsupported local session method");
 }

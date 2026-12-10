@@ -6,6 +6,7 @@
 #include <QSettings>
 #include <QHash>
 #include <QQueue>
+#include <QPair>
 #include <QProcess>
 #include <memory>
 #include <functional>
@@ -137,6 +138,7 @@ private:
     };
     QHash<QString,JobRecord> jobs;
     QStringList jobOrder;
+    QHash<QString,QPair<QJsonObject,QString>> generationKeys;
     QQueue<QJsonObject> pending;
     QJsonObject active;
     QJsonArray activeTelemetry;
