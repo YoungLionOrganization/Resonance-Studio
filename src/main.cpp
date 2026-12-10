@@ -16,7 +16,9 @@ int main(int argc, char **argv)
     const auto arguments=app.arguments();
     const bool smoke=arguments.contains("--smoke-test");
     const bool allowGenerate=arguments.contains("--automation-generate");
-    const bool automation=allowGenerate || arguments.contains("--automation");
+    const bool allowControl=arguments.contains("--automation-control");
+    const bool allowResults=arguments.contains("--automation-results");
+    const bool automation=allowGenerate || allowControl || allowResults || arguments.contains("--automation");
     QString smokeCli;
 #ifdef RESONANCE_CLI_SMOKE
     const auto cliArgument=arguments.indexOf("--cli-smoke-test");
@@ -39,8 +41,8 @@ int main(int argc, char **argv)
     Workspace window;
     int exitCode;
     {
-        local_session::Server session([&window,allowGenerate](const QString &method,const QJsonObject &params) {
-            return window.sessionCommand(method,params,allowGenerate);
+        local_session::Server session([&window,allowGenerate,allowControl,allowResults](const QString &method,const QJsonObject &params) {
+            return window.sessionCommand(method,params,allowGenerate,allowControl,allowResults);
         });
         if (automation && (!smoke || !smokeCli.isEmpty())) {
             const auto where=smoke ? local_session::addressInDirectory(isolated.path()) : local_session::address();

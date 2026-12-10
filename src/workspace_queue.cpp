@@ -153,17 +153,8 @@ QString Workspace::enqueueSnapshot(const QJsonObject &snapshot,QString *error)
     const auto output = outputDirectory();
     if (!QDir().mkpath(output)) { fail("Could not save file."); return {}; }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto row = queueTable->rowCount();
-    queueTable->insertRow(row);
-    auto *name = new QTableWidgetItem(snapshot.value("title").toString().isEmpty() ? trKey("Untitled") : snapshot.value("title").toString());
-    queueTable->setItem(row, 0, name);
-    auto *state = new QTableWidgetItem(trKey("Waiting"));
-    state->setData(Qt::UserRole, "Waiting");
-    queueTable->setItem(row, 1, state);
-    const QJsonObject job{{"op", "generate"}, {"id", id}, {"output", output},
-                          {"params", params}, {"project", snapshot}, {"engine", engine}, {"row", row}};
-    name->setData(Qt::UserRole, job.toVariantMap());
-    pending.enqueue(job);
+    appendJob(QJsonObject{{"op","generate"},{"id",id},{"output",output},
+                          {"params",params},{"project",snapshot},{"engine",engine}});
     if(settings.value("show-queue-on-generate",true).toBool()){
         queueDock->show();queueDock->raise();
     }
@@ -172,7 +163,39 @@ QString Workspace::enqueueSnapshot(const QJsonObject &snapshot,QString *error)
     return id;
 }
 
-QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate)
+void Workspace::appendJob(QJsonObject job)
+{
+    const auto id=job.value("id").toString();
+    const int row=queueTable->rowCount();
+    job.insert("row",row);
+    jobs.insert(id,JobRecord{job});
+    jobOrder.append(id);
+    queueTable->insertRow(row);
+    const auto title=job.value("project").toObject().value("title").toString();
+    auto *name=new QTableWidgetItem(title.isEmpty()?trKey("Untitled"):title);
+    name->setData(Qt::UserRole,id);
+    queueTable->setItem(row,0,name);
+    auto *state=new QTableWidgetItem(trKey("Waiting"));
+    state->setData(Qt::UserRole,"Waiting");
+    queueTable->setItem(row,1,state);
+    pending.enqueue(job);
+}
+
+void Workspace::setJobState(const QString &id,const QString &state,const QString &message)
+{
+    auto record=jobs.find(id);
+    if (record==jobs.end()) return;
+    record->state=state;
+    record->message=message;
+    if (state=="Completed") record->progress=100;
+    if (auto *item=queueTable->item(record->request.value("row").toInt(),1)) {
+        item->setData(Qt::UserRole,state);
+        item->setText(trKey(state));
+        item->setToolTip(message);
+    }
+}
+
+QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate,bool allowControl,bool allowResults)
 {
     using local_session::error;
     using local_session::result;
@@ -180,8 +203,12 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     if (method=="capabilities") {
         QJsonArray methods{"capabilities","status","models.list","queue.list","job.status"};
         if (allowGenerate) methods.append("generate");
+        if (allowControl) methods.append("job.cancel");
+        if (allowControl && allowGenerate) methods.append("job.retry");
+        if (allowResults) methods.append("job.result");
         return result({{"protocol",local_session::Version},{"methods",methods},
-                       {"generation_enabled",allowGenerate},{"transport","local-json-lines"}});
+                       {"generation_enabled",allowGenerate},{"control_enabled",allowControl},
+                       {"results_enabled",allowResults},{"transport","local-json-lines"}});
     }
     if (method=="status")
         return result({{"paused",paused},{"pending",qint64(pending.size())},
@@ -199,37 +226,54 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         }
         return result({{"models",models},{"default_model",engine.value("config")}});
     }
-    const auto jobAt=[this](int row) {
-        const auto *name=queueTable->item(row,0),*state=queueTable->item(row,1);
-        if (!name || !state) return QJsonObject{};
-        const auto job=QJsonObject::fromVariantMap(name->data(Qt::UserRole).toMap());
-        const auto id=job.value("id").toString();
-        if (id.isEmpty()) return QJsonObject{};
-        const auto status=state->data(Qt::UserRole).toString().toLower();
-        QJsonObject data{{"job_id",id},{"status",status},
-                         {"model",job.value("params").toObject().value("model").toString(job.value("engine").toObject().value("config").toString())}};
-        if (active.value("id").toString()==id) data.insert("progress_percent",progress->value());
+    const auto jobInfo=[this](const QString &id) {
+        const auto record=jobs.constFind(id);
+        if (record==jobs.cend()) return QJsonObject{};
+        const auto &job=record->request;
+        QJsonObject data{{"job_id",id},{"status",record->state.toLower()},
+                         {"model",job.value("params").toObject().value("model").toString(job.value("engine").toObject().value("config").toString())},
+                         {"progress_percent",record->progress}};
+        if (job.contains("retry_of")) data.insert("retry_of",job.value("retry_of"));
         return data;
     };
     if (method=="queue.list") {
         const auto number=params.value("offset");
-        const int total=queueTable->rowCount();
+        const int total=int(jobOrder.size());
         const double offset=number.toDouble(0);
         if ((!number.isUndefined() && !number.isDouble()) || offset<0 || offset>total || std::floor(offset)!=offset)
             return error("invalid_params","offset must be an integer within the queue");
-        QJsonArray jobs;
-        const int start=int(offset),end=qMin(total,start+qMin(100,total-start));
-        for (int row=start;row<end;++row) jobs.append(jobAt(row));
-        return result({{"jobs",jobs},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
+        QJsonArray items;
+        const int start=int(offset),end=start+qMin(100,total-start);
+        for (int row=start;row<end;++row) items.append(jobInfo(jobOrder.at(row)));
+        return result({{"jobs",items},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
     }
-    if (method=="job.status") {
+    if (method=="job.status" || method=="job.result" || method=="job.cancel" || method=="job.retry") {
+        if ((method=="job.cancel" || method=="job.retry") && !allowControl)
+            return error("permission_denied","Start with --automation-control to allow job control");
+        if (method=="job.retry" && !allowGenerate)
+            return error("permission_denied","Retry also requires --automation-generate");
+        if (method=="job.result" && !allowResults)
+            return error("permission_denied","Start with --automation-results to allow result paths");
         const auto id=params.value("job_id").toString();
         if (id.isEmpty()) return error("invalid_params","job_id is required");
-        for (int row=0;row<queueTable->rowCount();++row) {
-            const auto job=jobAt(row);
-            if (job.value("job_id").toString()==id) return result(job);
+        const auto record=jobs.constFind(id);
+        if (record==jobs.cend()) return error("job_not_found","Job not found in this session");
+        if (method=="job.status") return result(jobInfo(id));
+        if (method=="job.result") {
+            if (record->state!="Completed" && record->state!="Failed" && record->state!="Cancelled")
+                return error("job_not_finished","Job is not in a terminal state");
+            auto data=jobInfo(id);
+            data.insert("outputs",record->outputs);
+            return result(data);
         }
-        return error("job_not_found","Job not found in this session");
+        if (method=="job.cancel") {
+            if (!cancelById(id)) return error("invalid_job_state","Only waiting or running jobs can be cancelled");
+            return result(jobInfo(id));
+        }
+        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
+        const auto retry=retryJob(id,false);
+        if (retry.isEmpty()) return error("invalid_job_state","Only failed or cancelled jobs can be retried");
+        return result({{"job_id",retry},{"retry_of",id},{"accepted",true}});
     }
     if (method=="generate") {
         if (!allowGenerate) return error("permission_denied","Start with --automation-generate to allow generation");
@@ -303,9 +347,7 @@ void Workspace::startNext()
     idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
     idleSinceMs=0;idlePressureSamples=0;
     activeTelemetry = QJsonArray{};
-    auto *state = queueTable->item(active.value("row").toInt(), 1);
-    state->setData(Qt::UserRole, "Running");
-    state->setText(trKey("Running"));
+    setJobState(active.value("id").toString(),"Running");
     progress->setValue(0);
     progress->show();
     updateQueueActions();
@@ -390,7 +432,9 @@ void Workspace::workerEvent(const QJsonObject &event)
         writeLog(message);
         if (kind == "status") statusBar()->showMessage(message);
     } else if (kind == "progress" && !active.isEmpty()) {
-        progress->setValue(qBound(0, qRound(event.value("value").toDouble()*100), 100));
+        const int value=qBound(0,qRound(event.value("value").toDouble()*100),100);
+        progress->setValue(value);
+        if (auto record=jobs.find(active.value("id").toString());record!=jobs.end()) record->progress=value;
         statusBar()->showMessage(message);
     } else if (kind == "error" && !active.isEmpty()) {
         paused = true;
@@ -402,6 +446,15 @@ void Workspace::workerEvent(const QJsonObject &event)
             if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
             appendAudio(audio);
             any = true;
+            // Only expose canonical files inside this job's output directory.
+            const auto root=QFileInfo(QDir(active.value("output").toString()).filePath(active.value("id").toString())).canonicalFilePath();
+            const auto path=QFileInfo(audio.value("path").toString()).canonicalFilePath();
+            const auto relative=QDir(root).relativeFilePath(path);
+            if (!root.isEmpty() && !path.isEmpty() && relative!=".." && !relative.startsWith("../") &&
+                !QDir::isAbsolutePath(relative)) {
+                if (auto record=jobs.find(active.value("id").toString());record!=jobs.end())
+                    record->outputs.append(QJsonObject{{"path",path}});
+            }
         }
         if (!any) paused = true;
         finishJob(any ? "Completed" : "Failed", any ? QString{} : trKey("No valid audio returned."));
@@ -432,10 +485,7 @@ void Workspace::saveJobDiagnostics(const QString &state)
 void Workspace::finishJob(const QString &state, const QString &message)
 {
     if (active.isEmpty()) return;
-    auto *item = queueTable->item(active.value("row").toInt(), 1);
-    item->setData(Qt::UserRole, state);
-    item->setText(trKey(state));
-    item->setToolTip(message);
+    setJobState(active.value("id").toString(),state,message);
     writeLog(message);
     statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
     saveJobDiagnostics(state);
@@ -447,51 +497,60 @@ void Workspace::finishJob(const QString &state, const QString &message)
     if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
 }
 
-void Workspace::retrySelectedJob()
+QString Workspace::retryJob(const QString &id,bool resume)
 {
-    const auto row = queueTable->currentRow();
-    auto *status = queueTable->item(row, 1);
-    auto *name = queueTable->item(row, 0);
-    if (!status || !name) return;
-    const auto state = status->data(Qt::UserRole).toString();
-    if (state != "Failed" && state != "Cancelled") return;
-    auto job = QJsonObject::fromVariantMap(name->data(Qt::UserRole).toMap());
-    if (job.isEmpty()) return;
-    job.insert("id", QUuid::createUuid().toString(QUuid::WithoutBraces));
-    job.insert("row", row);
-    name->setData(Qt::UserRole, job.toVariantMap());
-    status->setData(Qt::UserRole, "Waiting");
-    status->setText(trKey("Waiting"));
-    status->setToolTip({});
-    pending.enqueue(job);
-    paused = false;
+    const auto record=jobs.constFind(id);
+    if (record==jobs.cend() || (record->state!="Failed" && record->state!="Cancelled")) return {};
+    auto job=record->request;
+    const auto newId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    job.insert("id",newId);
+    job.insert("retry_of",id);
+    appendJob(job);
+    if (resume) paused=false;
     startNext();
     updateQueueActions();
+    return newId;
+}
+
+void Workspace::retrySelectedJob()
+{
+    const auto *name=queueTable->item(queueTable->currentRow(),0);
+    if (name) retryJob(name->data(Qt::UserRole).toString(),true);
+}
+
+bool Workspace::cancelById(const QString &id)
+{
+    if (!id.isEmpty() && active.value("id").toString()==id) {
+        paused=true;
+        stopWorker();
+        finishJob("Cancelled");
+        return true;
+    }
+    for (qsizetype i=0;i<pending.size();++i) {
+        if (pending.at(i).value("id").toString()!=id) continue;
+        pending.removeAt(i);
+        setJobState(id,"Cancelled");
+        updateQueueActions();
+        return true;
+    }
+    return false;
 }
 
 void Workspace::removeSelectedJob()
 {
-    const auto row = queueTable->currentRow();
-    auto *status = queueTable->item(row, 1);
-    if (!status || status->data(Qt::UserRole).toString() != "Waiting") return;
-    for (qsizetype i = 0; i < pending.size(); ++i) {
-        if (pending.at(i).value("row").toInt() != row) continue;
-        pending.removeAt(i);
-        // Preserve row indices used by other queued and active jobs.
-        status->setData(Qt::UserRole, "Cancelled");
-        status->setText(trKey("Cancelled"));
-        break;
-    }
-    updateQueueActions();
+    const auto *name=queueTable->item(queueTable->currentRow(),0);
+    const auto *state=queueTable->item(queueTable->currentRow(),1);
+    if (name && state && state->data(Qt::UserRole).toString()=="Waiting")
+        cancelById(name->data(Qt::UserRole).toString());
 }
 
 void Workspace::cancelJob()
 {
     if (active.isEmpty()) return;
-    if (QMessageBox::question(this, windowTitle(), trKey("Cancel active inference?")) != QMessageBox::Yes) return;
-    paused = true;
-    stopWorker();
-    finishJob("Cancelled");
+    const auto id=active.value("id").toString();
+    if (QMessageBox::question(this,windowTitle(),trKey("Cancel active inference?"))!=QMessageBox::Yes) return;
+    // A nested dialog event loop may have completed the original job.
+    if (active.value("id").toString()==id) cancelById(id);
 }
 
 void Workspace::stopWorker()

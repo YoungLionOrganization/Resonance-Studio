@@ -96,6 +96,19 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         const auto job=call({"job","status",id});
         CHECK(job.value("job_id")==id && job.value("status")=="waiting");
         CHECK(job.value("model")=="acestep-v15-turbo");
+        CHECK(call({"job","result",id},4).value("code")=="permission_denied");
+        CHECK(call({"job","cancel",id},4).value("code")=="permission_denied");
+        CHECK(call({"job","retry",id},4).value("code")=="permission_denied");
+        const QJsonObject key{{"job_id",id}};
+        CHECK(sessionCommand("job.result",key,true,true,true).value("error").toObject().value("code")=="job_not_finished");
+        CHECK(sessionCommand("job.cancel",key,true,true,true).value("result").toObject().value("status")=="cancelled");
+        CHECK(pending.isEmpty());
+        const auto retry=sessionCommand("job.retry",key,true,true,true).value("result").toObject().value("job_id").toString();
+        CHECK(!retry.isEmpty() && retry!=id && pending.size()==1 && paused);
+        CHECK(call({"job","status",id}).value("status")=="cancelled");
+        CHECK(call({"job","status",retry}).value("retry_of")==id);
+        CHECK(queueTable->rowCount()==2);
+        CHECK(sessionCommand("job.result",key,true,true,true).value("result").toObject().value("outputs").toArray().isEmpty());
     } else {
         CHECK(generate.value("code")=="permission_denied");
         CHECK(pending.isEmpty() && queueTable->rowCount()==0);

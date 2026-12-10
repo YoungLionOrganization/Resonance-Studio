@@ -38,7 +38,7 @@ public:
     bool cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate);
     static bool cliSmokeNoSession(const QString &cli,const QString &directory);
 #endif
-    QJsonObject sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate);
+    QJsonObject sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate,bool allowControl=false,bool allowResults=false);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -69,6 +69,10 @@ private:
     QJsonObject engineSettings() const;
     void enqueue();
     QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);
+    void appendJob(QJsonObject job);
+    void setJobState(const QString &id,const QString &state,const QString &message={});
+    QString retryJob(const QString &id,bool resume);
+    bool cancelById(const QString &id);
     void startNext();
     void readWorker();
     void workerEvent(const QJsonObject &event);
@@ -124,6 +128,15 @@ private:
     QAction *cancelAction{}, *resumeAction{};
     QPushButton *retryButton{}, *removeButton{};
     QProcess *worker{};
+    struct JobRecord {
+        QJsonObject request;
+        QString state="Waiting";
+        QString message;
+        int progress=0;
+        QJsonArray outputs;
+    };
+    QHash<QString,JobRecord> jobs;
+    QStringList jobOrder;
     QQueue<QJsonObject> pending;
     QJsonObject active;
     QJsonArray activeTelemetry;
