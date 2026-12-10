@@ -178,15 +178,27 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     using local_session::result;
     if (closing) return error("session_closing","Session is closing");
     if (method=="capabilities") {
-        QJsonArray methods{"capabilities","status","queue.list","job.status"};
+        QJsonArray methods{"capabilities","status","models.list","queue.list","job.status"};
         if (allowGenerate) methods.append("generate");
         return result({{"protocol",local_session::Version},{"methods",methods},
                        {"generation_enabled",allowGenerate},{"transport","local-json-lines"}});
     }
     if (method=="status")
-        return result({{"paused",paused},{"pending",pending.size()},
+        return result({{"paused",paused},{"pending",qint64(pending.size())},
                        {"active_job_id",active.value("id").toString()},
                        {"worker_running",worker->state()!=QProcess::NotRunning}});
+    if (method=="models.list") {
+        const auto engine=engineSettings();
+        const QDir root(QDir(engine.value("repo").toString()).filePath("checkpoints"));
+        QJsonArray models;
+        // Directory discovery is lightweight; the worker still validates the
+        // checkpoint at execution. Do not scan tensor headers on every API call.
+        for (const auto &id:root.entryList({"acestep-v15*"},QDir::Dirs|QDir::NoDotAndDotDot)) {
+            const auto m=modelDefaults(id);
+            if (m.known) models.append(QJsonObject{{"id",id},{"steps",m.steps},{"guidance",m.cfg},{"shift",m.shift}});
+        }
+        return result({{"models",models},{"default_model",engine.value("config")}});
+    }
     const auto jobAt=[this](int row) {
         const auto *name=queueTable->item(row,0),*state=queueTable->item(row,1);
         if (!name || !state) return QJsonObject{};
