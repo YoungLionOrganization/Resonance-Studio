@@ -94,5 +94,50 @@ int main(int argc,char **argv)
     abandoned.disconnectFromServer();
     CHECK(exchange("{\"version\":1,\"id\":\"after-disconnect\",\"method\":\"echo\"}\n").value("id")=="after-disconnect");
     CHECK(calls==6);
+
+    const auto handler=[](const QString &,const QJsonObject &){return local_session::result({});};
+    const local_session::Address restartWhere{endpoint+"-restart",where.lockPath+"-restart",{}};
+    {
+        local_session::Server initial(handler);
+        CHECK(initial.start(restartWhere).isEmpty());
+    }
+    {
+        local_session::Server restarted(handler);
+        CHECK(restarted.start(restartWhere).isEmpty());
+    }
+
+#ifdef Q_OS_UNIX
+    QLocalServer live;
+    CHECK(live.listen(restartWhere.endpoint));
+    local_session::Server recovery(handler);
+    CHECK(!recovery.start(restartWhere).isEmpty());
+    QLocalSocket stillLive;
+    stillLive.connectToServer(restartWhere.endpoint);
+    CHECK(stillLive.waitForConnected(1000));
+    CHECK(live.waitForNewConnection(1000));
+    stillLive.abort();
+
+    // Rename the socket first so closing the listener leaves a stale inode.
+    const auto stalePath=restartWhere.endpoint+"-stale";
+    const local_session::Address staleWhere{stalePath,restartWhere.lockPath,{}};
+    CHECK(QFile::rename(restartWhere.endpoint,stalePath));
+    live.close();
+    {
+        local_session::Server recovered(handler);
+        CHECK(recovered.start(staleWhere).isEmpty());
+        QLocalSocket client;
+        client.connectToServer(stalePath);
+        CHECK(client.waitForConnected(1000));
+    }
+    CHECK(!QFileInfo::exists(stalePath));
+
+    QFile unexpected(stalePath);
+    CHECK(unexpected.open(QIODevice::WriteOnly));
+    CHECK(unexpected.write("keep")==4);
+    unexpected.close();
+    CHECK(!recovery.start(staleWhere).isEmpty());
+    CHECK(unexpected.open(QIODevice::ReadOnly));
+    CHECK(unexpected.readAll()=="keep");
+#endif
     return 0;
 }

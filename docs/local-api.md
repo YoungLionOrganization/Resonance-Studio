@@ -87,9 +87,12 @@ Windows. On Unix the endpoint is `younglion-resonance-<uid>/session.sock`
 under Qt's temp directory. The parent must be owned by the current UID and
 deny group/other access. On Windows the pipe name is
 `younglion-resonance-<first 32 hex chars of SHA-256 of AppLocalDataLocation>`.
-Use the same OS user and environment as the GUI. Qt UserAccessOption plus
-an exclusive session lock protect the listener. No automatic removal of
-stale socket paths is implemented yet; startup reports the error.
+Use the same OS user and environment as the GUI. The private directory on
+Unix and Qt's `UserAccessOption` on Windows restrict endpoint access. An
+exclusive session lock prevents duplicate Studio sessions. On Unix, with
+the lock held, Studio removes a stale socket only after checking its owner
+and identity and getting a connection refusal. Startup reports an error
+if the endpoint is live, changes during the check, or has an unexpected type.
 
 The native CLI can be used as a language-neutral subprocess adapter before
 native language bindings exist. Example Python:
