@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QTextStream>
 #include <QUuid>
+#include <QThread>
 
 int main(int argc,char **argv)
 {
@@ -12,15 +13,18 @@ int main(int argc,char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription("Control an explicitly enabled local YoungLion Resonance Studio session.");
     parser.addHelpOption();
+    const QCommandLineOption timeoutOption("timeout","Maximum wait/watch duration in seconds (1–86400).","seconds","1800");
+    parser.addOption(timeoutOption);
 #ifdef RESONANCE_CLI_SMOKE
     QCommandLineOption smokeDirectory("smoke-session-directory","Use an isolated test endpoint.","directory");
     smokeDirectory.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(smokeDirectory);
 #endif
-    parser.addPositionalArgument("command","status | capabilities | hardware | models list | queue list|pause|resume | job status|result|diagnostics|cancel|retry ID | generate JSON | call METHOD [JSON]");
+    parser.addPositionalArgument("command","status | capabilities | hardware | models list | queue list|pause|resume | job status|result|diagnostics|cancel|retry|wait|watch ID | generate JSON | call METHOD [JSON]");
     parser.process(app);
     const auto args=parser.positionalArguments();
     QString method;
+    bool wait=false,watch=false;
     QJsonObject params;
     QTextStream err(stderr);
     if (args==QStringList{"status"}) method="status";
@@ -28,8 +32,11 @@ int main(int argc,char **argv)
     else if (args==QStringList{"models","list"}) method="models.list";
     else if (args==QStringList{"hardware"}) method="hardware.status";
     else if (args.size()==2 && args[0]=="queue" && QStringList{"list","pause","resume"}.contains(args[1])) method="queue."+args[1];
-    else if (args.size()==3 && args[0]=="job" && QStringList{"status","result","diagnostics","cancel","retry"}.contains(args[1])) {
-        method="job."+args[1]; params.insert("job_id",args[2]);
+    else if (args.size()==3 && args[0]=="job" && QStringList{"status","result","diagnostics","cancel","retry","wait","watch"}.contains(args[1])) {
+        wait=args[1]=="wait";
+        watch=args[1]=="watch";
+        method=wait || watch ? QString("job.status") : "job."+args[1];
+        params.insert("job_id",args[2]);
     } else if ((args.size()==2 && args[0]=="generate") || ((args.size()==2 || args.size()==3) && args[0]=="call")) {
         const bool generate=args[0]=="generate";
         method=generate?QString("generate"):args[1];
@@ -44,6 +51,11 @@ int main(int argc,char **argv)
     } else {
         err<<"Invalid command; use --help\n";return 2;
     }
+    bool timeoutOk=false;
+    const int timeout=parser.value(timeoutOption).toInt(&timeoutOk);
+    if (!timeoutOk || timeout<1 || timeout>86400 || (parser.isSet(timeoutOption) && !wait && !watch)) {
+        err<<"--timeout requires job wait/watch and an integer from 1 to 86400\n";return 2;
+    }
 #ifdef RESONANCE_CLI_SMOKE
     const auto where=parser.isSet(smokeDirectory) ? local_session::addressInDirectory(parser.value(smokeDirectory))
                                                   : local_session::address();
@@ -51,32 +63,64 @@ int main(int argc,char **argv)
     const auto where=local_session::address();
 #endif
     if (!where.error.isEmpty()) { err<<where.error<<'\n';return 3; }
-    QLocalSocket socket;
-    socket.setReadBufferSize(local_session::MaxMessage+1);
-    socket.connectToServer(where.endpoint);
-    if (!socket.waitForConnected(3000)) {
-        err<<"No reachable automation session. Start resonance-studio --automation. "<<socket.errorString()<<'\n';
-        return 3;
-    }
-    const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const QJsonObject request{{"version",local_session::Version},{"id",id},{"method",method},{"params",params}};
-    const auto bytes=QJsonDocument(request).toJson(QJsonDocument::Compact)+'\n';
-    if (bytes.size()>local_session::MaxMessage) { err<<"Request exceeds 64 KiB\n";return 2; }
-    if (socket.write(bytes)!=bytes.size()) { err<<"Request write failed\n";return 3; }
-    QElapsedTimer timer;
-    timer.start();
-    while (!socket.canReadLine() && timer.elapsed()<5000 && socket.bytesAvailable()<local_session::MaxMessage) {
-        if (!socket.waitForReadyRead(qMax(1,5000-int(timer.elapsed())))) break;
-    }
-    const auto line=socket.readLine(local_session::MaxMessage+1);
-    const auto response=QJsonDocument::fromJson(line);
-    const auto obj=response.object();
-    if (line.size()>local_session::MaxMessage || !line.endsWith('\n') || !response.isObject() ||
-        obj.value("id").toString()!=id || obj.value("version").toInt()!=local_session::Version ||
-        (obj.value("result").isObject()==obj.value("error").isObject())) {
-        err<<"Invalid or incomplete session response\n";return 3;
-    }
+    QElapsedTimer deadline;
+    deadline.start();
+    const qint64 limit=qint64(timeout)*1000;
+    const auto remaining=[&] { return (wait || watch) ? qMax(qint64(0),limit-deadline.elapsed()) : qint64(8000); };
+    const auto requestOnce=[&](QJsonObject &obj)->int {
+        QLocalSocket socket;
+        socket.setReadBufferSize(local_session::MaxMessage+1);
+        socket.connectToServer(where.endpoint);
+        if (!socket.waitForConnected(int(qMin(qint64(3000),remaining())))) {
+            err<<"No reachable automation session. Start resonance-studio --automation. "<<socket.errorString()<<'\n';
+            return 3;
+        }
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QJsonObject request{{"version",local_session::Version},{"id",id},{"method",method},{"params",params}};
+        const auto bytes=QJsonDocument(request).toJson(QJsonDocument::Compact)+'\n';
+        if (bytes.size()>local_session::MaxMessage) { err<<"Request exceeds 64 KiB\n";return 2; }
+        if (socket.write(bytes)!=bytes.size()) { err<<"Request write failed\n";return 3; }
+        QElapsedTimer timer;
+        timer.start();
+        while (!socket.canReadLine() && timer.elapsed()<5000 && remaining()>0 && socket.bytesAvailable()<local_session::MaxMessage) {
+            if (!socket.waitForReadyRead(int(qMin(qint64(5000)-timer.elapsed(),remaining())))) break;
+        }
+        const auto line=socket.readLine(local_session::MaxMessage+1);
+        const auto response=QJsonDocument::fromJson(line);
+        obj=response.object();
+        if (line.size()>local_session::MaxMessage || !line.endsWith('\n') || !response.isObject() ||
+            obj.value("id").toString()!=id || obj.value("version").toInt()!=local_session::Version ||
+            (obj.value("result").isObject()==obj.value("error").isObject())) {
+            err<<"Invalid or incomplete session response\n";return 3;
+        }
+        return obj.contains("error")?4:0;
+    };
     QTextStream out(stdout);
-    out<<QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact))<<'\n';
-    return obj.contains("error")?4:0;
+    const auto print=[&](const QJsonObject &obj) {
+        out<<QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact))<<'\n';
+        out.flush();
+    };
+    QJsonObject previous;
+    do {
+        QJsonObject reply;
+        const int code=requestOnce(reply);
+        if (code==4) { print(reply);return code; }
+        if (code!=0) {
+            if ((wait || watch) && remaining()==0 && code==3) break;
+            return code;
+        }
+        if (!wait && !watch) { print(reply);return 0; }
+        const auto data=reply.value("result").toObject();
+        const auto state=data.value("status").toString();
+        const bool terminal=state=="completed" || state=="failed" || state=="cancelled";
+        if (!terminal && state!="waiting" && state!="running") {
+            err<<"Unexpected job status\n";return 3;
+        }
+        if ((watch && data!=previous) || (wait && terminal)) print(reply);
+        if (terminal) return state=="completed"?0:5;
+        previous=data;
+        if (remaining()>0) QThread::msleep(static_cast<unsigned long>(qMin(qint64(500),remaining())));
+    } while (remaining()>0);
+    err<<"Job wait timed out; the job was not cancelled\n";
+    return 6;
 }

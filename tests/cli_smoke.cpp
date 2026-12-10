@@ -129,6 +129,12 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         const auto job=call({"job","status",id});
         CHECK(job.value("job_id")==id && job.value("status")=="waiting");
         CHECK(job.value("model")=="acestep-v15-turbo");
+        const auto timeout=invokeCli(cli,directory,{"--timeout","1","job","wait",id});
+        CHECK(timeout.exitCode==6 && timeout.diagnostics.contains("timed out"));
+        CHECK(pending.size()==1 && pending.head().value("id")==id);
+        CHECK(call({"job","status",id}).value("status")=="waiting");
+        CHECK(invokeCli(cli,directory,{"--timeout","0","job","wait",id}).exitCode==2);
+        CHECK(call({"job","wait","missing"},4).value("code")=="job_not_found");
         CHECK(call({"job","diagnostics",id},4).value("code")==(allowResults?"job_not_finished":"permission_denied"));
         CHECK(call({"job","result",id},4).value("code")==
               (allowResults?"job_not_finished":"permission_denied"));
@@ -165,6 +171,12 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             const auto outputs=completed.value("outputs").toArray();
             CHECK(outputs.size()==1 && outputs.at(0).toObject().value("path")==QFileInfo(audio).canonicalFilePath());
             CHECK(call({"job","status",id}).value("status")=="cancelled");
+            const auto waited=invokeCli(cli,directory,{"job","wait",retry});
+            CHECK(waited.exitCode==0 && waited.message.value("result").toObject().value("status")=="completed");
+            const auto watched=invokeCli(cli,directory,{"job","watch",retry});
+            CHECK(watched.exitCode==0 && watched.message.value("result").toObject().value("status")=="completed");
+            const auto cancelled=invokeCli(cli,directory,{"job","wait",id});
+            CHECK(cancelled.exitCode==5 && cancelled.message.value("result").toObject().value("status")=="cancelled");
             const auto diag=call({"job","diagnostics",retry});
             CHECK(diag.value("available")==true);
             const auto diagPath=diag.value("path").toString();
