@@ -33,6 +33,7 @@ public:
     Workspace();
     ~Workspace() override;
     bool smokeTest();
+    QJsonObject sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -62,6 +63,7 @@ private:
     QString outputDirectory() const;
     QJsonObject engineSettings() const;
     void enqueue();
+    QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);
     void startNext();
     void readWorker();
     void workerEvent(const QJsonObject &event);
