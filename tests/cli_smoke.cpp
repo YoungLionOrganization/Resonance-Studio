@@ -212,6 +212,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
                 const auto filtered=call({"call","library.list",R"({"query":"fixture","limit":10,"offset":0})"});
                 CHECK(filtered.value("total")==1 && filtered.value("next_offset").isNull());
                 CHECK(call({"call","library.list",R"({"query":"nomatch"})"}).value("total")==0);
+                CHECK(call({"call","library.list",QString::fromUtf8(R"({"query":"Şarkı ərzində"})")}).value("total")==0);
                 CHECK(call({"call","library.list",R"({"limit":0})"},4).value("code")=="invalid_params");
                 CHECK(call({"call","library.list",R"({"offset":2})"},4).value("code")=="invalid_params");
                 CHECK(call({"call","library.list",R"({"extra":1})"},4).value("code")=="invalid_params");

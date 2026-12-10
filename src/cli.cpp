@@ -4,9 +4,17 @@
 #include <QTextStream>
 #include <QUuid>
 #include <QThread>
+#include <cstdio>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 int main(int argc,char **argv)
 {
+#ifdef Q_OS_WIN
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
     QCoreApplication app(argc,argv);
     app.setOrganizationName("YoungLion");
     app.setApplicationName("Resonance Studio");
@@ -101,10 +109,10 @@ int main(int argc,char **argv)
         }
         return obj.contains("error")?4:0;
     };
-    QTextStream out(stdout);
     const auto print=[&](const QJsonObject &obj) {
-        out<<QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact))<<'\n';
-        out.flush();
+        const auto bytes=QJsonDocument(obj).toJson(QJsonDocument::Compact)+'\n';
+        std::fwrite(bytes.constData(),1,size_t(bytes.size()),stdout);
+        std::fflush(stdout);
     };
     QJsonObject previous;
     do {

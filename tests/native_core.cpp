@@ -30,7 +30,27 @@ int main(int argc, char **argv)
     CHECK(workerScript(installedBin) == QFileInfo(worker).absoluteFilePath());
     CHECK(workerScript(installedBin, root.filePath("missing")).isEmpty());
     CHECK(pythonInterpreter(worker.fileName()) == QFileInfo(worker).absoluteFilePath());
+    CHECK(pythonInterpreter("  " + worker.fileName() + "  ") == QFileInfo(worker).absoluteFilePath());
     CHECK(pythonInterpreter(root.filePath("missing")).isEmpty());
+    const auto bundleMacOS = root.filePath("Resonance Studio.app/Contents/MacOS");
+    const auto bundleWorkerDir = root.filePath("Resonance Studio.app/Contents/Resources/backends/ace_step");
+    CHECK(QDir().mkpath(bundleMacOS));
+    CHECK(QDir().mkpath(bundleWorkerDir));
+    QFile bundleWorker(QDir(bundleWorkerDir).filePath("local_worker.py"));
+    CHECK(bundleWorker.open(QIODevice::WriteOnly));
+    bundleWorker.close();
+    CHECK(workerScript(bundleMacOS) == QFileInfo(bundleWorker).absoluteFilePath());
+    const auto unicodeEnv = root.filePath(QString::fromUtf8("Müzik Şarkı ə/env"));
+#ifdef Q_OS_WIN
+    const auto unicodePy = QDir(unicodeEnv).filePath("Scripts/python.exe");
+#else
+    const auto unicodePy = QDir(unicodeEnv).filePath("bin/python");
+#endif
+    CHECK(QDir().mkpath(QFileInfo(unicodePy).absolutePath()));
+    QFile pyFile(unicodePy);
+    CHECK(pyFile.open(QIODevice::WriteOnly));
+    pyFile.close();
+    CHECK(pythonInterpreter(unicodeEnv) == QFileInfo(pyFile).absoluteFilePath());
     const auto path = QDir(temp.path()).filePath("track.wav");
     QFile audio(path);
     CHECK(audio.open(QIODevice::WriteOnly));

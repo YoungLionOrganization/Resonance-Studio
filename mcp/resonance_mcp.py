@@ -168,6 +168,7 @@ def resolve_cli() -> str | None:
     here = Path(__file__).resolve().parent
     candidates = [
         here.parent.parent.parent / "bin" / exe,  # <prefix>/share/resonance-studio/mcp -> <prefix>/bin
+        here.parent.parent / "MacOS" / exe,  # <bundle>/Contents/Resources/mcp -> <bundle>/Contents/MacOS
         here.parent / "build" / exe,
         here.parent / "build" / "Release" / exe,
         here / exe,
