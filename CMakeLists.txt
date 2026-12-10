@@ -32,4 +32,14 @@ if(BUILD_TESTING)
   add_test(NAME native_core COMMAND native_core_tests)
   add_test(NAME native_workspace COMMAND resonance-studio --smoke-test)
   set_tests_properties(native_workspace PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+  target_sources(resonance-studio PRIVATE tests/cli_smoke.cpp)
+  target_compile_definitions(resonance-studio PRIVATE RESONANCE_CLI_SMOKE)
+  target_compile_definitions(resonance-cli PRIVATE RESONANCE_CLI_SMOKE)
+  add_test(NAME cli_read_only COMMAND resonance-studio --smoke-test --automation
+    --cli-smoke-test $<TARGET_FILE:resonance-cli>)
+  add_test(NAME cli_generation COMMAND resonance-studio --smoke-test --automation-generate
+    --cli-smoke-test $<TARGET_FILE:resonance-cli>)
+  set_tests_properties(cli_read_only cli_generation PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45
+    PASS_REGULAR_EXPRESSION "CLI session smoke passed")
 endif()

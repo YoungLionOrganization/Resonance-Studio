@@ -42,8 +42,10 @@ local OS user; they do not isolate mutually untrusted apps under that user.
 ## Version 1 wire contract
 
 One UTF-8 JSON object terminated by LF per connection. A client connects,
-writes one request, reads one response, then closes. Max frame including LF:
-64 KiB. Request IDs are strings, 1–128 characters. Example:
+writes one request, reads through the response LF, then closes the
+connection. The server enforces a deadline even if a client keeps its
+connection open. Max frame including LF: 64 KiB. Request IDs are strings,
+1–128 characters. Example:
 
 ```json
 {"version":1,"id":"example","method":"status","params":{}}
@@ -87,9 +89,12 @@ Windows. On Unix the endpoint is `younglion-resonance-<uid>/session.sock`
 under Qt's temp directory. The parent must be owned by the current UID and
 deny group/other access. On Windows the pipe name is
 `younglion-resonance-<first 32 hex chars of SHA-256 of AppLocalDataLocation>`.
-Use the same OS user and environment as the GUI. Qt UserAccessOption plus
-an exclusive session lock protect the listener. No automatic removal of
-stale socket paths is implemented yet; startup reports the error.
+Use the same OS user and environment as the GUI. The private directory on
+Unix and Qt's `UserAccessOption` on Windows restrict endpoint access. An
+exclusive session lock prevents duplicate Studio sessions. On Unix, with
+the lock held, Studio removes a stale socket only after checking its owner
+and identity and getting a connection refusal. Startup reports an error
+if the endpoint is live, changes during the check, or has an unexpected type.
 
 The native CLI can be used as a language-neutral subprocess adapter before
 native language bindings exist. Example Python:
@@ -105,6 +110,9 @@ reply = subprocess.run(
 print(json.loads(reply.stdout)["result"])
 ```
 
-Native transport tests use real local sockets; workspace tests exercise
-shared queue acceptance without model execution. Cross-platform physical
-GUI/CLI inference and security qualification remain release blockers.
+Native transport tests use real local sockets. The `cli_read_only` and
+`cli_generation` CTest cases run the CLI executable against Studio with
+isolated settings and a paused queue. They verify permission decisions,
+job acceptance, the shared queue, draft preservation and session shutdown.
+Physical GUI/CLI inference and OS security qualification remain release
+blockers.
