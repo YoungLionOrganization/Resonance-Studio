@@ -11,6 +11,7 @@
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QVariant>
 #include <memory>
 #include <functional>
 #include <utility>
@@ -145,8 +146,8 @@ private:
     }
 
     std::unique_ptr<QLockFile> lock;
-    QLocalServer server;
     Handler dispatch;
     int clients=0;
+    QLocalServer server;
 };
 } // namespace local_session
