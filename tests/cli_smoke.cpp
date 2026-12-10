@@ -1,6 +1,8 @@
 #include "../src/workspace.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QTableWidget>
@@ -57,7 +59,7 @@ bool Workspace::prepareCliSmoke(const QString &directory)
     return true;
 }
 
-bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate)
+bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults)
 {
     paused=true;
     auto draft=project();
@@ -79,6 +81,9 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     const auto capabilities=call({"capabilities"});
     CHECK(capabilities.value("protocol")==1 && capabilities.value("generation_enabled")==allowGenerate);
     CHECK(capabilities.value("methods").toArray().contains("generate")==allowGenerate);
+    CHECK(capabilities.value("control_enabled")==allowControl && capabilities.value("results_enabled")==allowResults);
+    CHECK(capabilities.value("methods").toArray().contains("job.cancel")==allowControl);
+    CHECK(capabilities.value("methods").toArray().contains("job.result")==allowResults);
     const auto models=call({"models","list"}).value("models").toArray();
     CHECK(models.size()==1 && models.at(0).toObject().value("id")=="acestep-v15-turbo");
     CHECK(call({"queue","list"}).value("total")==0);
@@ -96,19 +101,41 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         const auto job=call({"job","status",id});
         CHECK(job.value("job_id")==id && job.value("status")=="waiting");
         CHECK(job.value("model")=="acestep-v15-turbo");
-        CHECK(call({"job","result",id},4).value("code")=="permission_denied");
-        CHECK(call({"job","cancel",id},4).value("code")=="permission_denied");
-        CHECK(call({"job","retry",id},4).value("code")=="permission_denied");
-        const QJsonObject key{{"job_id",id}};
-        CHECK(sessionCommand("job.result",key,true,true,true).value("error").toObject().value("code")=="job_not_finished");
-        CHECK(sessionCommand("job.cancel",key,true,true,true).value("result").toObject().value("status")=="cancelled");
-        CHECK(pending.isEmpty());
-        const auto retry=sessionCommand("job.retry",key,true,true,true).value("result").toObject().value("job_id").toString();
-        CHECK(!retry.isEmpty() && retry!=id && pending.size()==1 && paused);
-        CHECK(call({"job","status",id}).value("status")=="cancelled");
-        CHECK(call({"job","status",retry}).value("retry_of")==id);
-        CHECK(queueTable->rowCount()==2);
-        CHECK(sessionCommand("job.result",key,true,true,true).value("result").toObject().value("outputs").toArray().isEmpty());
+        CHECK(call({"job","result",id},4).value("code")==
+              (allowResults?"job_not_finished":"permission_denied"));
+        if (!allowControl) {
+            CHECK(call({"job","cancel",id},4).value("code")=="permission_denied");
+            CHECK(call({"job","retry",id},4).value("code")=="permission_denied");
+            CHECK(pending.size()==1);
+        } else {
+            CHECK(call({"job","cancel",id}).value("status")=="cancelled");
+            CHECK(pending.isEmpty());
+            CHECK(call({"job","cancel",id},4).value("code")=="invalid_job_state");
+            const auto retry=call({"job","retry",id}).value("job_id").toString();
+            CHECK(!retry.isEmpty() && retry!=id && pending.size()==1 && paused);
+            CHECK(call({"job","status",id}).value("status")=="cancelled");
+            CHECK(call({"job","status",retry}).value("retry_of")==id);
+            CHECK(queueTable->rowCount()==2);
+            CHECK(call({"job","result",id}).value("outputs").toArray().isEmpty());
+            // Simulate a worker result, not actual inference, in the
+            // isolated job directory. API output must come from the record.
+            active=pending.dequeue();
+            setJobState(retry,"Running");
+            const QDir output(QDir(active.value("output").toString()).filePath(retry));
+            CHECK(QDir().mkpath(output.absolutePath()));
+            QFile audio(output.filePath("fixture.wav"));
+            CHECK(audio.open(QIODevice::WriteOnly));
+            CHECK(audio.write("test")==4);
+            audio.close();
+            workerEvent(QJsonObject{{"event","result"},{"data",QJsonArray{
+                QJsonObject{{"path",audio.fileName()}}}}});
+            const auto completed=call({"job","result",retry});
+            CHECK(completed.value("status")=="completed" && completed.value("progress_percent")==100);
+            const auto outputs=completed.value("outputs").toArray();
+            CHECK(outputs.size()==1 && outputs.at(0).toObject().value("path")==QFileInfo(audio).canonicalFilePath());
+            CHECK(call({"job","status",id}).value("status")=="cancelled");
+            CHECK(call({"job","cancel",retry},4).value("code")=="invalid_job_state");
+        }
     } else {
         CHECK(generate.value("code")=="permission_denied");
         CHECK(pending.isEmpty() && queueTable->rowCount()==0);

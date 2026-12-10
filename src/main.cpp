@@ -53,7 +53,7 @@ int main(int argc, char **argv)
         if (smoke) QTimer::singleShot(0,&app,[&]{
 #ifdef RESONANCE_CLI_SMOKE
             if (!smokeCli.isEmpty()) {
-                app.exit(window.cliSmokeTest(smokeCli,isolated.path(),allowGenerate) ? 0 : 1);
+                app.exit(window.cliSmokeTest(smokeCli,isolated.path(),allowGenerate,allowControl,allowResults) ? 0 : 1);
                 return;
             }
 #endif

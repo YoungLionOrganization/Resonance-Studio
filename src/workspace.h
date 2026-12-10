@@ -35,7 +35,7 @@ public:
     bool smokeTest();
 #ifdef RESONANCE_CLI_SMOKE
     static bool prepareCliSmoke(const QString &directory);
-    bool cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate);
+    bool cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults);
     static bool cliSmokeNoSession(const QString &cli,const QString &directory);
 #endif
     QJsonObject sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate,bool allowControl=false,bool allowResults=false);
