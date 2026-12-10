@@ -14,6 +14,7 @@ From a normal build directory:
 ./build/resonance-cli status
 ./build/resonance-cli capabilities
 ./build/resonance-cli models list
+./build/resonance-cli hardware
 ./build/resonance-cli queue list
 ```
 
@@ -23,9 +24,9 @@ To allow generation, restart the GUI explicitly with:
 ./build/resonance-studio --automation-generate
 ```
 
-Add `--automation-control` to allow targeted cancellation and retry, and
-`--automation-results` to allow result path access. Each flag is opt-in.
-Retry also requires generation permission. All processes under the same
+Add `--automation-control` to allow targeted cancellation, retry and queue
+pause/resume, and `--automation-results` to allow result and diagnostics path
+access. Each flag is opt-in. Retry and resume also require generation permission. All processes under the same
 OS user share the enabled permissions; these are not per-client grants.
 
 From a second terminal while the GUI is running:
@@ -36,12 +37,22 @@ From a second terminal while the GUI is running:
 ./build/resonance-cli job result JOB_ID
 ./build/resonance-cli job cancel JOB_ID
 ./build/resonance-cli job retry JOB_ID
+./build/resonance-cli job diagnostics JOB_ID
+./build/resonance-cli --timeout 600 job wait JOB_ID
+./build/resonance-cli --timeout 600 job watch JOB_ID
+./build/resonance-cli queue pause
+./build/resonance-cli queue resume
 ./build/resonance-cli call queue.list '{"offset":0}'
 ```
 
 CLI returns JSON to stdout; exit 0 means the method succeeded, not that an
 accepted job completed. Exit 2 indicates invalid CLI input, 3 connection or
-response error, 4 API error. No automatic retry of generation: a connection
+response error, 4 API error. For wait/watch only, exit 5 means failed or
+cancelled job and exit 6 means timeout; exit 0 means completed. Wait outputs
+one terminal JSON response. Watch emits JSON Lines only when job status or
+progress changes. The CLI polls at 500 ms intervals, defaults to a 1800-second
+timeout (1–86400 allowed) and does not cancel jobs on timeout or disconnection.
+No automatic retry of generation: a connection
 failure may occur after acceptance. Repeat the same request with the same
 explicit idempotency key, or query the queue before resubmitting.
 No session starts automatically. Read-only automation cannot submit jobs.
@@ -82,10 +93,14 @@ The server limits simultaneous connections and disconnects idle clients.
 | --- | --- |
 | capabilities | Available methods, protocol, generation/control/results permissions |
 | status | Queue counts, active job ID, paused/worker state |
+| hardware.status | Cached RAM/swap/NVIDIA GPU sample, UTC timestamp and age; null for unavailable values; no synchronous probe |
 | models.list | Known DiT directories and model defaults; not checkpoint integrity proof |
 | queue.list | Optional integer offset; up to 100 session rows, total, next_offset |
+| queue.pause | No parameters; prevent new jobs from starting, without stopping active inference; control permission |
+| queue.resume | No parameters; resume pending jobs; control and generation permissions |
 | job.status | job_id; state, model, progress, optional retry_of |
 | job.result | job_id; terminal state and output paths; results permission required |
+| job.diagnostics | job_id; terminal state, available flag and canonical path to successfully written diagnostics, if still present; results permission required |
 | job.cancel | job_id; cancel only that waiting/running job; control permission |
 | job.retry | job_id; retry a failed/cancelled job, new ID and retry_of; control and generation permissions |
 | generate | prompt, integer duration 10–600, optional model/title/lyrics/instrumental/seed/idempotency_key; accepted, job_id and replayed |
@@ -100,7 +115,8 @@ Library. Job records are independent of table contents; retries append a new
 record and retain the previous ID. Results expose only canonical file paths
 within the job output directory, not file contents. Active cancellation
 pauses the queue, while cancelling a waiting job leaves other jobs alone.
-External retry preserves the paused state; resume remains a GUI action.
+External retry preserves the paused state; resume is explicit through the GUI
+or authorized CLI. Admission and emergency memory protection are unchanged.
 Records and keys are in memory, not a durable history across restarts.
 Events, finer scopes, headless and MCP remain later milestones.
 
@@ -136,7 +152,9 @@ Native transport tests use real local sockets. The `cli_read_only`,
 `cli_generation` and `cli_control` CTest cases run the CLI executable
 against Studio with isolated settings and a paused queue. They exercise
 permission decisions, job acceptance, idempotent replay, targeted cancellation,
-retry ancestry, result retrieval from a simulated worker event, the shared
-queue, draft preservation and session shutdown. New cases await CI verification.
+retry ancestry, result and diagnostics retrieval from simulated worker events,
+queue controls, hardware sample availability, wait/watch terminal outcomes and
+timeout behavior, the shared queue, draft preservation and session shutdown.
+The new cases await CI verification.
 Physical GUI/CLI inference and OS security qualification remain release
 blockers.

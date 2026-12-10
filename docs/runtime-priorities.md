@@ -449,8 +449,22 @@ cross-platform security qualification remains open. See [local API](local-api.md
 - Expanded CLI smoke cases test actual IPC authorization, cancellation,
   retry lineage, duplicate submissions and a simulated result event.
   New CI/physical verification remains pending.
-- Remaining: durable job state, targeted diagnostics, queue resume API,
-  subscriptions, finer permission scopes, explicit headless mode and MCP.
+- The b7421d2 CI run 48614626699 completed Linux and Windows jobs successfully
+  (6 native cases and portable Python suite; Linux 98 passed/4 skipped).
+  macOS was cancelled when newer commits arrived.
+- Added hardware.status from the existing asynchronous hardware monitor;
+  timestamps and unknown values are explicit, with no additional GPU probe.
+  Added job.diagnostics for successfully saved terminal job reports and
+  authorized queue.pause/resume. Pause does not interrupt active inference;
+  resume requires control and generation permissions. Existing GUI resume
+  calls the same helper.
+- Native CLI job wait/watch uses bounded client-side status polling and
+  reports terminal failure/cancellation and timeout through distinct exit
+  codes. No extra server scheduler, subscription service or dependency.
+  Expanded real IPC smoke cases cover these contracts, including simulated
+  diagnostics and non-cancelling wait timeout. New CI is pending.
+- Remaining: durable job state, library and model info API, MCP stdio bridge,
+  finer permission scopes, optional subscriptions and explicit headless mode.
   Inference defaults and resource safeguards are preserved.
 
 ### Implementation order and release acceptance

@@ -83,7 +83,8 @@ int main(int argc,char **argv)
         QElapsedTimer timer;
         timer.start();
         while (!socket.canReadLine() && timer.elapsed()<5000 && remaining()>0 && socket.bytesAvailable()<local_session::MaxMessage) {
-            if (!socket.waitForReadyRead(int(qMin(qint64(5000)-timer.elapsed(),remaining())))) break;
+            const auto left=qMin(qint64(5000)-timer.elapsed(),remaining());
+            if (left<=0 || !socket.waitForReadyRead(int(left))) break;
         }
         const auto line=socket.readLine(local_session::MaxMessage+1);
         const auto response=QJsonDocument::fromJson(line);
