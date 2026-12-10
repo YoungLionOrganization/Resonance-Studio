@@ -358,8 +358,82 @@ CPU inference, manual desktop interaction and audio quality review.
   decision for the maintainer. `config.payload` still carries Turkish
   validation messages, but is only used by tests and validation scripts.
 
+## Planned local integration API, CLI and MCP — 2026-12-10
+
+Goal: external applications, scripts, AI agents and MCP hosts can control a
+running YoungLion Resonance Studio session, including while its GUI is open.
+This is a planned feature, not an implemented or qualified interface.
+
+### Architecture and constraints
+
+- Extract shared job validation, immutable request snapshots, queue and
+  worker ownership from GUI-specific code only as needed. GUI, CLI and all
+  external clients use one authoritative session and queue; do not start a
+  second inference worker merely to serve another client. Preserve current
+  model admission, cancellation and verified generation paths.
+- Use Qt local IPC (QLocalServer/QLocalSocket; Unix-domain sockets on
+  Linux/macOS, local named pipes on Windows) with a versioned, language-neutral
+  JSON Lines request/response/event contract. Keep the private QProcess worker
+  protocol separate. No TCP listener, HTTP/REST service, cloud dependency or
+  mandatory web server. Automation is explicitly enabled by the user.
+- Discover a running session safely. With no session, CLI/MCP clients report a
+  clear actionable error; later add an explicitly started headless session
+  that uses the same controller, not a duplicate backend. Never silently
+  launch a second GPU workload or change a running session's settings.
+- Restrict the endpoint to the owning local user using OS-appropriate access
+  control; verify session identity, clean up stale endpoints safely, validate
+  paths and structured inputs, limit message size, pending requests and
+  subscriptions, and expose only allowlisted operations. Separate read,
+  generate, queue-control and library permissions; no arbitrary shell
+  execution, credential disclosure, unrestricted file access or remote
+  binding. Global/destructive operations require explicit authorization.
+- Use stable job IDs, request IDs, error codes and protocol version negotiation.
+  Return asynchronous job acceptance, status, progress, result and error
+  information; distinguish accepted from completed. Nonblocking clients and
+  bounded event buffers must not freeze the GUI. Disconnecting a client
+  does not cancel a submitted job. Provide idempotency for safe retries.
+- CLI: lightweight native client, human and machine-readable JSON output,
+  meaningful exit codes, help/completion and optional wait/watch. Provide
+  capabilities/status, model discovery, generation, queue listing, targeted
+  cancellation/retry, job diagnostics, and authorized library access.
+  A submitted job appears immediately in the GUI queue and a GUI-submitted
+  job is visible to authorized external clients.
+- Public local API: document request/response schemas, capability negotiation,
+  lifecycle and error semantics; examples in Python and C++ first.
+  Reuse the same contract for other language bindings rather than building
+  independent inference adapters.
+- MCP: optional separate stdio JSON-RPC bridge, launched by the MCP host,
+  forwarding a narrow typed tool set to the existing local session.
+  Implement initialization/capability negotiation, tools/list, tools/call,
+  structured results and supported progress/cancellation semantics against
+  a pinned supported MCP revision. Stdout is protocol-only; logs to stderr.
+  Keep MCP dependencies separate from the studio's core runtime. Use the
+  official SDK or specification as appropriate and validate with an MCP
+  client; do not require HTTP or give agents unrestricted control.
+  Reference: https://modelcontextprotocol.io/
+
+### Implementation order and release acceptance
+
+1. P0 — extract/test shared session commands and stable job IDs; native
+   local endpoint with permissions, framing, validation and discovery.
+2. P0 — CLI status, models, generate, job status/watch and cancel; test
+   simultaneous GUI/CLI requests, queue synchronization, client disconnects,
+   no-session errors and one-worker ownership.
+3. P1 — complete documented local API and Python/C++ usage examples,
+   library queries, diagnostics, capabilities and scoped permissions.
+4. P1 — optional MCP stdio adapter and host configuration examples;
+   qualify tool schema validation, cancellation, errors and lifecycle.
+5. P1 — explicit headless session and recovery, using the same local API.
+6. P0 integration release gate — cross-platform CI for malformed/oversized
+   requests, permission denial, stale endpoint recovery, multiple clients,
+   cancellation and event ordering; real GUI + CLI + MCP inference on a
+   qualified device. No weakening of RAM/VRAM safeguards. No public release
+   without explicit maintainer authorization.
+
 ## Open work (priority order)
 
+- [ ] P0: Local integration API, shared session controller and live CLI
+  control; P1 MCP stdio bridge and explicit headless session (plan above).
 - [ ] P0: Keep backend-independent local JSON Lines IPC and OS-aware paths;
   qualify native builds and runtime installation on Linux, Windows, macOS.
 - [ ] P0: Version/qualify the ACE private-hook adapter; preserve the known
@@ -395,5 +469,6 @@ CPU inference, manual desktop interaction and audio quality review.
 
 Report remaining: broader codec qualification, GPU transfer/cache, measured
 scheduler, direct GPU lazy loading, portability/adapter qualification,
-and full benchmark/quality validation. Keep it short and mark new
+full benchmark/quality validation, and local API/CLI/MCP integration.
+Keep it short and mark new
 measurements or completions only when verified.
