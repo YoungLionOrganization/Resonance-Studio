@@ -1,4 +1,6 @@
 #include "workspace.h"
+#include "local_session.h"
+#include <cmath>
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QDir>
@@ -60,29 +62,36 @@ void Workspace::updateQueueActions()
 
 void Workspace::enqueue()
 {
-    const auto snapshot = project();
+    QString error;
+    if (enqueueSnapshot(project(),&error).isEmpty())
+        QMessageBox::warning(this,windowTitle(),trKey(error));
+}
+
+QString Workspace::enqueueSnapshot(const QJsonObject &snapshot,QString *error)
+{
+    if (closing) { if (error) *error="Session is closing."; return {}; }
     const auto task = snapshot.value("task_type").toString();
     const bool idea = snapshot.value("input_mode").toString() == "idea";
     const auto source = snapshot.value("source").toString();
     const auto reference = snapshot.value("reference").toString();
-    const auto fail = [this](const QString &message) { QMessageBox::warning(this, windowTitle(), trKey(message)); };
+    const auto fail = [error](const QString &message) { if (error) *error=message; };
     if (idea && (task != "text2music" || snapshot.value("instrumental").toBool() ||
                  snapshot.value("caption").toString().trimmed().isEmpty())) {
         fail("Song idea mode requires a description, vocal generation and New music.");
-        return;
+        return {};
     }
     if (task == "text2music" && snapshot.value("caption").toString().trimmed().isEmpty() &&
         (snapshot.value("instrumental").toBool() || snapshot.value("lyrics").toString().trimmed().isEmpty())) {
         fail("Enter a description or lyrics.");
-        return;
+        return {};
     }
     if ((task != "text2music" || !source.isEmpty()) && !QFileInfo(source).isFile()) {
         fail("Choose a valid source audio file.");
-        return;
+        return {};
     }
     if (!reference.isEmpty() && !QFileInfo(reference).isFile()) {
         fail("Choose a valid reference audio file.");
-        return;
+        return {};
     }
     QJsonObject params;
     for (const auto &entry : schema) {
@@ -92,7 +101,7 @@ void Workspace::enqueue()
     const auto chosen=params.value("model").toString();
     const auto modelInfo=modelDefaults(chosen.isEmpty()?engineSettings().value("config").toString():chosen);
     if(modelInfo.known && !modelInfo.base && (task=="extract"||task=="lego"||task=="complete")){
-        fail("This task requires a Base model.");return;
+        fail("This task requires a Base model.");return {};
     }
     if(modelInfo.turbo){
         // Keep the saved project unchanged; normalize unsupported effective inputs.
@@ -104,19 +113,19 @@ void Workspace::enqueue()
         (task == "repaint" && params.value("repainting_end").toDouble() != -1 &&
          params.value("repainting_end").toDouble() <= params.value("repainting_start").toDouble())) {
         fail("Invalid duration, BPM, seed, CFG range or repaint range.");
-        return;
+        return {};
     }
     const auto times = params.value("timesteps").toString().trimmed();
     if (!times.isEmpty()) {
         double previous = 2;
         const auto entries = times.split(',');
-        if (entries.size() < 2) { fail("Timesteps must descend between 0 and 1."); return; }
+        if (entries.size() < 2) { fail("Timesteps must descend between 0 and 1."); return {}; }
         for (const auto &entry : entries) {
             bool ok = false;
             const double value = entry.toDouble(&ok);
             if (!ok || !(value >= 0 && value <= 1 && value < previous)) {
                 fail("Timesteps must descend between 0 and 1.");
-                return;
+                return {};
             }
             previous = value;
         }
@@ -135,14 +144,14 @@ void Workspace::enqueue()
         (modelInfo.id!="acestep-v15-turbo" || task!="text2music" || idea ||
          params.value("use_format").toBool() || !source.isEmpty() || !reference.isEmpty())) {
         fail("Experimental codec requires Turbo text2music without source or reference audio.");
-        return;
+        return {};
     }
     if (idea && !engine.value("init_llm").toBool()) {
         fail("Enable LM");
-        return;
+        return {};
     }
     const auto output = outputDirectory();
-    if (!QDir().mkpath(output)) { fail("Could not save file."); return; }
+    if (!QDir().mkpath(output)) { fail("Could not save file."); return {}; }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto row = queueTable->rowCount();
     queueTable->insertRow(row);
@@ -160,6 +169,112 @@ void Workspace::enqueue()
     }
     startNext();
     updateQueueActions();
+    return id;
+}
+
+QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate)
+{
+    using local_session::error;
+    using local_session::result;
+    if (closing) return error("session_closing","Session is closing");
+    if (method=="capabilities") {
+        QJsonArray methods{"capabilities","status","queue.list","job.status"};
+        if (allowGenerate) methods.append("generate");
+        return result({{"protocol",local_session::Version},{"methods",methods},
+                       {"generation_enabled",allowGenerate},{"transport","local-json-lines"}});
+    }
+    if (method=="status")
+        return result({{"paused",paused},{"pending",pending.size()},
+                       {"active_job_id",active.value("id").toString()},
+                       {"worker_running",worker->state()!=QProcess::NotRunning}});
+    const auto jobAt=[this](int row) {
+        const auto *name=queueTable->item(row,0),*state=queueTable->item(row,1);
+        if (!name || !state) return QJsonObject{};
+        const auto job=QJsonObject::fromVariantMap(name->data(Qt::UserRole).toMap());
+        const auto id=job.value("id").toString();
+        if (id.isEmpty()) return QJsonObject{};
+        const auto status=state->data(Qt::UserRole).toString().toLower();
+        QJsonObject data{{"job_id",id},{"status",status},
+                         {"model",job.value("params").toObject().value("model").toString(job.value("engine").toObject().value("config").toString())}};
+        if (active.value("id").toString()==id) data.insert("progress_percent",progress->value());
+        return data;
+    };
+    if (method=="queue.list") {
+        const auto number=params.value("offset");
+        const int total=queueTable->rowCount();
+        const double offset=number.toDouble(0);
+        if ((!number.isUndefined() && !number.isDouble()) || offset<0 || offset>total || std::floor(offset)!=offset)
+            return error("invalid_params","offset must be an integer within the queue");
+        QJsonArray jobs;
+        const int start=int(offset),end=qMin(total,start+qMin(100,total-start));
+        for (int row=start;row<end;++row) jobs.append(jobAt(row));
+        return result({{"jobs",jobs},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
+    }
+    if (method=="job.status") {
+        const auto id=params.value("job_id").toString();
+        if (id.isEmpty()) return error("invalid_params","job_id is required");
+        for (int row=0;row<queueTable->rowCount();++row) {
+            const auto job=jobAt(row);
+            if (job.value("job_id").toString()==id) return result(job);
+        }
+        return error("job_not_found","Job not found in this session");
+    }
+    if (method=="generate") {
+        if (!allowGenerate) return error("permission_denied","Start with --automation-generate to allow generation");
+        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
+        // Initial public surface is deliberately limited to new music.
+        // Never accept arbitrary source paths, engine overrides or commands.
+        const QStringList allowed{"prompt","duration","model","instrumental","lyrics","title","seed"};
+        for (auto it=params.begin();it!=params.end();++it)
+            if (!allowed.contains(it.key())) return error("invalid_params","Unsupported generation parameter: "+it.key());
+        const auto prompt=params.value("prompt");
+        const auto duration=params.value("duration");
+        const auto instrumentalValue=params.value("instrumental");
+        const auto seed=params.value("seed");
+        for (const auto *key : {"model","lyrics","title"})
+            if (params.contains(key) && !params.value(key).isString())
+                return error("invalid_params",QString(key)+" must be a string");
+        if (!prompt.isString() || prompt.toString().trimmed().isEmpty() ||
+            !duration.isDouble() || duration.toDouble()<10 || duration.toDouble()>600 ||
+            std::floor(duration.toDouble())!=duration.toDouble() ||
+            (!instrumentalValue.isUndefined() && !instrumentalValue.isBool()) ||
+            (!seed.isUndefined() && (!seed.isDouble() || seed.toDouble()<0 ||
+             seed.toDouble()>2147483647 || std::floor(seed.toDouble())!=seed.toDouble())))
+            return error("invalid_params","Use a nonempty prompt, integer duration 10–600, optional boolean instrumental and integer seed");
+        const auto engine=engineSettings();
+        const auto model=params.value("model").toString(engine.value("config").toString());
+        const auto info=modelDefaults(model);
+        if (!info.known || !model.startsWith("acestep-v15") ||
+            !QFileInfo(QDir(engine.value("repo").toString()).filePath("checkpoints/"+model)).isDir())
+            return error("invalid_model","Choose a supported installed DiT model");
+        QJsonObject snapshot;
+        for (const auto &entry:schema) {
+            const auto spec=entry.toObject();
+            snapshot.insert(spec.value("key").toString(),spec.value("default"));
+        }
+        snapshot.insert("title",params.value("title").toString());
+        snapshot.insert("caption",prompt);
+        snapshot.insert("lyrics",params.value("lyrics").toString());
+        snapshot.insert("instrumental",instrumentalValue.toBool(true));
+        snapshot.insert("input_mode","advanced");
+        snapshot.insert("task_type","text2music");
+        snapshot.insert("model",model);
+        snapshot.insert("audio_duration",duration);
+        snapshot.insert("inference_steps",info.steps);
+        snapshot.insert("guidance_scale",info.cfg);
+        snapshot.insert("shift",info.shift);
+        snapshot.insert("thinking",false);
+        snapshot.insert("use_format",false);
+        snapshot.insert("use_cot_metas",false);
+        snapshot.insert("use_cot_caption",false);
+        snapshot.insert("use_cot_language",false);
+        if (!seed.isUndefined()) { snapshot.insert("seed",seed);snapshot.insert("use_random_seed",false); }
+        QString failure;
+        const auto id=enqueueSnapshot(snapshot,&failure);
+        if (id.isEmpty()) return error("generation_rejected",failure);
+        return result({{"job_id",id},{"accepted",true}});
+    }
+    return error("unknown_method","Unsupported local session method");
 }
 
 void Workspace::startNext()
