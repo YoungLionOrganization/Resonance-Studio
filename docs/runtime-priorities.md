@@ -422,12 +422,26 @@ cross-platform security qualification remains open. See [local API](local-api.md
 - Capabilities, status, model directory discovery, paginated queue and job
   status; restricted new-music submission uses the existing enqueueSnapshot
   validation and queue. The GUI draft stays unchanged.
-- Native socket/framing/duplicate-lock tests and workspace authorization /
-  queue snapshot checks are added to CTest. Pending CI/physical verification.
-- Remaining: idempotent submission, result lookup, job cancellation/retry,
-  subscriptions, finer permission scopes, stale endpoint recovery, explicit
-  headless mode, MCP bridge, and physical integration validation.
-  No inference defaults or verified resource guards were changed.
+- The v1 transport rejects unterminated frames at the size limit and
+  leaves the connection open for clients to read the complete reply.
+  It reclaims idle and abandoned clients. Unix startup recovers an owned
+  stale socket after checking for a live listener and rechecking its
+  identity. Windows uses the existing local named pipe and session lock.
+- CTest runs the native CLI against Studio with isolated settings and a
+  paused queue. It checks both opt-in permission modes, job acceptance
+  and lookup by the same ID, draft preservation, and endpoint shutdown.
+  The [development run for `bd6f501`](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48576139321)
+  passed on Linux, Windows and macOS. It covered the five native tests,
+  staged installation and the portable backend suite. This meets the
+  existing-command CLI stabilization milestone.
+- A separate Linux check with test hooks compiled out passed read-only
+  access, missing-session handling, and restart after Studio was killed.
+  These checks stop at the local session. Physical GUI/CLI inference and
+  OS security qualification remain open.
+- Remaining: shared job state, result lookup, scoped job
+  cancellation/retry, idempotent submission, subscriptions, finer
+  permission scopes, explicit headless mode and the MCP bridge.
+  Inference defaults and resource safeguards are preserved.
 
 ### Implementation order and release acceptance
 
