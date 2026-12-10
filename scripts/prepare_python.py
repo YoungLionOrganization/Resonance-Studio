@@ -38,6 +38,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".resonance-python-", dir=target.parent) as tmp:
         prefix = Path(tmp) / "python"
         shutil.copytree(base, prefix, symlinks=True)
+        for marker in (*prefix.glob("lib*/python*/EXTERNALLY-MANAGED"), prefix / "Lib" / "EXTERNALLY-MANAGED"):
+            if marker.is_file():
+                marker.unlink()
         python = prefix / rel
         def pip(*args):
             subprocess.run([str(python),"-E","-s","-m","pip",*map(str,args)],env=env,check=True)
