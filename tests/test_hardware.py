@@ -1,4 +1,4 @@
-from backends.ace_step.hardware import system_memory, weight_gib, workload, adapt_profile, cap_vae_chunks, ram_required, critical_pressure
+from backends.ace_step.hardware import system_memory, weight_gib, workload, adapt_profile, cap_vae_chunks, ram_required
 
 
 def profile(**kwargs):
@@ -56,12 +56,6 @@ def test_native_chunk_cap():
     assert h.tiled_decode('x',64)==('x',64,64)
     assert h.tiled_encode('x')==('x',288000)
 
-
-def test_critical_pressure():
-    assert critical_pressure({'ram_free': .5, 'swap_free': .5})
-    assert not critical_pressure({'ram_free': .5, 'swap_free': 5})
-    assert not critical_pressure({'ram_free': 2, 'swap_free': 0})
-    assert not critical_pressure({'ram_free': .5, 'swap_free': None})
 
 def test_streaming_uses_cuda_offloaded_lm_when_it_fits(tmp_path):
     settings = dict(repo=str(tmp_path), config='acestep-v15-base', lm='acestep-5Hz-lm-1.7B')

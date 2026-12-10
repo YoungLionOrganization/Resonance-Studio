@@ -411,12 +411,6 @@ def cap_vae_chunks(handler, limit):
     return applied
 
 
-def critical_pressure(memory):
-    """Require low physical RAM AND exhausted swap; unknown metrics are not evidence."""
-    ram, swap = memory.get('ram_free'), memory.get('swap_free')
-    return ram is not None and swap is not None and ram < 0.75 and swap < 1.0
-
-
 def memory_profile(settings, free, total, recovery=False, *, duration=None, lm_required=False):
     p = dict(settings)
     mode = p.get('memory_mode', 'auto')
