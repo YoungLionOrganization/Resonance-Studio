@@ -29,7 +29,8 @@ int main(int argc,char **argv)
     CHECK(!duplicate.start(where).isEmpty());
     bool dispatchedBeforeNewline=false;
     bool stayedConnectedAfterReply=false;
-    const auto exchange=[&](const QByteArray &bytes,bool fragmented=false,bool checkClientCloses=false) {
+    const auto exchangeAt=[&](const QString &address,const QByteArray &bytes,
+                              bool fragmented=false,bool checkClientCloses=false) {
         QLocalSocket socket;
         QEventLoop loop;
         QByteArray data;
@@ -56,12 +57,15 @@ int main(int argc,char **argv)
         deadline.setSingleShot(true);
         QObject::connect(&deadline,&QTimer::timeout,&loop,&QEventLoop::quit);
         deadline.start(3000);
-        socket.connectToServer(endpoint);
+        socket.connectToServer(address);
         loop.exec();
         if (checkClientCloses) stayedConnectedAfterReply=socket.state()==QLocalSocket::ConnectedState;
         return QJsonDocument::fromJson(data).object();
     };
-    const auto valid=exchange("{\"version\":1,\"id\":\"test\",\"method\":\"echo\",\"params\":{\"a\":7}}\n",false,true);
+    const auto exchange=[&](const QByteArray &bytes,bool fragmented=false) {
+        return exchangeAt(endpoint,bytes,fragmented);
+    };
+    const auto valid=exchangeAt(endpoint,"{\"version\":1,\"id\":\"test\",\"method\":\"echo\",\"params\":{\"a\":7}}\n",false,true);
     CHECK(stayedConnectedAfterReply);
     CHECK(valid.value("id").toString()=="test");
     CHECK(valid.value("result").toObject().value("a").toInt()==7 && calls==1);
@@ -95,15 +99,20 @@ int main(int argc,char **argv)
     idleLoop.exec();
     CHECK(idle.state()==QLocalSocket::UnconnectedState && calls==5);
 
-    QLocalSocket abandoned;
-    abandoned.connectToServer(endpoint);
-    CHECK(abandoned.waitForConnected(1000));
-    abandoned.write("{");
-    abandoned.disconnectFromServer();
-    CHECK(exchange("{\"version\":1,\"id\":\"after-disconnect\",\"method\":\"echo\"}\n").value("id")=="after-disconnect");
-    CHECK(calls==6);
+    // Disconnect more clients than the server can hold at once. An
+    // abandoned partial request must leave room for the next connection.
+    for (int i=0;i<10;++i) {
+        QLocalSocket abandoned;
+        abandoned.connectToServer(endpoint);
+        CHECK(abandoned.waitForConnected(1000));
+        if (i%2==0) abandoned.write("{");
+        abandoned.disconnectFromServer();
+        CHECK(exchange("{\"version\":1,\"id\":\"after-disconnect\",\"method\":\"echo\"}\n").value("id")=="after-disconnect");
+        CHECK(calls==6+i);
+    }
 
-    const auto handler=[](const QString &,const QJsonObject &){return local_session::result({});};
+    const auto handler=[](const QString &,const QJsonObject &){return local_session::result({{"running",true}});};
+    const auto statusRequest=QByteArray("{\"version\":1,\"id\":\"status\",\"method\":\"status\"}\n");
     const local_session::Address restartWhere{endpoint+"-restart",where.lockPath+"-restart",{}};
     {
         local_session::Server initial(handler);
@@ -112,6 +121,7 @@ int main(int argc,char **argv)
     {
         local_session::Server restarted(handler);
         CHECK(restarted.start(restartWhere).isEmpty());
+        CHECK(exchangeAt(restartWhere.endpoint,statusRequest).value("result").toObject().value("running")==true);
     }
 
 #ifdef Q_OS_UNIX
@@ -133,9 +143,7 @@ int main(int argc,char **argv)
     {
         local_session::Server recovered(handler);
         CHECK(recovered.start(staleWhere).isEmpty());
-        QLocalSocket client;
-        client.connectToServer(stalePath);
-        CHECK(client.waitForConnected(1000));
+        CHECK(exchangeAt(stalePath,statusRequest).value("result").toObject().value("running")==true);
     }
     CHECK(!QFileInfo::exists(stalePath));
 
