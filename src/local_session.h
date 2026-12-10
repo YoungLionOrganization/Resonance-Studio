@@ -199,8 +199,9 @@ private:
             bytes=QJsonDocument(reply).toJson(QJsonDocument::Compact)+'\n';
         }
         client->setProperty("answered",true);
-        client->write(bytes);
-        client->disconnectFromServer();
+        // The client closes after its LF-terminated response. Disconnecting
+        // a Windows named pipe here can discard bytes the client hasn't read.
+        if (client->write(bytes)!=bytes.size()) client->abort();
     }
 
     std::unique_ptr<QLockFile> lock;

@@ -9,7 +9,7 @@
 int main(int argc,char **argv)
 {
     QCoreApplication app(argc,argv);
-    QTemporaryDir temp;
+    QTemporaryDir temp(QDir::temp().filePath("rs-test-XXXXXX"));
     CHECK(temp.isValid());
 #ifdef Q_OS_UNIX
     const auto endpoint=QDir(temp.path()).filePath("test.sock");
@@ -28,11 +28,17 @@ int main(int argc,char **argv)
     local_session::Server duplicate([](const QString &,const QJsonObject &){return QJsonObject{};});
     CHECK(!duplicate.start(where).isEmpty());
     bool dispatchedBeforeNewline=false;
-    const auto exchange=[&](const QByteArray &bytes,bool fragmented=false) {
+    bool stayedConnectedAfterReply=false;
+    const auto exchange=[&](const QByteArray &bytes,bool fragmented=false,bool checkClientCloses=false) {
         QLocalSocket socket;
         QEventLoop loop;
         QByteArray data;
-        QObject::connect(&socket,&QLocalSocket::readyRead,&loop,[&]{data+=socket.readAll();});
+        QObject::connect(&socket,&QLocalSocket::readyRead,&loop,[&]{
+            data+=socket.readAll();
+            if (!data.contains('\n')) return;
+            if (checkClientCloses) QTimer::singleShot(50,&loop,&QEventLoop::quit);
+            else loop.quit();
+        });
         QObject::connect(&socket,&QLocalSocket::disconnected,&loop,[&]{data+=socket.readAll();loop.quit();});
         QObject::connect(&socket,&QLocalSocket::connected,&loop,[&]{
             if (!fragmented) {
@@ -52,9 +58,11 @@ int main(int argc,char **argv)
         deadline.start(3000);
         socket.connectToServer(endpoint);
         loop.exec();
+        if (checkClientCloses) stayedConnectedAfterReply=socket.state()==QLocalSocket::ConnectedState;
         return QJsonDocument::fromJson(data).object();
     };
-    const auto valid=exchange("{\"version\":1,\"id\":\"test\",\"method\":\"echo\",\"params\":{\"a\":7}}\n");
+    const auto valid=exchange("{\"version\":1,\"id\":\"test\",\"method\":\"echo\",\"params\":{\"a\":7}}\n",false,true);
+    CHECK(stayedConnectedAfterReply);
     CHECK(valid.value("id").toString()=="test");
     CHECK(valid.value("result").toObject().value("a").toInt()==7 && calls==1);
     const auto code=[](const QJsonObject &response){return response.value("error").toObject().value("code").toString();};

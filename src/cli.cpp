@@ -64,7 +64,7 @@ int main(int argc,char **argv)
     if (socket.write(bytes)!=bytes.size()) { err<<"Request write failed\n";return 3; }
     QElapsedTimer timer;
     timer.start();
-    while (!socket.canReadLine() && timer.elapsed()<5000 && socket.bytesAvailable()<=local_session::MaxMessage) {
+    while (!socket.canReadLine() && timer.elapsed()<5000 && socket.bytesAvailable()<local_session::MaxMessage) {
         if (!socket.waitForReadyRead(qMax(1,5000-int(timer.elapsed())))) break;
     }
     const auto line=socket.readLine(local_session::MaxMessage+1);

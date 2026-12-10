@@ -42,8 +42,10 @@ local OS user; they do not isolate mutually untrusted apps under that user.
 ## Version 1 wire contract
 
 One UTF-8 JSON object terminated by LF per connection. A client connects,
-writes one request, reads one response, then closes. Max frame including LF:
-64 KiB. Request IDs are strings, 1–128 characters. Example:
+writes one request, reads through the response LF, then closes the
+connection. The server enforces a deadline even if a client keeps its
+connection open. Max frame including LF: 64 KiB. Request IDs are strings,
+1–128 characters. Example:
 
 ```json
 {"version":1,"id":"example","method":"status","params":{}}
