@@ -484,6 +484,14 @@ cross-platform security qualification remains open. See [local API](local-api.md
   2.16 GiB / 2,321,300,480 bytes, 24,166,465,536 H2D bytes). Verified 48 kHz
   stereo 15.0 s WAV (`2,880,044` bytes), 84 diagnostics events and `library.list`
   hit (`exists=true`).
+- Platform compatibility (`ee845c0`, `1445b45`): added macOS `.app/Contents/Resources`
+  worker/MCP resolution, whitespace trimming and leading `~` expansion in
+  `pythonInterpreter()`, binary UTF-8 LF stdout in `resonance-cli` (for Windows
+  pipes), native macOS `sysctl`/`mach` memory and CPU-brand fallbacks in
+  `system_probe.py`, explicit UTF-8 procfs reads, `detect_accelerators()` in
+  worker `diagnose` output, ROCm logging distinction, honest rejection of
+  unqualified accelerators (`mps`/`xpu`/`rocm`), and Unicode/space-path
+  coverage across native and worker tests.
 - Remaining: durable job state, finer permission scopes, optional subscriptions,
   managed runtime/checkpoint provisioning, broader benchmarks and maintainer
   release sign-off for `v0.1.0`. Inference defaults and resource safeguards are preserved.
