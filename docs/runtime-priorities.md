@@ -362,7 +362,9 @@ CPU inference, manual desktop interaction and audio quality review.
 
 Goal: external applications, scripts, AI agents and MCP hosts can control a
 running YoungLion Resonance Studio session, including while its GUI is open.
-This is a planned feature, not an implemented or qualified interface.
+The initial local session transport, native CLI and restricted generation
+entry point are now implemented as a development preview; physical and
+cross-platform security qualification remains open. See [local API](local-api.md).
 
 ### Architecture and constraints
 
@@ -411,6 +413,21 @@ This is a planned feature, not an implemented or qualified interface.
   official SDK or specification as appropriate and validate with an MCP
   client; do not require HTTP or give agents unrestricted control.
   Reference: https://modelcontextprotocol.io/
+
+### Current increment
+
+- Opt-in `--automation` (read only) / `--automation-generate` (submission)
+  starts a user-local, bounded JSON Lines endpoint inside the GUI process.
+  The native resonance-cli uses the same endpoint, no HTTP or GPU worker.
+- Capabilities, status, model directory discovery, paginated queue and job
+  status; restricted new-music submission uses the existing enqueueSnapshot
+  validation and queue. The GUI draft stays unchanged.
+- Native socket/framing/duplicate-lock tests and workspace authorization /
+  queue snapshot checks are added to CTest. Pending CI/physical verification.
+- Remaining: idempotent submission, result lookup, job cancellation/retry,
+  subscriptions, finer permission scopes, stale endpoint recovery, explicit
+  headless mode, MCP bridge, and physical integration validation.
+  No inference defaults or verified resource guards were changed.
 
 ### Implementation order and release acceptance
 
