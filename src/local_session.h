@@ -109,7 +109,7 @@ private:
     void receive(QLocalSocket *client)
     {
         if (client->property("answered").toBool()) return;
-        if (!client->canReadLine() && client->bytesAvailable()<=MaxMessage) return;
+        if (!client->canReadLine() && client->bytesAvailable()<MaxMessage) return;
         const auto line=client->readLine(MaxMessage+1);
         QJsonObject reply;
         QString id;
