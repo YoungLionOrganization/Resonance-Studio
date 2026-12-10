@@ -61,3 +61,32 @@ def test_rss_attribution_uses_proc_status_without_expensive_probe(tmp_path, monk
         'process_rss_bytes':900*1024,'process_swap_bytes':12*1024,
         'process_rss_anon_bytes':600*1024,'process_rss_file_bytes':250*1024,
         'process_rss_shmem_bytes':50*1024}
+
+
+def test_portable_memory_uses_darwin_fallback_without_psutil(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, 'psutil', None)
+    monkeypatch.setattr(probe.platform, 'system', lambda: 'Darwin')
+    monkeypatch.setattr(probe, 'darwin_memory', lambda: {'MemTotal': 16 * probe.GIB, 'MemAvailable': 6 * probe.GIB})
+    assert probe.portable_memory() == {'MemTotal': 16 * probe.GIB, 'MemAvailable': 6 * probe.GIB}
+
+
+def test_detect_accelerators_without_and_with_torch(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, 'torch', None)
+    caps = probe.detect_accelerators()
+    assert caps['cpu'] is True and caps['cuda'] is False and caps['mps'] is False
+
+    fake_torch = SimpleNamespace(
+        __version__='2.10.0',
+        version=SimpleNamespace(cuda=None, hip='6.3'),
+        cuda=SimpleNamespace(is_available=lambda: True),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+        xpu=SimpleNamespace(is_available=lambda: False),
+    )
+    monkeypatch.setitem(sys.modules, 'torch', fake_torch)
+    rocm_caps = probe.detect_accelerators()
+    assert rocm_caps['rocm'] is True and rocm_caps['cuda'] is False
+    assert rocm_caps['mps'] is True and rocm_caps['xpu'] is False
+    assert rocm_caps['hip_version'] == '6.3'

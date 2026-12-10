@@ -12,7 +12,7 @@ if __package__:
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads
-    from .system_probe import trim_host_allocator
+    from .system_probe import trim_host_allocator, detect_accelerators
     from .streaming import install_streaming, StreamingUnsupported
     from .cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from .stage_metrics import StageTrace
@@ -23,7 +23,7 @@ else:
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads
-    from system_probe import trim_host_allocator
+    from system_probe import trim_host_allocator, detect_accelerators
     from streaming import install_streaming, StreamingUnsupported
     from cuda_audit import CudaExecutionAudit, VaeCudaAudit
     from stage_metrics import StageTrace
@@ -170,6 +170,8 @@ class Runtime:
 
     def hardware(self, settings):
         device = settings['device']
+        if device in ('mps', 'xpu', 'rocm') or device.startswith(('mps:', 'xpu:')):
+            raise RuntimeError(f'{device} accelerator is not yet qualified for ACE-Step inference in Resonance Studio; select cuda or cpu')
         if device == 'auto' or device.startswith('cuda'):
             import torch
             if torch.cuda.is_available():
@@ -178,7 +180,9 @@ class Runtime:
                 self.probe_cuda(settings)
                 free, total = torch.cuda.mem_get_info(settings['device'])
                 reserved = max(0, torch.cuda.memory_reserved(settings['device'])-torch.cuda.memory_allocated(settings['device']))
-                self.warn(f"GPU: {torch.cuda.get_device_name(settings['device'])} | free {free/1024**3:.2f}/{total/1024**3:.2f} GiB | torch {torch.__version__}, CUDA {torch.version.cuda}")
+                hip = getattr(getattr(torch, 'version', None), 'hip', None)
+                runtime_tag = f"ROCm {hip}" if hip else f"CUDA {torch.version.cuda}"
+                self.warn(f"GPU: {torch.cuda.get_device_name(settings['device'])} | free {free/1024**3:.2f}/{total/1024**3:.2f} GiB | torch {torch.__version__}, {runtime_tag}")
                 return min(free + reserved, total)/1024**3, total/1024**3
             if device.startswith('cuda'):
                 raise RuntimeError('CUDA is unavailable; check the ACE Python environment. No CPU fallback.')
@@ -352,7 +356,7 @@ class Runtime:
         self.warn(f"Workload: {work['model']} ({work['dit_gib']} GiB) | LM {work['lm']} ({work['lm_gib']} GiB) | estimated host RAM {estimate:.1f} GiB")
         if op == 'diagnose':
             return dict(device=settings['device'], free_gib=round(free, 2), total_gib=round(total, 2),
-                        kernel_verified=settings['device'].startswith('cuda'), memory=memory, workload=work, profile=initial, estimated_ram_gib=round(estimate, 2),
+                        kernel_verified=settings['device'].startswith('cuda'), memory=memory, accelerators=detect_accelerators(), workload=work, profile=initial, estimated_ram_gib=round(estimate, 2),
                         placement_candidates=candidates, admission_ram_gib=round(desktop_admission(work, initial),3) if initial.get('desktop_policy') else round(estimate,3))
         cuda = settings['device'].startswith('cuda')
         if settings.get('verify_cuda') and not cuda:

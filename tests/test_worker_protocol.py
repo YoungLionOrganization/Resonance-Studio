@@ -198,3 +198,63 @@ def test_adaptive_cpu_auto_device_with_admission(fake_engine, monkeypatch):
     settings["allow_cpu_fallback"]=False
     with pytest.raises(RuntimeError,match="CUDA unavailable"):
         runtime.handle(dict(op="generate",engine=settings,params=raw))
+
+
+def test_diagnose_reports_accelerators_and_rejects_unqualified_devices(fake_engine):
+    runtime = worker.Runtime(lambda *args, **kwargs: None)
+    diag = runtime.handle(dict(op="diagnose", engine=fake_engine, params={}))
+    assert diag["accelerators"]["cpu"] is True
+    for bad in ("mps", "xpu", "rocm"):
+        bad_engine = dict(fake_engine, device=bad)
+        with pytest.raises(RuntimeError, match="not yet qualified"):
+            runtime.handle(dict(op="diagnose", engine=bad_engine, params={}))
+
+
+def test_worker_handles_unicode_and_spaces_in_paths(tmp_path):
+    base = tmp_path / "Müzik Şarkı ə"
+    repo = base / "ACE Repo"
+    pkg = repo / "acestep"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "handler.py").write_text(
+        "class AceStepHandler:\n"
+        "    def initialize_service(self, project_root, config_path, device, **kwargs):\n"
+        "        return 'ok', True\n",
+        encoding="utf-8",
+    )
+    (pkg / "llm_inference.py").write_text(
+        "class LLMHandler:\n"
+        "    def initialize(self, checkpoint_dir, lm_model_path, backend, **kwargs):\n"
+        "        return 'ok', True\n",
+        encoding="utf-8",
+    )
+    (pkg / "inference.py").write_text(
+        "from pathlib import Path\n"
+        "from types import SimpleNamespace as N\n"
+        "class GenerationParams:\n"
+        "    def __init__(self, **kwargs): self.__dict__.update(kwargs)\n"
+        "class GenerationConfig(GenerationParams): pass\n"
+        "def create_sample(**kwargs): return N(success=True)\n"
+        "def format_sample(**kwargs): return N(success=True)\n"
+        "def generate_music(dit_handler, llm_handler, params, config, save_dir, progress=None):\n"
+        "    path = Path(save_dir) / 'şarkı.wav'\n"
+        "    path.write_bytes(b'RIFFfake')\n"
+        "    return N(success=True, audios=[dict(path=str(path), params=dict(seed=1), sample_rate=48000)])\n",
+        encoding="utf-8",
+    )
+    (repo / "checkpoints" / "acestep-v15-turbo").mkdir(parents=True)
+    engine = dict(
+        repo=str(repo), config="acestep-v15-turbo", lm="acestep-5Hz-lm-0.6B",
+        device="cpu", backend="pt", init_llm=False, offload=False, offload_dit=False,
+        flash=False, quantization="off", memory_mode="auto", oom_retry=False,
+    )
+    raw = payload(dict(use_random_seed=False, seed=1, thinking=False,
+                       use_cot_metas=False, use_cot_caption=False, use_cot_language=False),
+                  "Şarkı ərzində", "", True)
+    req = dict(op="generate", id="yol-1", engine=engine, params=raw, project={}, output=str(base / "Çıktı Qovluğu"))
+    run = run_worker(engine, [req, dict(op="shutdown")])
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    errors = [e for e in events if e["event"] == "error"]
+    assert not errors, errors
+    result = next(e["data"] for e in events if e["event"] == "result")
+    assert Path(result[0]["path"]).is_file()

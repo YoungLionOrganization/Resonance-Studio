@@ -16,7 +16,7 @@ GIB = 1024**3
 def proc_bytes(path, keys):
     values = {}
     try:
-        for line in Path(path).read_text().splitlines():
+        for line in Path(path).read_text(encoding='utf-8', errors='replace').splitlines():
             key, _, value = line.partition(':')
             if key in keys:
                 fields = value.split()
@@ -61,6 +61,56 @@ def portable_memory():
                 values.update(MemTotal=state.total_phys, MemAvailable=state.avail_phys)
         except (AttributeError, OSError):
             pass
+    if 'MemAvailable' not in values and platform.system() == 'Darwin':
+        values.update(darwin_memory())
+    return values
+
+
+def darwin_cpu_name():
+    try:
+        import ctypes
+        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+        buf = ctypes.create_string_buffer(128)
+        size = ctypes.c_size_t(ctypes.sizeof(buf))
+        if lib.sysctlbyname(b'machdep.cpu.brand_string', buf, ctypes.byref(size), None, 0) == 0:
+            name = buf.value.decode('utf-8', 'replace').strip()
+            if name:
+                return name
+    except (OSError, AttributeError, ValueError, TypeError):
+        pass
+    return None
+
+
+def darwin_memory():
+    values = {}
+    try:
+        import ctypes
+        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+        total = ctypes.c_uint64(0)
+        size = ctypes.c_size_t(ctypes.sizeof(total))
+        if lib.sysctlbyname(b'hw.memsize', ctypes.byref(total), ctypes.byref(size), None, 0) == 0 and total.value > 0:
+            values['MemTotal'] = int(total.value)
+        host = lib.mach_host_self()
+        try:
+            page_size = ctypes.c_size_t(0)
+            vm_buf = (ctypes.c_uint32 * 38)()
+            count = ctypes.c_uint32(38)
+            HOST_VM_INFO64 = 4
+            if lib.host_page_size(host, ctypes.byref(page_size)) == 0 and lib.host_statistics64(
+                host, HOST_VM_INFO64, ctypes.byref(vm_buf), ctypes.byref(count)
+            ) == 0:
+                available = (int(vm_buf[0]) + int(vm_buf[2])) * int(page_size.value)
+                if 'MemTotal' in values:
+                    available = min(available, values['MemTotal'])
+                values['MemAvailable'] = available
+        finally:
+            try:
+                task = ctypes.c_uint32.in_dll(lib, 'mach_task_self_').value
+                lib.mach_port_deallocate(task, host)
+            except (ValueError, AttributeError, OSError):
+                pass
+    except (OSError, AttributeError, ValueError, TypeError):
+        pass
     return values
 
 
@@ -75,13 +125,16 @@ def system_memory(path='/proc/meminfo', *, include_cpu=True):
     values = memory_bytes(path)
     cpu = platform.processor() or platform.machine()
     if include_cpu:
-        try:
-            for line in Path('/proc/cpuinfo').read_text().splitlines():
-                if line.startswith('model name'):
-                    cpu = line.split(':', 1)[1].strip()
-                    break
-        except OSError:
-            pass
+        if platform.system() == 'Darwin':
+            cpu = darwin_cpu_name() or cpu
+        else:
+            try:
+                for line in Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace').splitlines():
+                    if line.startswith('model name'):
+                        cpu = line.split(':', 1)[1].strip()
+                        break
+            except OSError:
+                pass
     def gib(key):
         return round(values[key]/GIB, 3) if key in values else None
     return dict(cpu=cpu, ram_total=gib('MemTotal'), ram_free=gib('MemAvailable'),
@@ -127,7 +180,7 @@ def integer_counters(path, keys):
     """Read procfs counters without interpreting missing data as zero."""
     result = {}
     try:
-        for line in Path(path).read_text().splitlines():
+        for line in Path(path).read_text(encoding='utf-8', errors='replace').splitlines():
             fields = line.replace(':', ' ', 1).split()
             if len(fields) == 2 and fields[0] in keys:
                 try:
@@ -209,3 +262,44 @@ def trim_host_allocator(*, collect=True):
             trim(0)
     except (OSError, AttributeError, TypeError):
         pass
+
+
+def detect_accelerators():
+    """Report actually available PyTorch accelerator backends without raising."""
+    caps = {
+        'cpu': True,
+        'cuda': False,
+        'rocm': False,
+        'mps': False,
+        'xpu': False,
+        'torch_version': None,
+        'cuda_version': None,
+        'hip_version': None,
+    }
+    try:
+        import torch
+    except Exception:
+        return caps
+    caps['torch_version'] = getattr(torch, '__version__', None)
+    version = getattr(torch, 'version', None)
+    cuda_ver = getattr(version, 'cuda', None)
+    hip_ver = getattr(version, 'hip', None)
+    caps['cuda_version'] = cuda_ver
+    caps['hip_version'] = hip_ver
+    try:
+        cuda_avail = bool(torch.cuda.is_available())
+    except Exception:
+        cuda_avail = False
+    caps['rocm'] = cuda_avail and bool(hip_ver)
+    caps['cuda'] = cuda_avail and not bool(hip_ver)
+    try:
+        mps_backend = getattr(getattr(torch, 'backends', None), 'mps', None)
+        caps['mps'] = bool(mps_backend is not None and mps_backend.is_available())
+    except Exception:
+        pass
+    try:
+        xpu = getattr(torch, 'xpu', None)
+        caps['xpu'] = bool(xpu is not None and xpu.is_available())
+    except Exception:
+        pass
+    return caps
