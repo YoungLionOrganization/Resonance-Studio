@@ -1,5 +1,6 @@
 #include "../src/workspace.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -61,6 +62,7 @@ bool Workspace::prepareCliSmoke(const QString &directory)
 
 bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults)
 {
+    if (QCoreApplication::arguments().contains("--headless")) CHECK(!isVisible());
     paused=true;
     auto draft=project();
     draft.insert("caption","Keep the Studio draft");

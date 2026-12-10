@@ -43,7 +43,9 @@ if(BUILD_TESTING)
     --cli-smoke-test $<TARGET_FILE:resonance-cli>)
   add_test(NAME cli_control COMMAND resonance-studio --smoke-test --automation-generate
     --automation-control --automation-results --cli-smoke-test $<TARGET_FILE:resonance-cli>)
-  set_tests_properties(cli_read_only cli_generation cli_control PROPERTIES
+  add_test(NAME cli_headless COMMAND resonance-studio --smoke-test --headless --automation
+    --cli-smoke-test $<TARGET_FILE:resonance-cli>)
+  set_tests_properties(cli_read_only cli_generation cli_control cli_headless PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45
     PASS_REGULAR_EXPRESSION "CLI session smoke passed")
 endif()

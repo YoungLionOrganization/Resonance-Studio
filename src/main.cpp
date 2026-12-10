@@ -15,10 +15,15 @@ int main(int argc, char **argv)
     app.setStyle("Fusion");
     const auto arguments=app.arguments();
     const bool smoke=arguments.contains("--smoke-test");
+    const bool headless=arguments.contains("--headless");
     const bool allowGenerate=arguments.contains("--automation-generate");
     const bool allowControl=arguments.contains("--automation-control");
     const bool allowResults=arguments.contains("--automation-results");
     const bool automation=allowGenerate || allowControl || allowResults || arguments.contains("--automation");
+    if (headless && !automation) {
+        qCritical("Headless mode requires an --automation flag");
+        return 2;
+    }
     QString smokeCli;
 #ifdef RESONANCE_CLI_SMOKE
     const auto cliArgument=arguments.indexOf("--cli-smoke-test");
@@ -49,7 +54,8 @@ int main(int argc, char **argv)
             const auto failure=session.start(where);
             if (!failure.isEmpty()) { qCritical("Local automation: %s",qPrintable(failure)); return 2; }
         }
-        window.show();
+        if (headless) app.setQuitOnLastWindowClosed(false);
+        else window.show();
         if (smoke) QTimer::singleShot(0,&app,[&]{
 #ifdef RESONANCE_CLI_SMOKE
             if (!smokeCli.isEmpty()) {
