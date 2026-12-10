@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "local_session.h"
 #include <QApplication>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -19,6 +20,15 @@ int main(int argc, char **argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, isolated.path());
     }
     Workspace window;
+    const bool allowGenerate=app.arguments().contains("--automation-generate");
+    const bool automation=allowGenerate || app.arguments().contains("--automation");
+    local_session::Server session([&window,allowGenerate](const QString &method,const QJsonObject &params) {
+        return window.sessionCommand(method,params,allowGenerate);
+    });
+    if (automation && !smoke) {
+        const auto failure=session.start(local_session::address());
+        if (!failure.isEmpty()) { qCritical("Local automation: %s",qPrintable(failure)); return 2; }
+    }
     window.show();
     if (smoke) QTimer::singleShot(0, &app, [&] { app.exit(window.smokeTest() ? 0 : 1); });
     return app.exec();
