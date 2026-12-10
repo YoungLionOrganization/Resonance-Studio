@@ -85,6 +85,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(capabilities.value("methods").toArray().contains("job.cancel")==allowControl);
     CHECK(capabilities.value("methods").toArray().contains("job.result")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("job.diagnostics")==allowResults);
+    CHECK(capabilities.value("methods").toArray().contains("library.list")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("queue.pause")==allowControl);
     CHECK(capabilities.value("methods").toArray().contains("queue.resume")==(allowControl && allowGenerate));
     CHECK(capabilities.value("methods").toArray().contains("hardware.status"));
@@ -116,6 +117,12 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(call({"models","info","missing"},4).value("code")=="invalid_model");
     CHECK(call({"models","info","../escape"},4).value("code")=="invalid_params");
     CHECK(call({"queue","list"}).value("total")==0);
+    if (!allowResults) {
+        CHECK(call({"library","list"},4).value("code")=="permission_denied");
+    } else {
+        const auto emptyLib=call({"library","list"});
+        CHECK(emptyLib.value("total")==0 && emptyLib.value("items").toArray().isEmpty());
+    }
     CHECK(call({"job","status","missing"},4).value("code")=="job_not_found");
 
     const QString request=R"({"prompt":"CLI smoke","duration":15,"seed":42,"idempotency_key":"smoke-key"})";
@@ -192,6 +199,21 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             CHECK(diagnostics.open(QIODevice::ReadOnly));
             CHECK(QJsonDocument::fromJson(diagnostics.readAll()).object().value("job_id")==retry);
             CHECK(call({"job","cancel",retry},4).value("code")=="invalid_job_state");
+            if (allowResults) {
+                const auto lib=call({"library","list"});
+                const auto libItems=lib.value("items").toArray();
+                CHECK(lib.value("total")==1 && libItems.size()==1);
+                CHECK(libItems.at(0).toObject().value("exists")==true);
+                CHECK(libItems.at(0).toObject().value("path")==QFileInfo(audio).canonicalFilePath());
+                CHECK(libItems.at(0).toObject().value("format")=="WAV");
+                CHECK(!libItems.at(0).toObject().contains("engine") && !libItems.at(0).toObject().contains("project"));
+                const auto filtered=call({"call","library.list",R"({"query":"fixture","limit":10,"offset":0})"});
+                CHECK(filtered.value("total")==1 && filtered.value("next_offset").isNull());
+                CHECK(call({"call","library.list",R"({"query":"nomatch"})"}).value("total")==0);
+                CHECK(call({"call","library.list",R"({"limit":0})"},4).value("code")=="invalid_params");
+                CHECK(call({"call","library.list",R"({"offset":2})"},4).value("code")=="invalid_params");
+                CHECK(call({"call","library.list",R"({"extra":1})"},4).value("code")=="invalid_params");
+            }
         }
     } else {
         CHECK(generate.value("code")=="permission_denied");

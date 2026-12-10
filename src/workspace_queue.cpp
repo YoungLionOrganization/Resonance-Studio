@@ -8,6 +8,7 @@
 #include <QStandardPaths>
 #include "runtime_paths.h"
 #include "model_catalog.h"
+#include "audio_library.h"
 #include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QUuid>
@@ -205,7 +206,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         if (allowGenerate) methods.append("generate");
         if (allowControl) { methods.append("job.cancel"); methods.append("queue.pause"); }
         if (allowControl && allowGenerate) { methods.append("job.retry"); methods.append("queue.resume"); }
-        if (allowResults) { methods.append("job.result"); methods.append("job.diagnostics"); }
+        if (allowResults) { methods.append("job.result"); methods.append("job.diagnostics"); methods.append("library.list"); }
         return result({{"protocol",local_session::Version},{"methods",methods},
                        {"generation_enabled",allowGenerate},{"control_enabled",allowControl},
                        {"results_enabled",allowResults},{"transport","local-json-lines"}});
@@ -287,6 +288,55 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         const int start=int(offset),end=start+qMin(100,total-start);
         for (int row=start;row<end;++row) items.append(jobInfo(jobOrder.at(row)));
         return result({{"jobs",items},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
+    }
+    if (method=="library.list") {
+        if (!allowResults)
+            return error("permission_denied","Start with --automation-results to allow library queries");
+        const QStringList allowed{"offset","limit","query"};
+        for (auto it=params.begin();it!=params.end();++it)
+            if (!allowed.contains(it.key())) return error("invalid_params","Unsupported parameter: "+it.key());
+        const auto queryVal=params.value("query");
+        if (!queryVal.isUndefined() && (!queryVal.isString() || queryVal.toString().size()>128))
+            return error("invalid_params","query must be a string of at most 128 characters");
+        const auto limitVal=params.value("limit");
+        const double limitD=limitVal.toDouble(50);
+        if (!limitVal.isUndefined() && (!limitVal.isDouble() || limitD<1 || limitD>100 || std::floor(limitD)!=limitD))
+            return error("invalid_params","limit must be an integer from 1 to 100");
+        const auto offsetVal=params.value("offset");
+        const double offsetD=offsetVal.toDouble(0);
+        if (!offsetVal.isUndefined() && (!offsetVal.isDouble() || offsetD<0 || std::floor(offsetD)!=offsetD))
+            return error("invalid_params","offset must be a non-negative integer");
+        const auto query=queryVal.toString().trimmed();
+        const auto &records=audioLibrary ? audioLibrary->records() : QJsonArray{};
+        QJsonArray matched;
+        for (const auto &entry : records) {
+            const auto record=entry.toObject();
+            const auto rawPath=record.value("path").toString();
+            const QFileInfo info(rawPath);
+            auto title=record.value("title").toString();
+            if (title.isEmpty()) title=info.baseName();
+            if (!query.isEmpty() && !title.contains(query,Qt::CaseInsensitive) &&
+                !info.fileName().contains(query,Qt::CaseInsensitive))
+                continue;
+            const bool exists=info.isFile();
+            const auto canonical=exists ? info.canonicalFilePath() : QString{};
+            QJsonObject item{{"title",title},{"format",info.suffix().toUpper()},
+                             {"date",record.value("date").toString()},
+                             {"exists",exists && !canonical.isEmpty()},
+                             {"path",(exists && !canonical.isEmpty())?QJsonValue(canonical):QJsonValue(QJsonValue::Null)}};
+            const auto metas=record.value("meta").toObject().value("metas").toObject();
+            for (const auto *key : {"bpm","seed","duration"}) {
+                const auto val=metas.value(key);
+                if (!val.isUndefined() && !val.isNull()) item.insert(key,val);
+            }
+            matched.append(item);
+        }
+        const int total=int(matched.size());
+        if (offsetD>total) return error("invalid_params","offset exceeds matched library entries");
+        const int start=int(offsetD),end=start+qMin(int(limitD),total-start);
+        QJsonArray page;
+        for (int i=start;i<end;++i) page.append(matched.at(i));
+        return result({{"items",page},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
     }
     if (method=="job.status" || method=="job.result" || method=="job.diagnostics" || method=="job.cancel" || method=="job.retry") {
         if ((method=="job.cancel" || method=="job.retry") && !allowControl)
