@@ -1,0 +1,110 @@
+# Local session API (development preview)
+
+The opt-in native local transport connects other programs to the existing
+YoungLion Resonance Studio GUI. It does not launch a model, start HTTP, or
+open a network port. The GUI and automation share the same queue and
+production worker. Closing the GUI ends this session.
+
+## Start and use
+
+From a normal build directory:
+
+```sh
+./build/resonance-studio --automation
+./build/resonance-cli status
+./build/resonance-cli capabilities
+./build/resonance-cli models list
+./build/resonance-cli queue list
+```
+
+To allow generation, restart the GUI explicitly with:
+
+```sh
+./build/resonance-studio --automation-generate
+```
+
+From a second terminal while the GUI is running:
+
+```sh
+./build/resonance-cli generate '{"prompt":"Cinematic synthwave","duration":15,"instrumental":true,"model":"acestep-v15-turbo","seed":42}'
+./build/resonance-cli job status JOB_ID
+./build/resonance-cli call queue.list '{"offset":0}'
+```
+
+CLI returns JSON to stdout; exit 0 means the method succeeded, not that an
+accepted job completed. Exit 2 indicates invalid CLI input, 3 connection or
+response error, 4 API error. No automatic retry of generation: a connection
+failure may occur after acceptance. Query the queue before resubmitting.
+No session starts automatically. Read-only automation cannot submit jobs.
+Both modes grant their respective access to processes running as the same
+local OS user; they do not isolate mutually untrusted apps under that user.
+
+## Version 1 wire contract
+
+One UTF-8 JSON object terminated by LF per connection. A client connects,
+writes one request, reads one response, then closes. Max frame including LF:
+64 KiB. Request IDs are strings, 1–128 characters. Example:
+
+```json
+{"version":1,"id":"example","method":"status","params":{}}
+```
+
+Example response:
+
+```json
+{"version":1,"id":"example","result":{"paused":false,"pending":0,"active_job_id":"","worker_running":false}}
+```
+
+Errors contain an error object with code and message instead of result.
+Common errors: invalid_request, unsupported_version, message_too_large,
+response_too_large, invalid_params, permission_denied, unknown_method,
+queue_full, invalid_model, generation_rejected, job_not_found, session_closing.
+The request ID is correlation only, not an idempotency key. The server
+limits simultaneous connections and disconnects idle clients.
+
+| Method | Parameters / result |
+| --- | --- |
+| capabilities | Available methods, protocol, generation permission |
+| status | Queue counts, active job ID, paused/worker state |
+| models.list | Known DiT directories and model defaults; not checkpoint integrity proof |
+| queue.list | Optional integer offset; up to 100 session rows, total, next_offset |
+| job.status | job_id; state, model and progress when active |
+| generate | prompt, integer duration 10–600, optional model/title/lyrics/instrumental/seed; accepted and job_id |
+
+Generation supports new music only. Defaults are model-specific steps/CFG/
+shift and the configured engine profile, batch 1, WAV, no LM thinking, and
+instrumental unless specified. The GUI draft is not modified. Source paths,
+output overrides, shell commands and engine overrides are not accepted.
+The existing worker checks model availability and memory admission. Jobs
+can still be rejected or fail after acceptance. Results appear in the GUI
+Library. Stable result-file lookup, idempotency, cancellation/retry, events,
+headless and MCP are later milestones.
+
+## Endpoint
+
+Qt local socket; Unix-domain socket on Linux/macOS and local named pipe on
+Windows. On Unix the endpoint is `younglion-resonance-<uid>/session.sock`
+under Qt's temp directory. The parent must be owned by the current UID and
+deny group/other access. On Windows the pipe name is
+`younglion-resonance-<first 32 hex chars of SHA-256 of AppLocalDataLocation>`.
+Use the same OS user and environment as the GUI. Qt UserAccessOption plus
+an exclusive session lock protect the listener. No automatic removal of
+stale socket paths is implemented yet; startup reports the error.
+
+The native CLI can be used as a language-neutral subprocess adapter before
+native language bindings exist. Example Python:
+
+```python
+import json
+import subprocess
+
+reply = subprocess.run(
+    ["resonance-cli", "status"],
+    check=True, capture_output=True, text=True,
+)
+print(json.loads(reply.stdout)["result"])
+```
+
+Native transport tests use real local sockets; workspace tests exercise
+shared queue acceptance without model execution. Cross-platform physical
+GUI/CLI inference and security qualification remain release blockers.
