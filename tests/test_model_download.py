@@ -241,3 +241,41 @@ def test_corrupt_migration_journal_preserves_backup(tmp_path):
     with pytest.raises(ValueError):
         md._recover_source_migration(target)
     assert journal.exists() and (backup / "old").read_text() == "keep"
+
+
+def test_corrupt_stage_is_redownloaded(tmp_path):
+    model = "acestep-v15-turbo"
+    api, snapshot = hub_fixture(model)
+    stage = tmp_path / ".resonance-downloads" / (model + "-" + "a"*40) / model
+    stage.mkdir(parents=True)
+    bad = stage / "model.safetensors"
+    bad.write_bytes(b"wrong!!")
+    def resumed(**kwargs):
+        assert not bad.exists()
+        return snapshot(**kwargs)
+    target = download(tmp_path, model, api, resumed, progress_interval=0)
+    assert (target / "model.safetensors").read_bytes() == b"weights"
+
+
+def test_git_blob_verification(tmp_path):
+    data = b"{}"
+    path = tmp_path / "config.json"
+    path.write_bytes(data)
+    blob = hashlib.sha1(b"blob 2" + bytes([0]) + data).hexdigest()
+    md.verify_downloaded_file(path, N(rfilename="config.json", size=2, lfs=None, blob_id=blob))
+    path.write_bytes(b"[]")
+    with pytest.raises(RuntimeError, match="Git blob checksum mismatch"):
+        md.verify_downloaded_file(path, N(rfilename="config.json", size=2, lfs=None, blob_id=blob))
+
+
+def test_staged_parent_symlink_rejected(tmp_path):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (stage / "model").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlink unavailable")
+    with pytest.raises(RuntimeError, match="Unsafe staged path"):
+        md.safe_staged_path(stage, "model/config.json")

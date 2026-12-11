@@ -38,6 +38,8 @@ def source(model):
 @contextmanager
 def lock_file(path):
     # OS releases the lock on cancellation/crash. Keep the lock file itself.
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise RuntimeError("Unsafe lock file")
     with path.open("a+b") as file:
         file.seek(0, 2)
         if file.tell() == 0:
@@ -162,6 +164,41 @@ def download_with_retry(snapshot_download, *, retries=3, sleep=time.sleep, log=p
     raise last_exc
 
 
+def safe_staged_path(stage, name):
+    path = stage / name
+    # Reject symlinks in every existing component before the Hub writes.
+    current = stage
+    for part in PurePosixPath(name).parts:
+        current = current / part
+        if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
+            raise RuntimeError("Unsafe staged path: " + name)
+    if not path.resolve().is_relative_to(stage.resolve()):
+        raise RuntimeError("Unsafe staged path: " + name)
+    return path
+
+
+def verify_downloaded_file(path, entry):
+    if not path.is_file():
+        raise RuntimeError("Missing or unsafe downloaded file: " + entry.rfilename)
+    if path.stat().st_size != entry.size:
+        raise RuntimeError("File size mismatch: " + entry.rfilename)
+    lfs = getattr(entry, "lfs", None)
+    expected = (lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None))
+    if expected:
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", expected) or sha256(path) != expected.lower():
+            raise RuntimeError("SHA-256 mismatch: " + entry.rfilename)
+    else:
+        blob = getattr(entry, "blob_id", None)
+        if isinstance(blob, str) and re.fullmatch(r"[0-9a-fA-F]{40}", blob):
+            digest = hashlib.sha1(usedforsecurity=False)
+            digest.update(f"blob {entry.size}\\0".encode("ascii").replace(b"\\0", b"\0"))
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+                    digest.update(block)
+            if digest.hexdigest() != blob.lower():
+                raise RuntimeError("Git blob checksum mismatch: " + entry.rfilename)
+
+
 def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep=time.sleep, progress_interval=0.5):
     repo, prefix = source(model)
     root.mkdir(parents=True, exist_ok=True)
@@ -180,13 +217,18 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
         if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
             raise RuntimeError("Hub did not provide a commit revision")
         entries = []
+        seen = set()
         for entry in info.siblings or []:
             name = entry.rfilename
             if not name.startswith(prefix) or name.endswith("/"):
                 continue
             path = PurePosixPath(name)
-            if path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
-                raise RuntimeError("Unsafe remote path")
+            if (path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name
+                    or path.as_posix() != name or any(c in name for c in "*?[]")
+                    or name.casefold() in seen or any(part.startswith(".resonance-") for part in path.parts)
+                    or ".cache" in path.parts):
+                raise RuntimeError("Unsafe or duplicate remote path")
+            seen.add(name.casefold())
             if entry.size is None or entry.size < 0:
                 raise RuntimeError("Missing remote file size: " + name)
             entries.append(entry)
@@ -197,7 +239,20 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
         if stage.is_symlink():
             raise RuntimeError("Unsafe staging directory")
         total_bytes = sum(e.size for e in entries)
-        needed = sum(e.size for e in entries if not (stage / e.rfilename).is_file())
+        needed = 0
+        for entry in entries:
+            path = safe_staged_path(stage, entry.rfilename)
+            if path.exists():
+                if not path.is_file():
+                    raise RuntimeError("Unexpected staged directory: " + entry.rfilename)
+                try:
+                    verify_downloaded_file(path, entry)
+                except RuntimeError:
+                    # Only discard a corrupt unpublished file from this revision;
+                    # Hub will re-download it on the next attempt.
+                    path.unlink()
+            if not path.exists():
+                needed += entry.size
         if shutil.disk_usage(stage).free < needed:
             raise RuntimeError(f"Insufficient disk space: at least {needed} bytes required")
         log(f"{model}: {repo}@{revision}, {total_bytes} bytes")
@@ -230,14 +285,13 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
             if reporter is not None:
                 reporter.join(timeout=2)
         for entry in entries:
-            path = stage / entry.rfilename
-            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(stage.resolve()):
-                raise RuntimeError("Missing or unsafe downloaded file: " + entry.rfilename)
-            if path.stat().st_size != entry.size:
-                raise RuntimeError("File size mismatch: " + entry.rfilename)
-            expected = getattr(entry.lfs, "sha256", None) if entry.lfs else None
-            if expected and sha256(path) != expected:
-                raise RuntimeError("SHA-256 mismatch: " + entry.rfilename)
+            path = safe_staged_path(stage, entry.rfilename)
+            try:
+                verify_downloaded_file(path, entry)
+            except RuntimeError:
+                if path.is_file():
+                    path.unlink()
+                raise
         _emit_progress(log, model, total_bytes, total_bytes, started, initial_bytes)
         folder = stage / model if prefix else stage
         if not (folder / "config.json").is_file():

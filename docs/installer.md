@@ -190,3 +190,5 @@ checkpoints directory, outside the default installation prefix.
 ### Python-free bootstrap
 
 Thin installers now build with a small native uv executable extracted from a SHA-256-pinned official wheel (see `packaging/uv-bootstrap.lock`), not Python or PyTorch. Runtime Setup can install Python into app-local `runtime/interpreters` with explicit consent even if neither Python nor uv is installed. No PATH changes; uv cache is app-local. The pinned uv version and supported Python build catalog require periodic security review. The new installer size and clean-device flow still need native qualification.
+
+Model resume now validates existing staged files before reuse, discards corrupt unpublished files, verifies available Git blob IDs in addition to LFS SHA-256, and rejects duplicate or unsafe staging paths. This is not a code-authenticity guarantee: some official ACE checkpoint repositories contain Python implementation files required by upstream loaders. Review the pinned model revision and upstream trust-remote-code behavior before claiming production qualification.

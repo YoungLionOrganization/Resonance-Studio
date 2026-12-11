@@ -640,8 +640,9 @@ void Workspace::showModelManager()
             return;
         }
         const auto python=pythonInterpreter(engine.value("env").toString());
-        const auto script=QDir(QFileInfo(workerScript(QCoreApplication::applicationDirPath(),
-            qEnvironmentVariable("RESONANCE_WORKER_DIR"))).absolutePath()).filePath("model_download.py");
+        const auto workerPath=workerScript(QCoreApplication::applicationDirPath(),
+            qEnvironmentVariable("RESONANCE_WORKER_DIR"));
+        const auto script=workerPath.isEmpty()?QString{}:QDir(QFileInfo(workerPath).absolutePath()).filePath("model_download.py");
         if (python.isEmpty() || !QFileInfo(script).isFile()) {
             QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Backend or Python environment not found."));
             return;
