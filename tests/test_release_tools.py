@@ -1,6 +1,6 @@
 import hashlib
 import json
-from pathlib import Path
+import zipfile
 import pytest
 
 from releases import release as rel
@@ -55,25 +55,40 @@ def test_publish_mode_blocked_when_publishers_empty(tmp_path):
         rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="Cavanshirpro")
 
 
-def full_candidate(tmp_path):
+def full_candidate(tmp_path, monkeypatch):
     meta, _, allowed = rel.load_metadata()
     incoming = tmp_path / "incoming"
     incoming.mkdir()
     from scripts import build_installer as bi
     for name in allowed:
         asset = incoming / name
-        asset.write_bytes(name.encode())
+        if name.endswith("-source.zip"):
+            prefix = f"{meta['name']}-{meta['tag']}/"
+            with zipfile.ZipFile(asset, "w") as archive:
+                archive.comment = b"b" * 64
+                archive.writestr(prefix + "CMakeLists.txt", "project(YoungLionResonanceStudio VERSION 0.1.0 LANGUAGES CXX)")
+                archive.writestr(prefix + "releases/" + meta["notes"], "Release notes")
+        else:
+            asset.write_bytes(name.encode())
         if name.endswith((".run", ".exe", ".dmg")):
-            bi.write_installer_metadata(asset, version=meta["version"], commit="b"*64,
-                ace_revision="f36ff660abc7b03aba2d88524f42638e2826793b", flavor="setup",
-                backend_mode="compiled", compiled_info={"abi": "cp310-abi3"})
+            platform, arch = {
+                ".run": ("linux", "x86_64"),
+                ".exe": ("win32", "AMD64"),
+                ".dmg": ("darwin", "arm64"),
+            }[asset.suffix]
+            with monkeypatch.context() as patches:
+                patches.setattr(bi.sys, "platform", platform)
+                patches.setattr(bi.platform, "machine", lambda: arch)
+                bi.write_installer_metadata(asset, version=meta["version"], commit="b"*64,
+                    ace_revision="f36ff660abc7b03aba2d88524f42638e2826793b", flavor="setup",
+                    backend_mode="compiled", compiled_info={"abi": "cp310-abi3", "compiler": "Cython", "version": "3.2.4"})
     out = tmp_path / "candidate"
     rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
     return meta, allowed, out
 
 
 def test_complete_candidate_and_unsigned_publish_rejection(tmp_path, monkeypatch):
-    meta, allowed, out = full_candidate(tmp_path)
+    meta, allowed, out = full_candidate(tmp_path, monkeypatch)
     rel.preflight(out, meta=meta, allowed=allowed, mode="validate", expected_commit="b"*64, require_all=True)
     meta["publishers"] = ["reviewer"]
     monkeypatch.setattr(rel, "TRUSTED_KEYRING", tmp_path / "absent.gpg")
@@ -83,12 +98,13 @@ def test_complete_candidate_and_unsigned_publish_rejection(tmp_path, monkeypatch
         rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="reviewer", expected_commit="b"*64)
 
 
-def test_incomplete_candidate_and_duplicate_entries_rejected(tmp_path):
-    meta, allowed, out = full_candidate(tmp_path)
+def test_incomplete_candidate_and_duplicate_entries_rejected(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path, monkeypatch)
     path = out / rel.MANIFEST
     manifest = json.loads(path.read_text())
     removed = manifest["assets"].pop()
     path.write_text(json.dumps(manifest))
+    (out / removed["name"]).unlink()
     checksums = out / rel.CHECKSUMS
     checksums.write_text("\n".join(line for line in checksums.read_text().splitlines() if not line.endswith("  "+removed["name"])))
     with pytest.raises(ValueError, match="Missing required release assets"):
@@ -99,8 +115,8 @@ def test_incomplete_candidate_and_duplicate_entries_rejected(tmp_path):
         rel.preflight(out, meta=meta, allowed=allowed, mode="validate")
 
 
-def test_sbom_tampering_and_wrong_commit_rejected(tmp_path):
-    meta, allowed, out = full_candidate(tmp_path)
+def test_sbom_tampering_and_wrong_commit_rejected(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="expected commit"):
         rel.preflight(out, meta=meta, allowed=allowed, mode="validate", expected_commit="c"*64)
     (out / rel.SBOM).write_text("{}")
@@ -108,8 +124,8 @@ def test_sbom_tampering_and_wrong_commit_rejected(tmp_path):
         rel.preflight(out, meta=meta, allowed=allowed, mode="validate")
 
 
-def test_collector_rejects_stale_installer_sidecar(tmp_path):
-    meta, allowed, out = full_candidate(tmp_path)
+def test_collector_rejects_stale_installer_sidecar(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path, monkeypatch)
     incoming = tmp_path / "incoming"
     sidecar = next(incoming.glob("*.manifest.json"))
     evidence = json.loads(sidecar.read_text())
@@ -118,3 +134,32 @@ def test_collector_rejects_stale_installer_sidecar(tmp_path):
     with pytest.raises(ValueError, match="Installer manifest commit mismatch"):
         rel.collect(incoming, tmp_path / "new", meta=meta, allowed=allowed,
                     commit="b"*64, require_all=True)
+
+
+def test_preflight_rejects_unlisted_candidate_file(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path, monkeypatch)
+    (out / "unlisted.txt").touch()
+    with pytest.raises(ValueError, match="Unexpected candidate entry"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate", require_all=True)
+
+
+def test_collector_rejects_inconsistent_installer_architecture(tmp_path, monkeypatch):
+    meta, allowed, _ = full_candidate(tmp_path, monkeypatch)
+    incoming = tmp_path / "incoming"
+    sidecar = next(incoming.glob("*.dmg.manifest.json"))
+    evidence = json.loads(sidecar.read_text())
+    evidence["arch"] = "x86_64"
+    sidecar.write_text(json.dumps(evidence))
+    out = tmp_path / "invalid"
+    with pytest.raises(ValueError, match="Installer manifest arch mismatch"):
+        rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
+    assert not out.exists()
+
+
+def test_collector_rejects_stale_source_archive(tmp_path, monkeypatch):
+    meta, allowed, _ = full_candidate(tmp_path, monkeypatch)
+    incoming = tmp_path / "incoming"
+    with zipfile.ZipFile(next(incoming.glob("*.zip")), "a") as archive:
+        archive.comment = b"a" * 64
+    with pytest.raises(ValueError, match="Source archive commit mismatch"):
+        rel.collect(incoming, tmp_path / "stale", meta=meta, allowed=allowed, commit="b"*64, require_all=True)
