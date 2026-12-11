@@ -1,5 +1,7 @@
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace as N
 
@@ -108,3 +110,74 @@ def test_prepare_source_updates_bundled_revision_preserving_checkpoints(tmp_path
     (seed/".resonance-ace-revision").write_text("3"*40+"\n",encoding="utf-8")
     with pytest.raises(FileExistsError):
         prepare_source(seed,target)
+
+
+def test_prepare_source_keeps_checkpoints_stationary_and_recovers_from_interrupted_swap(tmp_path):
+    seed=tmp_path/"seed"
+    (seed/"acestep").mkdir(parents=True)
+    (seed/"acestep"/"handler.py").write_text("v1")
+    (seed/".resonance-ace-revision").write_text("1"*40+"\n",encoding="utf-8")
+    target=tmp_path/"user"/"ace"
+    prepare_source(seed,target)
+    checkpoints=target/"checkpoints"
+    (checkpoints/"acestep-v15-turbo").mkdir(parents=True)
+    weights=checkpoints/"acestep-v15-turbo"/"model.safetensors"
+    weights.write_bytes(b"kept")
+    checkpoints_ino=os.stat(checkpoints).st_ino
+
+    # Simulate an interrupted update mid-swap: old code moved to backup, partial new file present, checkpoints intact.
+    backup=target.parent/".resonance-ace-backup"
+    stage=target.parent/".resonance-ace-stage"
+    backup.mkdir()
+    (stage/"acestep").mkdir(parents=True)
+    (stage/"acestep"/"handler.py").write_text("v_half")
+    (target/"acestep").rename(backup/"acestep")
+    (target/".resonance-ace-revision").rename(backup/".resonance-ace-revision")
+    (target/"partial_new.txt").write_text("partial")
+    (target.parent/".resonance-ace-migration.json").write_text(json.dumps({
+        "state":"swapping",
+        "target":str(target),
+        "stage":str(stage),
+        "backup":str(backup),
+        "from_rev":"1"*40,
+        "to_rev":"2"*40,
+        "staged_names":["acestep",".resonance-ace-revision","partial_new.txt"],
+    }),encoding="utf-8")
+
+    (seed/"acestep"/"handler.py").write_text("v2")
+    (seed/".resonance-ace-revision").write_text("2"*40+"\n",encoding="utf-8")
+    prepare_source(seed,target)
+    assert os.stat(checkpoints).st_ino==checkpoints_ino
+    assert weights.read_bytes()==b"kept"
+    assert (target/"acestep"/"handler.py").read_text()=="v2"
+    assert not (target/"partial_new.txt").exists()
+    assert not (target.parent/".resonance-ace-migration.json").exists()
+    assert not backup.exists() and not stage.exists()
+
+
+@pytest.mark.parametrize("exc_factory",[
+    lambda: PermissionError("denied"),
+    lambda: OSError(errno.ENOSPC,"No space left on device"),
+])
+def test_permanent_filesystem_errors_are_not_retried(exc_factory):
+    attempts={"count":0}
+    sleeps=[]
+    def failing(**kwargs):
+        attempts["count"]+=1
+        raise exc_factory()
+    with pytest.raises(OSError):
+        md.download_with_retry(failing,retries=3,sleep=sleeps.append)
+    assert attempts["count"]==1 and sleeps==[]
+
+
+def test_staged_bytes_does_not_double_count_completed_and_incomplete_blobs(tmp_path):
+    entries=[N(rfilename="a.safetensors",size=100),N(rfilename="b.safetensors",size=50)]
+    (tmp_path/"a.safetensors").write_bytes(b"x"*100)
+    (tmp_path/"b.safetensors").write_bytes(b"y"*10)
+    cache=tmp_path/".cache"/"huggingface"/"download"
+    cache.mkdir(parents=True)
+    # 200 bytes of stale/active .incomplete blobs must be capped by the 40 missing bytes.
+    (cache/"stale.incomplete").write_bytes(b"z"*200)
+    assert md._staged_bytes(tmp_path,entries)==150
+    (tmp_path/"b.safetensors").write_bytes(b"y"*50)
+    assert md._staged_bytes(tmp_path,entries)==150

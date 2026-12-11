@@ -6,6 +6,7 @@ Existing checkpoints (including incomplete ones) are never overwritten.
 """
 import argparse
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -68,25 +69,61 @@ def sha256(path):
 
 
 def _staged_bytes(stage, entries):
-    done = 0
+    complete = 0
+    missing = 0
     for entry in entries:
         path = stage / entry.rfilename
+        present = 0
         try:
             if path.is_file() and not path.is_symlink():
-                done += min(entry.size, path.stat().st_size)
+                present = min(entry.size, path.stat().st_size)
         except OSError:
-            pass
-    # Also include active Hugging Face Hub .incomplete files in staging cache.
-    cache_dl = stage / ".cache" / "huggingface" / "download"
-    if cache_dl.is_dir():
-        try:
-            for part in cache_dl.rglob("*.incomplete"):
-                if part.is_file() and not part.is_symlink():
-                    done += part.stat().st_size
-        except OSError:
-            pass
+            present = 0
+        complete += present
+        if entry.size > present:
+            missing += entry.size - present
+    incomplete = 0
+    if missing > 0:
+        # Count active Hugging Face Hub .incomplete blobs only against remaining missing bytes
+        # so completed files + stale .incomplete fragments are never double-counted.
+        cache_dl = stage / ".cache" / "huggingface" / "download"
+        if cache_dl.is_dir():
+            try:
+                for part in cache_dl.rglob("*.incomplete"):
+                    if part.is_file() and not part.is_symlink():
+                        incomplete += part.stat().st_size
+            except OSError:
+                pass
     total = sum(e.size for e in entries)
-    return min(done, total)
+    return min(complete + min(incomplete, missing), total)
+
+
+_PERMANENT_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in (
+        "EACCES",
+        "EPERM",
+        "ENOSPC",
+        "EROFS",
+        "EEXIST",
+        "EISDIR",
+        "ENOTDIR",
+        "ENAMETOOLONG",
+        "EINVAL",
+        "ENOENT",
+    )
+    if hasattr(errno, name)
+)
+
+
+def _is_transient_download_error(exc):
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    if isinstance(exc, (PermissionError, FileExistsError, FileNotFoundError, IsADirectoryError, NotADirectoryError)):
+        return False
+    if getattr(exc, "errno", None) in _PERMANENT_ERRNOS:
+        return False
+    return isinstance(exc, OSError)
 
 
 def _emit_progress(log, model, downloaded, total, started, initial_bytes):
@@ -114,6 +151,8 @@ def download_with_retry(snapshot_download, *, retries=3, sleep=time.sleep, log=p
         try:
             return snapshot_download(**kwargs)
         except OSError as exc:
+            if not _is_transient_download_error(exc):
+                raise
             last_exc = exc
             if attempt >= retries:
                 raise
@@ -230,10 +269,67 @@ def read_ace_revision(folder):
         return None
 
 
+def _remove_path(path):
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _write_journal(journal_path, payload):
+    tmp = journal_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(tmp, journal_path)
+
+
+def _restore_from_backup(target, backup, staged_names=()):
+    target.mkdir(parents=True, exist_ok=True)
+    for name in staged_names:
+        if name == "checkpoints":
+            continue
+        dest = target / name
+        if dest.exists() or dest.is_symlink():
+            _remove_path(dest)
+    if backup.is_dir():
+        for entry in list(backup.iterdir()):
+            if entry.name == "checkpoints":
+                continue
+            dest = target / entry.name
+            if dest.exists() or dest.is_symlink():
+                _remove_path(dest)
+            entry.rename(dest)
+
+
+def _recover_source_migration(target):
+    journal_path = target.parent / ".resonance-ace-migration.json"
+    if not journal_path.is_file() or journal_path.is_symlink():
+        return
+    try:
+        record = json.loads(journal_path.read_text(encoding="utf-8"))
+    except Exception:
+        journal_path.unlink(missing_ok=True)
+        return
+    if os.path.abspath(record.get("target", "")) != os.path.abspath(target):
+        return
+    stage = Path(record.get("stage", str(target.parent / ".resonance-ace-stage")))
+    backup = Path(record.get("backup", str(target.parent / ".resonance-ace-backup")))
+    state = record.get("state", "")
+    staged_names = record.get("staged_names", [])
+    if state == "swapping":
+        _restore_from_backup(target, backup, staged_names)
+    if backup.exists():
+        shutil.rmtree(backup, ignore_errors=True)
+    if stage.exists():
+        shutil.rmtree(stage, ignore_errors=True)
+    journal_path.unlink(missing_ok=True)
+
+
 def prepare_source(seed, target):
     seed, target = Path(seed).resolve(), Path(target)
     if not (seed / "acestep").is_dir():
         raise RuntimeError("Bundled ACE source missing")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _recover_source_migration(target)
     seed_rev = read_ace_revision(seed)
     target_rev = read_ace_revision(target) if target.is_dir() else None
     updating = (
@@ -249,34 +345,69 @@ def prepare_source(seed, target):
         if seed_rev == target_rev:
             print(f"Already up to date ({target_rev[:8]}): {target}", flush=True)
             return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # A separate directory on the same filesystem makes publication atomic.
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix=".resonance-ace-", dir=target.parent) as tmp:
-        stage = Path(tmp) / "source"
-        shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
-        if not updating:
+    if not updating:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix=".resonance-ace-", dir=target.parent) as tmp:
+            stage = Path(tmp) / "source"
+            shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
             if target.exists() or target.is_symlink():
                 raise FileExistsError("Target appeared during setup")
             stage.rename(target)
-            print(f"Prepared: {target}", flush=True)
-            return target
-        # Preserve checkpoints/ across bundled ACE updates.
-        user_checkpoints = target / "checkpoints"
-        moved_checkpoints = False
-        backup = Path(tmp) / "previous"
-        if user_checkpoints.exists() or user_checkpoints.is_symlink():
-            user_checkpoints.rename(stage / "checkpoints")
-            moved_checkpoints = True
-        try:
-            target.rename(backup)
-            stage.rename(target)
-        except Exception:
-            if not target.exists() and backup.exists():
-                backup.rename(target)
-            if moved_checkpoints and (stage / "checkpoints").exists() and not (target / "checkpoints").exists():
-                (stage / "checkpoints").rename(target / "checkpoints")
-            raise
+        print(f"Prepared: {target}", flush=True)
+        return target
+
+    # Transactional in-place swap keeping target/checkpoints stationary on disk.
+    stage = target.parent / ".resonance-ace-stage"
+    backup = target.parent / ".resonance-ace-backup"
+    journal_path = target.parent / ".resonance-ace-migration.json"
+    if stage.exists() or stage.is_symlink():
+        _remove_path(stage)
+    if backup.exists() or backup.is_symlink():
+        _remove_path(backup)
+    _write_journal(journal_path, {
+        "state": "staging",
+        "target": str(os.path.abspath(target)),
+        "stage": str(stage),
+        "backup": str(backup),
+        "from_rev": target_rev,
+        "to_rev": seed_rev,
+    })
+    shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
+    staged_names = [entry.name for entry in stage.iterdir() if entry.name != "checkpoints"]
+    backup.mkdir(parents=True, exist_ok=True)
+    _write_journal(journal_path, {
+        "state": "swapping",
+        "target": str(os.path.abspath(target)),
+        "stage": str(stage),
+        "backup": str(backup),
+        "from_rev": target_rev,
+        "to_rev": seed_rev,
+        "staged_names": staged_names,
+    })
+    try:
+        for entry in list(target.iterdir()):
+            if entry.name == "checkpoints":
+                continue
+            entry.rename(backup / entry.name)
+        for name in staged_names:
+            (stage / name).rename(target / name)
+    except Exception:
+        _restore_from_backup(target, backup, staged_names)
+        shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(stage, ignore_errors=True)
+        journal_path.unlink(missing_ok=True)
+        raise
+    _write_journal(journal_path, {
+        "state": "committed",
+        "target": str(os.path.abspath(target)),
+        "stage": str(stage),
+        "backup": str(backup),
+        "from_rev": target_rev,
+        "to_rev": seed_rev,
+    })
+    shutil.rmtree(backup, ignore_errors=True)
+    shutil.rmtree(stage, ignore_errors=True)
+    journal_path.unlink(missing_ok=True)
     print(f"Updated bundled ACE source ({target_rev[:8]} -> {seed_rev[:8]}): {target}", flush=True)
     return target
 
