@@ -163,3 +163,31 @@ def test_collector_rejects_stale_source_archive(tmp_path, monkeypatch):
         archive.comment = b"a" * 64
     with pytest.raises(ValueError, match="Source archive commit mismatch"):
         rel.collect(incoming, tmp_path / "stale", meta=meta, allowed=allowed, commit="b"*64, require_all=True)
+
+
+def test_workflow_provenance_requires_same_repository_branch_and_commit():
+    from releases.provenance import WORKFLOW, candidate_artifact_id
+
+    commit = "d" * 64
+    workflow = {"path": WORKFLOW, "id": 15}
+    run = {"id": 500, "workflow_id": 15, "path": WORKFLOW, "repository": {"id": 20},
+           "head_repository": {"id": 20}, "status": "completed", "conclusion": "success",
+           "event": "workflow_dispatch", "head_branch": "main", "head_sha": commit}
+    artifact = {"id": 550, "name": "release-candidate", "expired": False}
+    arguments = {"workflow": workflow, "listing": {"total_count": 1, "artifacts": [artifact]},
+                 "repository_id": 20, "branch": "main", "commit": commit, "run_id": 500}
+    assert candidate_artifact_id(run=run, **arguments) == 550
+
+    for wrong_fields, message in [
+        ({"workflow_id": 23}, "release workflow"),
+        ({"head_repository": {"id": 21}}, "repository mismatch"),
+        ({"head_branch": "feature"}, "branch or commit mismatch"),
+        ({"head_sha": "f" * 64}, "branch or commit mismatch"),
+        ({"event": "push"}, "complete successfully"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            candidate_artifact_id(run={**run, **wrong_fields}, **arguments)
+
+    arguments["listing"] = {"total_count": 2, "artifacts": [artifact, artifact]}
+    with pytest.raises(ValueError, match="one candidate artifact"):
+        candidate_artifact_id(run=run, **arguments)

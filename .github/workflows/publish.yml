@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: Successful Prepare Release Candidate run ID for this commit
+        description: Successful Prepare Release Candidate run ID
+        required: true
+        type: string
+      candidate_commit:
+        description: Exact source commit of the candidate (40 or 64 hexadecimal characters)
         required: true
         type: string
       mode:
@@ -28,14 +32,18 @@ concurrency:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
+    outputs:
+      artifact_id: ${{ steps.provenance.outputs.artifact_id }}
     env:
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
     steps:
       - name: Validate inputs
         shell: bash
         run: |
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || exit 1
           [[ "$RELEASE_MODE" == "validate" || "$RELEASE_MODE" == "publish" ]] || exit 1
       - name: Fetch exact event commit
         shell: bash
@@ -53,6 +61,10 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
           echo "::add-mask::$auth"
           git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if [[ "$RELEASE_MODE" == "publish" ]]; then
+            test "$GITHUB_REF" = "refs/heads/main"
+            test "$(git rev-parse refs/resonance/event)" = "$GITHUB_SHA"
+          fi
           if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
             git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
           fi
@@ -60,17 +72,19 @@ jobs:
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Verify candidate workflow provenance
+        id: provenance
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
-      - uses: actions/download-artifact@v4
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml" > "$RUNNER_TEMP/workflow.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts?name=release-candidate" > "$RUNNER_TEMP/artifacts.json"
+          python3 -m releases.provenance "$RUNNER_TEMP/workflow.json" "$RUNNER_TEMP/run.json" "$RUNNER_TEMP/artifacts.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
         with:
-          name: release-candidate
+          artifact-ids: ${{ steps.provenance.outputs.artifact_id }}
           path: candidate
           run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
@@ -78,10 +92,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Preflight candidate checksums and release gate
-        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA" --require-all
+        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$CANDIDATE_COMMIT" --require-all
 
   publish:
-    if: inputs.mode == 'publish'
+    if: inputs.mode == 'publish' && github.ref == 'refs/heads/main'
     needs: preflight
     runs-on: ubuntu-24.04
     environment: release
@@ -89,6 +103,7 @@ jobs:
       actions: read
       contents: write
     env:
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
     steps:
@@ -108,24 +123,19 @@ jobs:
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
           echo "::add-mask::$auth"
           git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if [[ "$RELEASE_MODE" == "publish" ]]; then
+            test "$GITHUB_REF" = "refs/heads/main"
+            test "$(git rev-parse refs/resonance/event)" = "$GITHUB_SHA"
+          fi
           if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
             git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
           fi
           unset auth GH_TOKEN
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Verify candidate workflow provenance
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
-          name: release-candidate
+          artifact-ids: ${{ needs.preflight.outputs.artifact_id }}
           path: candidate
           run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
@@ -135,4 +145,4 @@ jobs:
       - name: Publish immutable release candidate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA"
+        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE" --commit "$CANDIDATE_COMMIT"
