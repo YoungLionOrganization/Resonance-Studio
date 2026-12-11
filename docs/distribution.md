@@ -47,3 +47,5 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 - **Linux:** Unsigned development installers include `.sha256` and `.manifest.json` (`qualification: "development-unsigned"`). Release qualification adds GPG/Cosign detached signatures on `SHA256SUMS.txt` and `Updates.xml`.
 - **Windows:** Requires EV/OV Authenticode code signing (`signtool.exe`) for `resonance-studio.exe`, `resonance-cli.exe`, `ResonanceMaintenanceTool.exe`, and the `.exe` setup binary in a protected signing environment.
 - **macOS:** Requires Developer ID Application + Installer signing (`codesign --options runtime`), `xcrun notarytool`, and `xcrun stapler` before DMG/Homebrew Cask distribution.
+
+Publication requires an explicit `candidate_commit` and `build_run_id`. The trusted current main checkout supplies publication policy and approved keys; the candidate must be a successful release run of an ancestor of that checkout. Changing publisher authorization does not change candidate identity. No publisher or production key is configured automatically.

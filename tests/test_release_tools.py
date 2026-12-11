@@ -118,3 +118,16 @@ def test_collector_rejects_stale_installer_sidecar(tmp_path):
     with pytest.raises(ValueError, match="Installer manifest commit mismatch"):
         rel.collect(incoming, tmp_path / "new", meta=meta, allowed=allowed,
                     commit="b"*64, require_all=True)
+
+
+def test_candidate_identity_independent_of_publisher_policy(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path)
+    # Authorization is policy from the trusted checkout, not a new build.
+    meta["publishers"] = ["reviewer"]
+    monkeypatch.setattr(rel, "verify_signature", lambda *_: None)
+    assert rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
+                         actor="reviewer", expected_commit="b"*64)["commit"] == "b"*64
+    with pytest.raises(ValueError, match="Unexpected candidate directory"):
+        (out / "unlisted.txt").write_text("unexpected")
+        rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
+                      actor="reviewer", expected_commit="b"*64)

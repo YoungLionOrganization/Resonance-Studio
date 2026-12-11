@@ -224,6 +224,8 @@ def verify_signature(candidate_dir: Path) -> None:
 
 def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, actor: str = "", expected_commit: str | None = None, require_all: bool = False) -> dict:
     require(mode in ("validate", "publish"), f"Unsupported mode: {mode}")
+    if expected_commit is not None:
+        require(bool(SHA_RE.fullmatch(expected_commit.lower())), "Invalid expected commit SHA")
     manifest_path = candidate_dir / MANIFEST
     checksums_path = candidate_dir / CHECKSUMS
     sbom_path = candidate_dir / SBOM
@@ -266,6 +268,12 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
         require(checksum_map.get(name) == actual, f"SHA256SUMS mismatch for {name}")
 
     require(set(checksum_map) == names, "Checksum inventory differs from manifest")
+    if require_all or mode == "publish":
+        expected_files = names | {MANIFEST, CHECKSUMS, SBOM}
+        if (candidate_dir / SIGNATURE).exists():
+            expected_files.add(SIGNATURE)
+        require({p.name for p in candidate_dir.iterdir()} == expected_files,
+                "Unexpected candidate directory contents")
     if mode == "publish":
         publishers = meta.get("publishers", [])
         require(bool(publishers), "Publication blocked: publishers list in release.json is empty (v0.1.0 is unreleased)")

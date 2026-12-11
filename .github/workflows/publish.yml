@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: Successful Prepare Release Candidate run ID for this commit
+        description: Successful Prepare Release Candidate workflow run ID
+        required: true
+        type: string
+      candidate_commit:
+        description: Exact immutable source commit of the candidate (40 or 64 hex)
         required: true
         type: string
       mode:
@@ -31,11 +35,12 @@ jobs:
     env:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
     steps:
       - name: Validate inputs
         shell: bash
         run: |
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || exit 1
           [[ "$RELEASE_MODE" == "validate" || "$RELEASE_MODE" == "publish" ]] || exit 1
       - name: Fetch exact event commit
         shell: bash
@@ -65,9 +70,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+          git cat-file -e "$CANDIDATE_COMMIT^{commit}"
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -78,7 +85,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Preflight candidate checksums and release gate
-        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA" --require-all
+        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$CANDIDATE_COMMIT" --require-all
 
   publish:
     if: inputs.mode == 'publish'
@@ -91,6 +98,7 @@ jobs:
     env:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
     steps:
       - name: Fetch exact event commit
         shell: bash
@@ -120,9 +128,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+          git cat-file -e "$CANDIDATE_COMMIT^{commit}"
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -135,4 +145,4 @@ jobs:
       - name: Publish immutable release candidate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA"
+        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE" --commit "$CANDIDATE_COMMIT"
