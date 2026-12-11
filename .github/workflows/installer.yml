@@ -78,7 +78,7 @@ jobs:
         run: |
           python -m pip install -q aqtinstall setuptools Cython==3.2.4
           if [ "${{ runner.os }}" = "Linux" ]; then
-            aqt_os=linux; aqt_arch=gcc_64; ifw_host=linux
+            aqt_os=linux; aqt_arch=linux_gcc_64; ifw_host=linux
           elif [ "${{ runner.os }}" = "Windows" ]; then
             aqt_os=windows; aqt_arch=win64_msvc2022_64; ifw_host=windows
           else
