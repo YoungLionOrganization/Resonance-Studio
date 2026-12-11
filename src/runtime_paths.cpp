@@ -75,3 +75,25 @@ QString defaultPythonEnvironment()
     const auto bundled=bundledRuntimePath(QCoreApplication::applicationDirPath(),"python");
     return pythonInterpreter(bundled).isEmpty()?preferred:bundled;
 }
+
+QStringList discoverPythonInterpreters(const QString &configured)
+{
+    QStringList result;
+    const auto add=[&](const QString &candidate) {
+        const auto path=pythonInterpreter(candidate);
+        if (!path.isEmpty() && !result.contains(path)) result.append(path);
+    };
+    add(configured);
+    add(qEnvironmentVariable("VIRTUAL_ENV"));
+    add(qEnvironmentVariable("CONDA_PREFIX"));
+    add(defaultPythonEnvironment());
+    for (const auto &name : QStringList{"python3","python","python3.14","python3.13","python3.12","python3.11","python3.10"})
+        add(QStandardPaths::findExecutable(name));
+#ifdef Q_OS_WIN
+    const QDir root(QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("Programs/Python"));
+    if (!qEnvironmentVariable("LOCALAPPDATA").isEmpty())
+        for (const auto &dir:root.entryList({"Python*"},QDir::Dirs|QDir::NoDotAndDotDot,QDir::Name|QDir::Reversed))
+            add(root.filePath(dir));
+#endif
+    return result;
+}

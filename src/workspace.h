@@ -36,6 +36,7 @@ public:
     Workspace();
     ~Workspace() override;
     bool smokeTest();
+    void offerRuntimeSetup();
 #ifdef RESONANCE_CLI_SMOKE
     static bool prepareCliSmoke(const QString &directory);
     bool cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults);
@@ -57,6 +58,7 @@ private:
     QWidget *parameterPage(const QString &group);
     void refreshModels();
     void showModelManager();
+    void showRuntimeSetup();
     void applyModelDefaults();
     void updateModelTooltip();
     void chooseRepository();

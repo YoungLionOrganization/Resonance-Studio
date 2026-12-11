@@ -790,6 +790,7 @@ void Workspace::setupMenus()
     auto *engine = menu("Engine");
     engine->addAction(action("ACE-Step repository", [this] { chooseRepository(); }));
     engine->addAction(action("Refresh models", [this] { refreshModels(); }));
+    engine->addAction(action("Runtime setup", [this] { showRuntimeSetup(); }));
     engine->addAction(action("Model manager", [this] { showModelManager(); }));
     engine->addAction(action("Apply model defaults", [this] { applyModelDefaults(); }));
     engine->addAction(action("Engine settings", [this] { chooseEngineSettings(); }));

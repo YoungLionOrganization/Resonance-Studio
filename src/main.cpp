@@ -56,6 +56,7 @@ int main(int argc, char **argv)
         }
         if (headless) app.setQuitOnLastWindowClosed(false);
         else window.show();
+        if (!smoke && !headless && !automation) QTimer::singleShot(0,&window,[&]{window.offerRuntimeSetup();});
         if (smoke) QTimer::singleShot(0,&app,[&]{
 #ifdef RESONANCE_CLI_SMOKE
             if (!smokeCli.isEmpty()) {

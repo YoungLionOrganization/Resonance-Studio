@@ -1,0 +1,166 @@
+#include "workspace.h"
+#include "runtime_paths.h"
+#include "combo_popup.h"
+#include <QtWidgets>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QUuid>
+#include <QProcessEnvironment>
+#include <QJsonDocument>
+
+void Workspace::offerRuntimeSetup()
+{
+    const auto seed=bundledRuntimePath(QCoreApplication::applicationDirPath(),"ace-source");
+    if (seed.isEmpty() || settings.value("runtime-setup-offered",false).toBool()) return;
+    const auto engine=engineSettings();
+    if (!pythonInterpreter(engine.value("env").toString()).isEmpty() &&
+        QFileInfo(QDir(engine.value("repo").toString()).filePath("acestep")).isDir()) return;
+    settings.setValue("runtime-setup-offered",true);
+    showRuntimeSetup();
+}
+
+void Workspace::showRuntimeSetup()
+{
+    if (modelSetupRunning || !active.isEmpty() || !pending.isEmpty()) {
+        QMessageBox::warning(this,windowTitle(),trKey("Finish queued jobs before downloading models."));
+        return;
+    }
+    const auto engine=engineSettings();
+    const auto appDir=QCoreApplication::applicationDirPath();
+    const auto repo=engine.value("repo").toString();
+    const auto seed=bundledRuntimePath(appDir,"ace-source");
+    const auto source=QFileInfo(QDir(repo).filePath("acestep")).isDir()?repo:seed;
+    const auto workerPath=workerScript(appDir,qEnvironmentVariable("RESONANCE_WORKER_DIR"));
+    const auto script=workerPath.isEmpty()?QString{}:QDir(QFileInfo(workerPath).absolutePath()).filePath("runtime_setup.py");
+    const auto requirements=bundledRuntimePath(appDir,"requirements-inference.in");
+    QDialog dialog(this);
+    dialog.setWindowTitle(trKey("Runtime setup"));
+    dialog.resize(760,520);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *info=new QLabel(trKey("Reuse a compatible Python environment. Check first; install dependencies only into a new private environment if needed."));
+    info->setWordWrap(true);layout->addWidget(info);
+    auto *python=new StudioComboBox(&dialog);
+    python->setEditable(true);
+    python->addItems(discoverPythonInterpreters(engine.value("env").toString()));
+    auto *browse=new QPushButton(trKey("Browse"),&dialog);
+    auto *row=new QHBoxLayout;
+    row->addWidget(python,1);row->addWidget(browse);layout->addLayout(row);
+    auto *variant=new StudioComboBox(&dialog);
+    variant->addItem(trKey("Existing runtime (check only)"),"existing");
+    variant->addItem("CPU","cpu");
+#ifndef Q_OS_MACOS
+    variant->addItem("NVIDIA CUDA 12.8","cu128");
+#endif
+    layout->addWidget(variant);
+    auto *log=new QPlainTextEdit(&dialog);log->setReadOnly(true);
+    log->document()->setMaximumBlockCount(2000);
+    layout->addWidget(log,1);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close,&dialog);
+    auto *check=buttons->addButton(trKey("Check runtime"),QDialogButtonBox::ActionRole);
+    auto *use=buttons->addButton(trKey("Use checked runtime"),QDialogButtonBox::ActionRole);
+    auto *install=buttons->addButton(trKey("Install missing dependencies"),QDialogButtonBox::ActionRole);
+    auto *stop=buttons->addButton(trKey("Cancel"),QDialogButtonBox::ActionRole);
+    use->setEnabled(false);install->setEnabled(false);stop->setEnabled(false);
+    layout->addWidget(buttons);
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    auto env=QProcessEnvironment::systemEnvironment();
+    env.remove("PYTHONHOME");env.remove("PYTHONPATH");
+    env.insert("PYTHONUTF8","1");env.insert("PYTHONNOUSERSITE","1");env.insert("PYTHONDONTWRITEBYTECODE","1");
+    process.setProcessEnvironment(env);
+    QString checkedPython,checkedVariant,managed;
+    bool probing=false,installing=false,prepared=false;
+    QTimer probeDeadline;
+    probeDeadline.setSingleShot(true);
+    const auto enabled=[&]{
+        const bool busy=process.state()!=QProcess::NotRunning;
+        const bool available=!pythonInterpreter(python->currentText()).isEmpty() && QFileInfo(script).isFile() && !source.isEmpty();
+        const bool same=checkedPython==pythonInterpreter(python->currentText()) && checkedVariant==variant->currentData().toString();
+        python->setEnabled(!busy);browse->setEnabled(!busy);variant->setEnabled(!busy);
+        check->setEnabled(!busy && available);
+        use->setEnabled(!busy && prepared && same);
+        install->setEnabled(!busy && available && same && !prepared && !requirements.isEmpty() && checkedVariant!="existing");
+        stop->setEnabled(busy);
+    };
+    const auto reset=[&]{prepared=false;checkedPython.clear();checkedVariant.clear();enabled();};
+    connect(python,&QComboBox::currentTextChanged,&dialog,reset);
+    connect(variant,&QComboBox::currentIndexChanged,&dialog,reset);
+    connect(browse,&QPushButton::clicked,&dialog,[&]{
+        const auto path=QFileDialog::getOpenFileName(&dialog,trKey("Python environment"));
+        if (!path.isEmpty()) python->setEditText(path);
+    });
+    const auto launch=[&](const QString &exe,const QStringList &args){
+        modelSetupRunning=true;
+        process.setProgram(exe);process.setArguments(args);process.start();enabled();
+    };
+    connect(&process,&QProcess::readyRead,&dialog,[&]{
+        log->moveCursor(QTextCursor::End);
+        log->insertPlainText(QString::fromUtf8(process.readAll()));
+    });
+    connect(&probeDeadline,&QTimer::timeout,&dialog,[&]{
+        if (probing && process.state()!=QProcess::NotRunning) process.kill();
+    });
+    connect(&process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&dialog,[&](int code,QProcess::ExitStatus status){
+        probeDeadline.stop();
+        log->appendPlainText(QString::fromUtf8(process.readAll()));
+        const bool ok=code==0 && status==QProcess::NormalExit;
+        modelSetupRunning=false;
+        if (installing && ok) {
+            python->setEditText(pythonInterpreter(managed));
+            checkedPython=pythonInterpreter(managed);
+            checkedVariant=variant->currentData().toString();
+        }
+        prepared=ok;probing=false;installing=false;
+        log->appendPlainText(trKey(ok?"Runtime check passed.":"Runtime check failed."));
+        enabled();
+        startNext();
+    });
+    connect(&process,&QProcess::errorOccurred,&dialog,[&](QProcess::ProcessError error){
+        if (error!=QProcess::FailedToStart) return;
+        probeDeadline.stop();modelSetupRunning=false;probing=false;installing=false;prepared=false;
+        log->appendPlainText(process.errorString());enabled();startNext();
+    });
+    connect(check,&QPushButton::clicked,&dialog,[&]{
+        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        checkedPython=pythonInterpreter(python->currentText());checkedVariant=variant->currentData().toString();
+        prepared=false;probing=true;installing=false;log->clear();
+        launch(checkedPython,{"-E","-s","-B","-u",script,"--ace-source",source,"--variant",checkedVariant});
+        probeDeadline.start(90000);
+    });
+    connect(install,&QPushButton::clicked,&dialog,[&]{
+        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        if (QMessageBox::question(&dialog,dialog.windowTitle(),
+            trKey("Install packages in a new private environment? Downloads may be large. Existing Python environments will not be modified."))!=QMessageBox::Yes) return;
+        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (root.isEmpty()) return;
+        managed=QDir(root).filePath("runtime/environments/"+QUuid::createUuid().toString(QUuid::WithoutBraces));
+        installing=true;probing=false;prepared=false;
+        launch(checkedPython,{"-E","-s","-B","-u",script,"--ace-source",source,"--variant",checkedVariant,
+                              "--install",managed,"--requirements",requirements});
+    });
+    connect(use,&QPushButton::clicked,&dialog,[&]{
+        if (!prepared || modelSetupRunning || !active.isEmpty() || !pending.isEmpty()) return;
+        settings.setValue("ace-env",checkedPython);
+        if (checkedVariant=="cpu") settings.setValue("ace-device","cpu");
+        else if (checkedVariant=="cu128") settings.setValue("ace-device","cuda");
+        settings.sync();dialog.accept();
+    });
+    connect(stop,&QPushButton::clicked,&dialog,[&]{process.kill();});
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if (python->count()==0)
+        log->appendPlainText(trKey("No Python interpreter detected. Install a compatible Python from your OS or python.org, then browse to it."));
+    if (source.isEmpty()) log->appendPlainText(trKey("Backend or Python environment not found."));
+    enabled();
+    dialog.exec();
+    probeDeadline.stop();
+    if (process.state()!=QProcess::NotRunning) {
+        process.kill();process.waitForFinished(3000);
+    }
+    modelSetupRunning=false;
+    startNext();
+    if (dialog.result()==QDialog::Accepted && !QFileInfo(QDir(repo).filePath("acestep")).isDir())
+        showModelManager();
+}
