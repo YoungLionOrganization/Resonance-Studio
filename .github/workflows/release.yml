@@ -18,7 +18,7 @@ on:
       ace_revision:
         description: Pinned ACE-Step commit hash
         type: string
-        default: f36ff660abc7b03aba2d88524f42638e2826793b
+        default: dce621408bee8c31b4fcf4811682eb9359e1bc94
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
     outputs:
       prefix: ${{ steps.release.outputs.prefix }}
     env:
-      ACE_REVISION: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
+      ACE_REVISION: ${{ inputs.ace_revision || 'dce621408bee8c31b4fcf4811682eb9359e1bc94' }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - name: Validate release inputs
@@ -82,14 +82,14 @@ jobs:
     needs: candidate
     uses: ./.github/workflows/installer.yml
     with:
-      ace_revision: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
+      ace_revision: ${{ inputs.ace_revision || 'dce621408bee8c31b4fcf4811682eb9359e1bc94' }}
       qualify: true
 
   collect:
     needs: [candidate, installers]
     runs-on: ubuntu-24.04
     env:
-      ACE_REVISION: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
+      ACE_REVISION: ${{ inputs.ace_revision || 'dce621408bee8c31b4fcf4811682eb9359e1bc94' }}
     steps:
       - name: Fetch exact event commit
         shell: bash
