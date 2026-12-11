@@ -76,15 +76,39 @@ qualification; hashes from the Hub are not a project-maintained signed
 model manifest. Model data is under the configured ACE repository's
 checkpoints directory, outside the default installation prefix.
 
+## Verified Linux development build and isolated RTX 5060 test — 2026-12-11
+
+- Dependency lockfiles added at `packaging/locks/linux-x86_64-cu128.lock` (69 binary
+  wheels with SHA-256 hashes, Python `3.11.18`, PyTorch `2.10.0+cu128`,
+  Transformers `4.57.6`, Safetensors `0.7.0`, Hugging Face Hub `0.36.0`,
+  Soundfile `0.13.1`, NumPy `2.3.5`) and `packaging/locks/linux-x86_64-cpu.lock`,
+  compiled from `packaging/requirements-inference.in`.
+- Built unsigned Linux x86-64 Qt IFW 4.7 offline installer
+  `build-installer/ifw-linux/installers/YoungLion-Resonance-Studio-0.1.0-Linux-x86_64.run`
+  (`2,942,588,691` bytes) with pinned ACE-Step `f36ff660abc7b03aba2d88524f42638e2826793b`,
+  `patchelf` RPATH rewriting, and Linux `qxcb`/`qwayland`/`qoffscreen` plugins.
+- Installed non-interactively into an isolated Unicode/space directory
+  (`gpu-validation/installer-e2e-20261211T002350Z/Resonance Studio ə`) and
+  launched with isolated `HOME`/`XDG_*` and unset `LD_LIBRARY_PATH`/`QT_PLUGIN_PATH`.
+  Confirmed automatic discovery of the bundled Python runtime and prepared
+  ACE source, installed `resonance-cli`, installed `mcp/resonance_mcp.py`, and
+  real RTX 5060 `acestep-v15-turbo` generation (`15 s` via MCP in `37.038 s`
+  wall / CUDA peak `2.16 GiB`, `60 s` via CLI in `9.012 s` wall / CUDA peak
+  `2.20 GiB`, `180 s` via CLI in `14.514 s` wall / CUDA peak `2.33 GiB`; all
+  valid 48 kHz stereo WAVs).
+- Verified `ResonanceMaintenanceTool` optional MCP component removal and full
+  `purge`, preserving generated WAV outputs and existing checkpoints (note: Python
+  execution against the install prefix left untracked `__pycache__/*.pyc` files).
+
 ## Remaining acceptance gates
 
-- Produce and test actual installers for Linux, Windows and macOS using
-  platform-native, qualified Python payloads. Linux glibc compatibility,
-  graphics/audio dependencies, Apple signing/notarization, Windows runtime
-  dependencies, GPU drivers and real inference need clean-machine checks.
-- Supply audited per-platform dependency locks and wheelhouses.
-- Verify IFW install, update, repair/reinstall and uninstall, including
-  preservation of user model data. A signed update feed is not configured.
-- Validate real model downloads, interruption/resume and model loading on
-  supported platforms. No checkpoint revision is automatically deemed
-  compatible with the qualified ACE source.
+- Produce and test actual installers for Windows (`.exe`) and macOS (`.dmg`)
+  via `.github/workflows/installer.yml` (manual `workflow_dispatch`) and clean
+  target machines (Linux glibc compatibility across distributions, Apple
+  signing/notarization, Windows runtime dependencies, GPU drivers and real
+  inference).
+- Supply audited locks/wheelhouses for Windows and macOS targets and verify
+  live Hugging Face downloads, interruption/resume and model loading.
+- Verify IFW online repository updates and repair/reinstall against a signed
+  test feed (no production update feed is configured).
+- Maintainer authorization before tagging or distributing `v0.1.0`.

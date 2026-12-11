@@ -526,9 +526,33 @@ cross-platform security qualification remains open. See [local API](local-api.md
   Revision, sizes and available LFS hashes are checked before publication.
   Existing model folders are never overwritten.
 - Linux CI on 81a2422 passed 7 native tests and 110 Python tests (4 skipped).
-  Subsequent build changes, IFW package creation, clean-machine installation,
-  platform dependency locks, real downloads and update-feed qualification
-  remain pending. No new inference defaults or release publication.
+- Added minimal inference spec (`packaging/requirements-inference.in`) and
+  SHA-256 hash-locked Linux x86-64 locks (`cu128` 69 wheels, `cpu` 51 packages),
+  PEP 668 `EXTERNALLY-MANAGED` prefix cleanup (`prepare_python.py`), `patchelf`
+  + `qoffscreen`/`qwayland` Linux Qt deployment (`5c6bea6`), and fixed CPackIFW
+  component dependency IDs (`xyz.younglion.resonancestudio.*` without hyphens).
+- Built real Linux IFW installer `YoungLion-Resonance-Studio-0.1.0-Linux-x86_64.run`
+  (`2,942,588,691` bytes, unsigned development build). Installed non-interactively
+  into `gpu-validation/installer-e2e-20261211T002350Z/Resonance Studio ə`
+  and verified auto-discovered bundled Python `3.11.18` (`torch 2.10.0+cu128`)
+  and bundled ACE `f36ff660` with isolated `HOME`/`XDG_*` on RTX 5060:
+  - `15 s` (MCP `studio_generate`): `37.038 s` wall, 48 kHz stereo WAV (`2,880,044` B),
+    CUDA peak `2.16 GiB`, RSS peak `8.67 GiB` (anon `3.01 GiB`, file `7.44 GiB`),
+    H2D `22.51 GiB`, `6` VAE calls.
+  - `60 s` (`resonance-cli`): `9.012 s` wall, WAV (`11,520,044` B), CUDA peak
+    `2.20 GiB`, RSS peak `7.10 GiB` (anon `3.52 GiB`), `24` VAE calls.
+  - `180 s` (`resonance-cli`): `14.514 s` wall, WAV (`34,560,044` B), CUDA peak
+    `2.33 GiB`, RSS peak `8.18 GiB` (anon `3.43 GiB`), `71` VAE calls.
+  - `ResonanceMaintenanceTool`: verified MCP removal and `purge` while preserving
+    user WAVs and checkpoints (untracked `__pycache__/*.pyc` remained from prefix runs).
+    Saved `diagnostics-bundle.zip` (`1,205,393` B).
+- Model download/UI & CI (`b9925e4`, `c4bf95d`, `abbbb8c`): added structured
+  `PROGRESS` byte/speed/ETA reporting, transient network retry, revision-aware
+  bundled ACE updates preserving `checkpoints/`, Model Manager status filter &
+  RAM/VRAM hints (EN/TR/AZ), and manual `workflow_dispatch` 3-OS `.github/workflows/installer.yml`.
+- Remaining: Windows/macOS `.exe`/`.dmg` build & real inference qualification,
+  clean-machine Linux distribution checks, live Hub download/resume test, signed
+  IFW update repository qualification, and maintainer sign-off for `v0.1.0`.
 
 ## Open work (priority order)
 
