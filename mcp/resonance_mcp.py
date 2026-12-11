@@ -14,6 +14,8 @@ import subprocess
 import sys
 
 PROTOCOL_VERSION = "2025-03-26"
+MAX_FRAME = 64 * 1024
+MAX_ARGUMENT_BYTES = 12 * 1024  # bounded native CLI argv, including UTF-8
 SERVER_INFO = {"name": "resonance-studio-mcp", "version": "0.1.0"}
 
 
@@ -158,6 +160,39 @@ TOOLS: tuple[tuple[str, str, str, dict], ...] = (
 )
 
 TOOL_MAP: dict[str, str] = {name: method for name, method, _, _ in TOOLS}
+TOOL_SCHEMAS = {name: schema for name, _, _, schema in TOOLS}
+
+
+def validate_arguments(name, arguments):
+    schema = TOOL_SCHEMAS[name]
+    properties = schema["properties"]
+    if not set(schema.get("required", ())) <= set(arguments):
+        return "Missing required tool argument"
+    if not set(arguments) <= set(properties):
+        return "Unknown tool argument"
+    for key, value in arguments.items():
+        rule = properties[key]
+        kind = rule["type"]
+        if kind == "boolean":
+            if type(value) is not bool:
+                return f"{key} must be boolean"
+        elif kind == "integer":
+            if type(value) is not int or not -(2**53-1) <= value <= 2**53-1:
+                return f"{key} must be a bounded integer"
+            if not rule.get("minimum", -(2**53-1)) <= value <= rule.get("maximum", 2**53-1):
+                return f"{key} outside allowed range"
+        elif kind == "string":
+            if not isinstance(value, str) or "\x00" in value:
+                return f"{key} must be a valid string"
+            if not rule.get("minLength", 0) <= len(value) <= rule.get("maxLength", MAX_ARGUMENT_BYTES):
+                return f"{key} outside allowed length"
+    try:
+        size = len(json.dumps(arguments, ensure_ascii=False).encode("utf-8"))
+    except UnicodeError:
+        return "Invalid Unicode argument"
+    if size > MAX_ARGUMENT_BYTES:
+        return "Tool arguments exceed size limit"
+    return None
 
 
 def resolve_cli() -> str | None:
@@ -217,8 +252,11 @@ def handle_message(message: object, runner=invoke_cli) -> dict | None:
     req_id = message.get("id")
     is_notification = "id" not in message
     method = message.get("method")
-    if not isinstance(method, str) or not method:
-        return None if is_notification else _rpc_error(req_id, -32600, "Invalid Request: missing method")
+    valid_id = (is_notification or
+                (type(req_id) is int and -(2**53-1) <= req_id <= 2**53-1) or
+                (isinstance(req_id, str) and len(req_id) <= 128 and "\x00" not in req_id))
+    if message.get("jsonrpc") != "2.0" or not valid_id or not isinstance(method, str) or not method:
+        return _rpc_error(None, -32600, "Invalid JSON-RPC 2.0 request")
 
     # Notifications do not receive JSON-RPC responses.
     if is_notification:
@@ -256,6 +294,9 @@ def handle_message(message: object, runner=invoke_cli) -> dict | None:
             arguments = {}
         if not isinstance(arguments, dict):
             return _rpc_error(req_id, -32602, "Tool arguments must be an object")
+        error = validate_arguments(tool_name, arguments)
+        if error:
+            return _rpc_error(req_id, -32602, error)
         api_method = TOOL_MAP[tool_name]
         try:
             code, stdout, stderr = runner(api_method, arguments)
@@ -294,16 +335,42 @@ def handle_message(message: object, runner=invoke_cli) -> dict | None:
 def serve(stdin=None, stdout=None, runner=invoke_cli) -> int:
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
-    for raw_line in in_stream:
-        line = raw_line.strip()
-        if not line:
-            continue
+    initialized = False
+    initialization_requested = False
+    while True:
+        # Bounded readline, followed by bounded draining of oversized frames.
+        raw_line = in_stream.readline(MAX_FRAME + 1)
+        if not raw_line:
+            break
+        oversized = len(raw_line) > MAX_FRAME
+        if oversized and not raw_line.endswith("\n"):
+            while raw_line and not raw_line.endswith("\n"):
+                raw_line = in_stream.readline(MAX_FRAME + 1)
         try:
-            message = json.loads(line)
-        except json.JSONDecodeError as exc:
-            reply = _rpc_error(None, -32700, f"Parse error: {exc.msg}")
+            oversized = oversized or len(raw_line.encode("utf-8")) > MAX_FRAME
+        except UnicodeError:
+            oversized = True
+        line = raw_line.strip()
+        if oversized:
+            reply = _rpc_error(None, -32600, "Request exceeds 64 KiB frame limit")
+        elif not line:
+            continue
         else:
-            reply = handle_message(message, runner=runner)
+            try:
+                message = json.loads(line, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Non-finite JSON number")))
+            except (ValueError, RecursionError):
+                reply = _rpc_error(None, -32700, "Parse error")
+            else:
+                method = message.get("method") if isinstance(message, dict) else None
+                if method in ("tools/list", "tools/call") and not initialized:
+                    reply = _rpc_error(message.get("id"), -32002, "Server not initialized") if "id" in message else None
+                else:
+                    reply = handle_message(message, runner=runner)
+                    if method == "initialize" and reply and "result" in reply:
+                        initialization_requested = True
+                    if (method == "notifications/initialized" and initialization_requested
+                            and "id" not in message and message.get("jsonrpc") == "2.0"):
+                        initialized = True
         if reply is not None:
             out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
             out_stream.flush()
@@ -312,7 +379,7 @@ def serve(stdin=None, stdout=None, runner=invoke_cli) -> int:
 
 def main() -> int:
     if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if hasattr(sys.stderr, "reconfigure"):

@@ -56,7 +56,9 @@ def test_tools_call_unicode_errors_and_parse_errors():
         return 3, "", "No reachable automation session"
 
     stdin = io.StringIO(
-        json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "studio_generate", "arguments": {"prompt": "Şarkı ərzində", "duration": 15}}}, ensure_ascii=False)
+        '{"jsonrpc":"2.0","id":0,"method":"initialize"}\n'
+        + '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+        + json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "studio_generate", "arguments": {"prompt": "Şarkı ərzində", "duration": 15}}}, ensure_ascii=False)
         + "\n"
         + json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "studio_job_cancel", "arguments": {"job_id": "j-1"}}})
         + "\n"
@@ -68,7 +70,7 @@ def test_tools_call_unicode_errors_and_parse_errors():
     )
     stdout = io.StringIO()
     assert mcp.serve(stdin=stdin, stdout=stdout, runner=fake_runner) == 0
-    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()][1:]
     assert len(replies) == 5
 
     assert recorded == [("generate", {"prompt": "Şarkı ərzində", "duration": 15}), ("job.cancel", {"job_id": "j-1"})]
@@ -115,3 +117,33 @@ def test_stdio_subprocess_with_fake_cli(tmp_path):
     assert len(replies) == 2
     inner = json.loads(replies[1]["result"]["content"][0]["text"])
     assert inner == {"method": "status", "args": {}}
+
+
+def test_mcp_rejects_uninitialized_invalid_and_oversized_requests():
+    calls = []
+    runner = lambda *args: (calls.append(args) or (0, "{}", ""))
+    init = '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'
+    notification = '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+    call = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"studio_status"}}\n'
+    oversized = "x" * (mcp.MAX_FRAME * 2) + "\n"
+    malformed = '{"jsonrpc":"1.0","id":true,"method":"ping"}\n'
+    invalid = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"studio_generate","arguments":{"prompt":"x","duration":true}}}\n'
+    extra = '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"studio_status","arguments":{"unexpected":1}}}\n'
+    stdout = io.StringIO()
+    mcp.serve(io.StringIO(call + init + notification + oversized + malformed + invalid + extra + call),
+              stdout, runner)
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert replies[0]["error"]["code"] == -32002
+    assert replies[2]["error"]["code"] == -32600
+    assert replies[3]["error"]["code"] == -32600
+    assert replies[4]["error"]["code"] == -32602
+    assert replies[5]["error"]["code"] == -32602
+    assert calls == [("status", {})]
+
+
+def test_mcp_rejects_invalid_unicode_and_argument_sizes():
+    assert mcp.validate_arguments("studio_generate", {"prompt": "\ud800", "duration": 15})
+    assert mcp.validate_arguments("studio_generate", {"prompt": "ə"*10000, "duration": 15})
+    assert mcp.validate_arguments("studio_generate", {"prompt": "x", "duration": 601})
+    assert mcp.validate_arguments("studio_generate", {"prompt": "x"})
+    assert mcp.validate_arguments("studio_generate", {"prompt": "x", "duration": 15}) is None

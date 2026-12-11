@@ -191,3 +191,5 @@ timeout behavior, the shared queue, draft preservation and session shutdown.
 End-to-end headless + CLI + MCP physical generation was verified on Linux
 (RTX 5060, `acestep-v15-turbo`, 15 s 48 kHz stereo WAV); Windows/macOS real
 inference and OS security audits remain open.
+
+MCP transport bounds each JSONL request at 64 KiB and tool arguments at 12 KiB UTF-8 for native CLI safety, validates JSON-RPC IDs and declared argument types/ranges, and requires initialize + notifications/initialized before tool access. Invalid requests are rejected before spawning the CLI; permissions are still enforced by the native local session.
