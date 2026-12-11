@@ -281,5 +281,6 @@
   "Install Python (uv)": "Install Python (uv)",
   "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.": "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.",
   "Python installation completed.": "Python installation completed.",
-  "Python installation failed.": "Python installation failed."
+  "Python installation failed.": "Python installation failed.",
+  "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.": "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large."
 }

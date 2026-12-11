@@ -14,12 +14,13 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import sysconfig
 
 MODULES = ("torch", "torchaudio", "transformers", "safetensors", "huggingface_hub",
            "soundfile", "numpy", "accelerate", "diffusers", "scipy",
            "einops", "einx", "loguru", "numba", "yaml",
-           "vector_quantize_pytorch", "xxhash", "psutil", "tqdm")
-OPTIONAL_MODULES = ("torchcodec",)
+           "vector_quantize_pytorch", "xxhash", "psutil", "tqdm", "packaging", "google.protobuf")
+OPTIONAL_MODULES = ("torchcodec", "sentencepiece")
 
 
 def _probe_accelerators(torch_module):
@@ -51,6 +52,7 @@ def probe(source, variant, importer=importlib.import_module):
     abi_ok = (
         sys.implementation.name == "cpython"
         and sys.version_info >= (3, 10)
+        and not sysconfig.get_config_var("Py_GIL_DISABLED")
         and getattr(sys, "_is_gil_enabled", lambda: True)() is not False
     )
     report = {
@@ -79,7 +81,7 @@ def probe(source, variant, importer=importlib.import_module):
             try:
                 module = importer(name)
                 report["versions"][name] = str(getattr(module, "__version__", "available"))
-                distribution = {"yaml":"pyyaml"}.get(name, name.replace("_", "-"))
+                distribution = {"yaml":"pyyaml", "google.protobuf":"protobuf"}.get(name, name.replace("_", "-"))
                 if not name.startswith("acestep."):
                     try:
                         report["distributions"][distribution] = importlib.metadata.version(distribution)
@@ -93,7 +95,7 @@ def probe(source, variant, importer=importlib.import_module):
                     raise RuntimeError("ACE import resolved outside selected source")
             except Exception as exc:
                 report["versions"].pop(name, None)
-                report["distributions"].pop({"yaml":"pyyaml"}.get(name, name.replace("_", "-")), None)
+                report["distributions"].pop({"yaml":"pyyaml", "google.protobuf":"protobuf"}.get(name, name.replace("_", "-")), None)
                 report["problems"].append(f"{name}: {type(exc).__name__}: {exc}")
         for name in OPTIONAL_MODULES:
             try:
@@ -104,7 +106,7 @@ def probe(source, variant, importer=importlib.import_module):
                 except importlib.metadata.PackageNotFoundError:
                     pass
             except Exception as exc:
-                report["warnings"].append(f"{name} (optional, soundfile fallback active): {type(exc).__name__}: {exc}")
+                report["warnings"].append(f"{name} (optional): {type(exc).__name__}: {exc}")
         if variant == "cu128" and not report["cuda"]:
             report["problems"].append("NVIDIA CUDA is unavailable in this interpreter")
         torch = report["versions"].get("torch", "").split("+")[0]
@@ -140,6 +142,8 @@ def dependency_plan(report, requirements, variant):
         name, separator, version = line.partition("==")
         if not separator or not name or not version:
             raise ValueError("Expected exact top-level requirement pins")
+        if name in OPTIONAL_MODULES and name not in existing:
+            continue  # Optional imports are not a mandatory download.
         if name in existing and (name not in ("torch", "torchaudio") or reuse_torch):
             preserved.append(f"{name}=={existing[name]}")
         else:
@@ -147,21 +151,69 @@ def dependency_plan(report, requirements, variant):
     return reuse_torch, wanted, preserved
 
 
+def local_site_packages(prefix, paths, active_paths):
+    """Only reuse existing, active package roots within the selected prefix."""
+    prefix = Path(prefix).resolve()
+    active = {Path(p).resolve() for p in active_paths if p}
+    result = []
+    for path in paths:
+        root = Path(path).resolve()
+        if root.is_dir() and root.is_relative_to(prefix) and root in active and root not in result:
+            text = str(root)
+            if "\n" in text or "\r" in text or text.startswith(("import ", "import\t")):
+                raise ValueError("Unsafe package root")
+            result.append(root)
+    return result
+
+
+def create_managed_environment(target, env):
+    # Preserve the original venv's packages as an explicit read-only import
+    # overlay. A venv created from a venv otherwise inherits only the base
+    # interpreter's system site-packages, not the selected environment.
+    roots = local_site_packages(sys.prefix,
+                                [sysconfig.get_path("purelib"), sysconfig.get_path("platlib")],
+                                sys.path) if sys.prefix != sys.base_prefix else []
+    run_checked([sys.executable, "-E", "-s", "-B", "-m", "venv",
+                 "--system-site-packages", target], env=env)
+    python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    code = ("import json,sys,sysconfig,platform,pip;"
+            "print(json.dumps(dict(prefix=sys.prefix,base=sys.base_prefix,"
+            "version=list(sys.version_info[:3]),arch=platform.machine(),"
+            "site=sysconfig.get_path('purelib'),pip=pip.__file__)))")
+    result = subprocess.run([str(python), "-E", "-s", "-B", "-c", code],
+                            env=env, capture_output=True, text=True, check=True, timeout=30)
+    info = json.loads(result.stdout)
+    require_local = (Path(info["prefix"]).resolve() == target.resolve()
+                     and Path(info["base"]).resolve() == Path(sys.base_prefix).resolve()
+                     and tuple(info["version"]) == tuple(sys.version_info[:3])
+                     and info["arch"] == platform.machine()
+                     and Path(info["site"]).resolve().is_relative_to(target.resolve())
+                     and Path(info["pip"]).resolve().is_relative_to(target.resolve()))
+    if not require_local:
+        raise RuntimeError("Managed environment interpreter or pip isolation check failed")
+    site = Path(info["site"])
+    # Data-only .pth entries; never execute the external environment's .pth
+    # files. This is a reference, not a copy or a filesystem security sandbox.
+    if roots:
+        (site / "resonance-external-packages.pth").write_text(
+            "\n".join(str(p) for p in roots) + "\n", encoding="utf-8")
+    print("External package roots (referenced, not copied):", ", ".join(map(str, roots)), flush=True)
+    return python
+
+
 def install(target, source, variant, requirements):
     target = Path(target).absolute()
     if target.exists() or target.is_symlink():
         raise FileExistsError("Choose a new environment directory; existing runtime is not modified")
     target.parent.mkdir(parents=True, exist_ok=True)
-    # A private venv may reuse compatible packages from the base interpreter.
-    # pip writes only inside the new environment; a venv cannot be relocated.
-    run_checked([sys.executable, "-E", "-s", "-m", "venv", "--system-site-packages", target])
-    python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")
            and k not in ("PYTHONHOME", "PYTHONPATH")}
     env["PIP_CONFIG_FILE"] = os.devnull
     env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    python = create_managed_environment(target, env)
     def pip(*args):
-        run_checked([python, "-E", "-s", "-m", "pip", *args], env=env)
+        run_checked([python, "-E", "-s", "-B", "-m", "pip", *args], env=env)
     # Prefer installed compatible packages. Only if the inherited environment
     # fails the probe, resolve a known top-level version set in the private venv.
     report_path = target / "resonance-probe.json"
@@ -191,7 +243,7 @@ def install(target, source, variant, requirements):
         missing.write_text("\n".join(wanted) + "\n", encoding="utf-8")
         pip("install", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
             "-c", str(constraints), "-r", str(missing))
-    run_checked([python, "-E", "-s", Path(__file__).with_name("runtime_setup.py").resolve(), "--ace-source", source,
+    run_checked([python, "-E", "-s", "-B", Path(__file__).with_name("runtime_setup.py").resolve(), "--ace-source", source,
                  "--variant", variant], env=env)
 
 
@@ -211,8 +263,9 @@ def main():
             parser.error("Installation requires a CPU/CUDA variant and a requirements file")
         if args.variant == "cu128" and sys.platform == "darwin":
             parser.error("CUDA installation is unsupported on macOS")
-        if sys.version_info < (3, 10):
-            parser.error("Python 3.10+ required")
+        if (sys.implementation.name != "cpython" or sys.version_info < (3, 10)
+                or sysconfig.get_config_var("Py_GIL_DISABLED")):
+            parser.error("Standard CPython 3.10+ required")
         install(args.install, args.ace_source.resolve(), args.variant, args.requirements.resolve())
         return 0
     if args.plan and (not args.requirements or not args.requirements.is_file()):

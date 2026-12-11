@@ -169,7 +169,7 @@ void Workspace::showRuntimeSetup()
     connect(install,&QPushButton::clicked,&dialog,[&]{
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
         if (QMessageBox::question(&dialog,dialog.windowTitle(),
-            trKey("Install packages in a new private environment? Downloads may be large. Existing Python environments will not be modified."))!=QMessageBox::Yes) return;
+            trKey("Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large."))!=QMessageBox::Yes) return;
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
         const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         if (root.isEmpty()) return;

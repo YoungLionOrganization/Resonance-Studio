@@ -90,3 +90,50 @@ def test_plan_cli_outputs_dry_run_json(tmp_path):
     payload = json.loads(run.stdout)
     assert payload["variant"] == "cpu"
     assert "probe" in payload and isinstance(payload["wanted"], list)
+
+
+def test_optional_missing_packages_not_mandatory_downloads():
+    from backends.ace_step.runtime_setup import dependency_plan
+    _, missing, _ = dependency_plan({"distributions": {}},
+        "sentencepiece==0.2.1\ntorchcodec==0.10.0\nsafetensors==0.7.0", "cpu")
+    assert missing == ["safetensors==0.7.0"]
+
+
+def test_local_site_packages_rejects_outside_and_inactive_roots(tmp_path):
+    from backends.ace_step.runtime_setup import local_site_packages
+    prefix = tmp_path / "env"
+    own = prefix / "lib"
+    inactive = prefix / "inactive"
+    foreign = tmp_path / "foreign"
+    for p in (own, inactive, foreign):
+        p.mkdir(parents=True)
+    assert local_site_packages(prefix, [own, own, inactive, foreign],
+                               [str(own), str(foreign)]) == [own.resolve()]
+
+
+def test_real_venv_overlay_reuses_package_without_copying(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+    import venv
+    external = tmp_path / "external"
+    managed = tmp_path / "managed"
+    venv.EnvBuilder(with_pip=False).create(external)
+    python = external / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    site = Path(subprocess.check_output([str(python), "-c",
+        "import sysconfig;print(sysconfig.get_path('purelib'))"], text=True).strip())
+    package = site / "resonance_fixture.py"
+    package.write_text("VALUE = 42\n", encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "backends/ace_step/runtime_setup.py"
+    root = script.parents[2]
+    code = ("import sys,os;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
+            "from backends.ace_step.runtime_setup import create_managed_environment;"
+            "create_managed_environment(Path(sys.argv[2]),dict(os.environ,PYTHONDONTWRITEBYTECODE='1'))")
+    subprocess.run([str(python), "-E", "-s", "-B", "-c", code, str(root), str(managed)],
+                   check=True, capture_output=True, timeout=90)
+    local_python = managed / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    actual = json.loads(subprocess.check_output([str(local_python), "-E", "-s", "-B", "-c",
+        "import resonance_fixture,json;print(json.dumps([resonance_fixture.VALUE,resonance_fixture.__file__]))"], text=True))
+    assert actual[0] == 42 and Path(actual[1]).resolve() == package.resolve()
+    assert package.read_text(encoding="utf-8") == "VALUE = 42\n"

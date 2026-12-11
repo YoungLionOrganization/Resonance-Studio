@@ -598,6 +598,18 @@ cross-platform security qualification remains open. See [local API](local-api.md
   verified against an approved keyring (not yet configured).
 - No release or production update publication; new CI verification pending.
 
+## Runtime reuse and release authorization — development
+
+- Managed venvs may reference active package roots from the explicitly
+  selected virtual environment without copying packages; verify interpreter,
+  architecture, prefix and private pip before installing. External package
+  paths are references, not a security sandbox; keep the original environment.
+  Missing optional torchcodec/sentencepiece are not mandatory downloads.
+  A real two-venv regression test was added; CI/physical qualification pending.
+- Candidate identity is independent of current authorization policy; signing
+  is a separate protected, read-only operation and publication still requires
+  approved keys, authorized publisher and explicit approval.
+
 ## Open work (priority order)
 
 - [ ] P0: Local integration API, shared session controller and live CLI
