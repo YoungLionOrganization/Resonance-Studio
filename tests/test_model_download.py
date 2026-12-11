@@ -241,3 +241,141 @@ def test_corrupt_migration_journal_preserves_backup(tmp_path):
     with pytest.raises(ValueError):
         md._recover_source_migration(target)
     assert journal.exists() and (backup / "old").read_text() == "keep"
+
+
+@pytest.fixture
+def pending_source_update(tmp_path):
+    seed = tmp_path / "seed"
+    (seed / "acestep").mkdir(parents=True)
+    (seed / "acestep" / "handler.py").write_text("old source")
+    (seed / ".resonance-ace-revision").write_text("1" * 40)
+    target = prepare_source(seed, tmp_path / "runtime" / "ace")
+    (target / "checkpoints").mkdir()
+    (target / "checkpoints" / "weights").write_bytes(b"keep")
+    (seed / "acestep" / "handler.py").write_text("new source")
+    (seed / ".resonance-ace-revision").write_text("2" * 40)
+    (seed / "new.txt").write_text("new-only source")
+    return seed, target
+
+
+class InterruptedMigration(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("fail_after", (False, True))
+def test_rollback_rename_failure_retains_restored_files(pending_source_update, monkeypatch, fail_after):
+    seed, target = pending_source_update
+    backup = target.parent / ".resonance-ace-backup"
+    rename = Path.rename
+
+    def interrupt_install(path, dest):
+        result = rename(path, dest)
+        if dest == target / "new.txt":
+            raise InterruptedMigration()
+        return result
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", interrupt_install)
+        with pytest.raises(InterruptedMigration):
+            prepare_source(seed, target)
+
+    def interrupt_restore(path, dest):
+        if path == backup / "acestep":
+            if fail_after:
+                rename(path, dest)
+            raise PermissionError("synthetic restore interruption")
+        return rename(path, dest)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", interrupt_restore)
+        with pytest.raises(PermissionError, match="synthetic restore interruption"):
+            md._recover_source_migration(target)
+
+    md._recover_source_migration(target)
+    md._recover_source_migration(target)
+    assert (target / "acestep" / "handler.py").read_text() == "old source"
+    assert (target / ".resonance-ace-revision").read_text() == "1" * 40
+    assert not (target / "new.txt").exists()
+    assert (target / "checkpoints" / "weights").read_bytes() == b"keep"
+
+
+def test_recovery_resumes_cleanup_without_replaying_rollback(pending_source_update, monkeypatch):
+    seed, target = pending_source_update
+    stage = target.parent / ".resonance-ace-stage"
+    rename = Path.rename
+    rmtree = md.shutil.rmtree
+
+    def interrupt_install(path, dest):
+        result = rename(path, dest)
+        if dest == target / "new.txt":
+            raise InterruptedMigration()
+        return result
+
+    def interrupt_cleanup(path, *args, **kwargs):
+        result = rmtree(path, *args, **kwargs)
+        if path == stage:
+            raise OSError(errno.ENOSPC, "synthetic cleanup failure")
+        return result
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rename", interrupt_install)
+        with pytest.raises(InterruptedMigration):
+            prepare_source(seed, target)
+    with monkeypatch.context() as fault:
+        fault.setattr(md.shutil, "rmtree", interrupt_cleanup)
+        with pytest.raises(OSError, match="synthetic cleanup failure"):
+            md._recover_source_migration(target)
+
+    assert (target / "acestep" / "handler.py").read_text() == "old source"
+    assert not (target / "new.txt").exists()
+    (target / "new.txt").write_text("unrelated user data")
+    md._recover_source_migration(target)
+    assert (target / "new.txt").read_text() == "unrelated user data"
+
+
+@pytest.mark.parametrize("state", ["staging", "backing_up", "installing", "committed"])
+def test_failed_journal_replacement_recovers_previous_source(pending_source_update, monkeypatch, state):
+    seed, target = pending_source_update
+    replace = os.replace
+
+    def interrupt_write(src, dest):
+        if dest.name == ".resonance-ace-migration.json":
+            if json.loads(src.read_text())["state"] == state:
+                raise OSError(errno.ENOSPC, "synthetic journal failure")
+        return replace(src, dest)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "replace", interrupt_write)
+        with pytest.raises(OSError, match="synthetic journal failure"):
+            prepare_source(seed, target)
+
+    assert (target / "acestep" / "handler.py").read_text() == "old source"
+    assert (target / "checkpoints" / "weights").read_bytes() == b"keep"
+    assert not list(target.parent.glob(".resonance-ace-migration.json*"))
+    prepare_source(seed, target)
+    assert (target / "acestep" / "handler.py").read_text() == "new source"
+
+
+@pytest.mark.parametrize("state", ["staging", "committed"])
+def test_recovery_keeps_unexpected_backup_contents(pending_source_update, state):
+    _, target = pending_source_update
+    backup = target.parent / ".resonance-ace-backup"
+    stage = target.parent / ".resonance-ace-stage"
+    backup.mkdir()
+    (backup / "unknown.txt").write_text("keep")
+    journal = target.parent / ".resonance-ace-migration.json"
+    journal.write_text(json.dumps({
+        "state": state,
+        "target": str(target),
+        "stage": str(stage),
+        "backup": str(backup),
+        "from_rev": "1" * 40,
+        "to_rev": "2" * 40,
+        "old_names": [".resonance-ace-revision", "acestep"],
+        "staged_names": [".resonance-ace-revision", "acestep"],
+    }))
+
+    with pytest.raises(RuntimeError, match="Unexpected ACE backup contents"):
+        md._recover_source_migration(target)
+    assert journal.exists()
+    assert (backup / "unknown.txt").read_text() == "keep"

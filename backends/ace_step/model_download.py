@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 
@@ -277,15 +278,19 @@ def _remove_path(path):
 
 
 def _write_journal(journal_path, payload):
-    tmp = journal_path.with_suffix(".json.tmp")
-    # Exclusive creation avoids following an unexpected symlink.
-    if tmp.exists() or tmp.is_symlink():
-        tmp.unlink()
-    with tmp.open("x", encoding="utf-8") as stream:
-        json.dump(payload, stream, indent=2)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(tmp, journal_path)
+    stream = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=journal_path.parent,
+        prefix=journal_path.name + ".", suffix=".tmp", delete=False,
+    )
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            json.dump(payload, stream, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, journal_path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _entry_names(values):
@@ -334,16 +339,28 @@ def _recover_source_migration(target):
         # Legacy journal did not distinguish backup/install phases. Do not
         # guess which unbacked entries were old data. Preserve all evidence.
         raise RuntimeError("Legacy ACE migration interrupted; manual recovery required")
-    if state in ("backing_up", "installing"):
+    backup_names = {entry.name for entry in backup.iterdir()} if backup.is_dir() else set()
+    if state in ("staging", "rolled_back"):
+        if backup_names:
+            raise RuntimeError("Unexpected ACE backup contents")
+    elif state in ("backing_up", "installing", "committed"):
         old = _entry_names(record.get("old_names"))
         new = _entry_names(record.get("staged_names"))
-        if backup.is_dir() and not {entry.name for entry in backup.iterdir()} <= old:
+        if not backup_names <= old:
             raise RuntimeError("Unexpected ACE backup contents")
-        if state == "installing":
-            _restore_from_backup(target, backup, new - old)
+        present = {entry.name for entry in target.iterdir()}
+        if state == "committed":
+            if not new <= present or read_ace_revision(target) != record.get("to_rev"):
+                raise RuntimeError("Incomplete committed ACE migration; manual recovery required")
         else:
-            _restore_from_backup(target, backup)
-    elif state not in ("staging", "committed"):
+            if not old <= present | backup_names:
+                raise RuntimeError("Missing ACE backup entries; manual recovery required")
+            _restore_from_backup(target, backup, new - old if state == "installing" else ())
+            # Record completion before any cleanup, so a retry cannot repeat
+            # target mutations after the backup has already been restored.
+            record["state"] = "rolled_back"
+            _write_journal(journal_path, record)
+    else:
         raise RuntimeError("Unknown ACE migration state")
     for path in (stage, backup):
         if path.exists():
@@ -378,7 +395,6 @@ def _prepare_source_locked(seed, target):
             print(f"Already up to date ({target_rev[:8]}): {target}", flush=True)
             return target
     if not updating:
-        import tempfile
         with tempfile.TemporaryDirectory(prefix=".resonance-ace-", dir=target.parent) as tmp:
             stage = Path(tmp) / "source"
             shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
