@@ -9,7 +9,7 @@ on:
       ace_revision:
         description: Pinned ACE-Step commit hash
         type: string
-        default: f36ff660abc7b03aba2d88524f42638e2826793b
+        default: dce621408bee8c31b4fcf4811682eb9359e1bc94
       update_repository:
         type: boolean
         default: false
@@ -20,7 +20,7 @@ on:
     inputs:
       ace_revision:
         type: string
-        default: f36ff660abc7b03aba2d88524f42638e2826793b
+        default: dce621408bee8c31b4fcf4811682eb9359e1bc94
       update_repository:
         type: boolean
         default: false
@@ -111,8 +111,14 @@ jobs:
         run: |
           set -euo pipefail
           git init build-installer/ace-repo
-          git -C build-installer/ace-repo fetch --depth 1 https://github.com/ace-step/ACE-Step-1.5.git "$ACE_REVISION"
-          git -C build-installer/ace-repo checkout FETCH_HEAD
+          git -C build-installer/ace-repo remote add origin https://github.com/ACE-Music/ACE-Step-1.5.git
+          if [[ "$ACE_REVISION" == "dce621408bee8c31b4fcf4811682eb9359e1bc94" ]]; then
+            git -C build-installer/ace-repo fetch --depth 1 --no-tags origin refs/tags/v0.1.8
+          else
+            git -C build-installer/ace-repo fetch --depth 1 --no-tags origin "$ACE_REVISION"
+          fi
+          test "$(git -C build-installer/ace-repo rev-parse 'FETCH_HEAD^{commit}')" = "$ACE_REVISION"
+          git -C build-installer/ace-repo checkout --detach "$ACE_REVISION"
           extra=()
           if [[ "$UPDATE_REPOSITORY" == "true" ]]; then
             extra+=(--update-repo build-installer/update-repo)
