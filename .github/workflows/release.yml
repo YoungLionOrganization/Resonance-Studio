@@ -4,11 +4,11 @@ name: Prepare Release Candidate
 # lightweight native installers, SHA256SUMS.txt, manifest.json, sbom.json).
 # Never creates tags or GitHub Releases.
 on:
-  # Only deliberate changes to this read-only candidate workflow trigger
+  # Only deliberate changes to the release/installer workflows trigger
   # an automatic qualification build. Ordinary source pushes remain cheap.
   push:
     branches: [main]
-    paths: ['.github/workflows/release.yml']
+    paths: ['.github/workflows/release.yml', '.github/workflows/installer.yml']
   workflow_dispatch:
     inputs:
       dry_run:
