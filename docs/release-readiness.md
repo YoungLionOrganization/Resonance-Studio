@@ -48,3 +48,7 @@ Release candidate collection now requires a native setup/maintenance PASS report
 Native installer qualification additionally performs a real uv-managed CPython 3.12 download into isolated user data, validates the installed interpreter location and the actual compiled worker handshake, and creates a venv. This is not PyTorch installation or inference qualification. The acceptance report requires this test for release collection.
 
 Release candidate run #3 (48781826332) source archive completed but Linux failed during Qt download: aqt's Qt 6.8.3 package uses linux_gcc_64, not gcc_64. Corrected architecture and added diagnostic arch/prefix checks. Installer workflow changes now also trigger the read-only candidate pipeline. Actual installers are not yet qualified.
+
+### Public ACE pin for hosted candidate
+
+The historical local revision `f36ff660abc7b03aba2d88524f42638e2826793b` could not be fetched from public upstream (Actions `not our ref`, canonical GitHub API 422). Hosted builds now explicitly select `ACE-Music/ACE-Step-1.5` tag `v0.1.8`, immutable commit `dce621408bee8c31b4fcf4811682eb9359e1bc94`, and verify that the fetched tag resolves to exactly that SHA. Historical GPU measurements are not evidence for this new inference target. Its upstream project declares Python >=3.11,<3.13; ABI3 import checks on newer Python do not prove inference support. Local builds may keep the historically qualified source with an explicit revision. Physical inference and dependency qualification on the hosted pin remain required.
