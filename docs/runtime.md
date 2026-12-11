@@ -34,8 +34,10 @@ to release them. Closing the app terminates the worker.
 
 ## Distribution target (development implementation)
 
-The opt-in native IFW installer pipeline now stages Qt, a qualified
-relocatable Python payload and pinned ACE source together. The Model
+The default native IFW setup stages Qt and pinned ACE source without Python
+or PyTorch. Engine > Runtime setup discovers/checks existing interpreters and
+can install missing dependencies into a private environment after approval.
+A complete relocatable Python payload is available only in explicit offline builds. The Model
 Manager offers explicit bundled source preparation and official checkpoint
 downloads. See [installer build and verification](installer.md). No actual
 installer or update feed has been published. Platform-specific wheelhouse

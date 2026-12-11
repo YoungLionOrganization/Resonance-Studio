@@ -6,13 +6,6 @@ name: Development Installer Build
 on:
   workflow_dispatch:
     inputs:
-      variant:
-        description: Accelerator dependency variant
-        type: choice
-        default: cpu
-        options:
-          - cpu
-          - cu128
       ace_revision:
         description: Pinned ACE-Step commit hash
         type: string
@@ -31,19 +24,33 @@ jobs:
     env:
       QT_VERSION: '6.8.3'
       IFW_VERSION: '4.7'
-      PY_VERSION: '3.11.18'
+      ACE_REVISION: ${{ inputs.ace_revision }}
     steps:
-      - name: Reject invalid ACE revision or unsupported macOS CUDA request
+      - name: Validate ACE revision
         shell: bash
         run: |
-          if ! [[ "${{ inputs.ace_revision }}" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "::error::ace_revision must be a full 40-character commit SHA"
-            exit 1
+          [[ "$ACE_REVISION" =~ ^[0-9a-fA-F]{40}$ ]] || exit 1
+      - name: Fetch exact event commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
           fi
-          if [ "${{ runner.os }}" = "macOS" ] && [ "${{ inputs.variant }}" = "cu128" ]; then
-            echo "::notice::macOS has no CUDA target; building CPU runtime on macOS"
-          fi
-      - uses: actions/checkout@v4
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -55,7 +62,7 @@ jobs:
       - name: Install Qt and Qt Installer Framework
         shell: bash
         run: |
-          python -m pip install -q aqtinstall uv
+          python -m pip install -q aqtinstall
           if [ "${{ runner.os }}" = "Linux" ]; then
             aqt_os=linux; aqt_arch=gcc_64; ifw_host=linux
           elif [ "${{ runner.os }}" = "Windows" ]; then
@@ -77,58 +84,26 @@ jobs:
           ifw_bin="$(echo "$RUNNER_TEMP/ifw/Tools/QtInstallerFramework/"*/bin)"
           echo "IFW_ROOT=$(dirname "$ifw_bin")" >> "$GITHUB_ENV"
           echo "$ifw_bin" >> "$GITHUB_PATH"
-      - name: Restore wheelhouse cache
-        uses: actions/cache@v4
-        with:
-          path: build-installer/wheelhouse
-          key: wheelhouse-${{ runner.os }}-${{ runner.arch }}-py${{ env.PY_VERSION }}-${{ inputs.variant }}-qt${{ env.QT_VERSION }}-ace${{ inputs.ace_revision }}-${{ hashFiles('packaging/requirements-inference.in', 'packaging/locks/*.lock') }}
-      - name: Prepare standalone Python runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv python install "$PY_VERSION"
-          py_base="$(dirname "$(dirname "$(uv python find "$PY_VERSION")")")"
-          mkdir -p build-installer/wheelhouse
-          variant="${{ inputs.variant }}"
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            variant=cpu
-          fi
-          if [ "${{ runner.os }}" = "Linux" ] && [ "${{ runner.arch }}" = "X64" ] && [ -f "packaging/locks/linux-x86_64-${variant}.lock" ]; then
-            lock="packaging/locks/linux-x86_64-${variant}.lock"
-          else
-            lock="build-installer/resolved-${{ runner.os }}-${variant}.lock"
-            if [ "$variant" = "cu128" ]; then
-              sed 's/^torch==2\.10\.0$/torch==2.10.0+cu128/; s/^torchaudio==2\.10\.0$/torchaudio==2.10.0+cu128/' packaging/requirements-inference.in \
-                | uv pip compile --generate-hashes --python "$py_base" --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match - -o "$lock"
-            else
-              uv pip compile --generate-hashes --python "$py_base" --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match packaging/requirements-inference.in -o "$lock"
-            fi
-          fi
-          extra_index="https://download.pytorch.org/whl/${variant}"
-          "$py_base"/bin/python3 -E -s -m pip download --only-binary=:all: --require-hashes --extra-index-url "$extra_index" -r "$lock" -d build-installer/wheelhouse 2>/dev/null \
-            || "$py_base"/python.exe -E -s -m pip download --only-binary=:all: --require-hashes --extra-index-url "$extra_index" -r "$lock" -d build-installer/wheelhouse
-          python scripts/prepare_python.py --base "$py_base" --wheelhouse build-installer/wheelhouse --requirements "$lock" --output build-installer/python-runtime
       - name: Clone pinned ACE-Step source and build IFW installer
         shell: bash
         run: |
           set -euo pipefail
           git init build-installer/ace-repo
-          git -C build-installer/ace-repo fetch --depth 1 https://github.com/ace-step/ACE-Step-1.5.git "${{ inputs.ace_revision }}"
+          git -C build-installer/ace-repo fetch --depth 1 https://github.com/ace-step/ACE-Step-1.5.git "$ACE_REVISION"
           git -C build-installer/ace-repo checkout FETCH_HEAD
           python scripts/build_installer.py \
-            --python-prefix build-installer/python-runtime \
             --ace-repo build-installer/ace-repo \
-            --ace-revision "${{ inputs.ace_revision }}" \
+            --ace-revision "$ACE_REVISION" \
             --ifw-root "$IFW_ROOT" \
             --build-dir build-installer/ifw \
             --parallel 2
       - name: Upload development installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: resonance-studio-installer-${{ runner.os }}-${{ runner.arch }}-${{ inputs.variant }}
+          name: resonance-studio-installer-${{ runner.os }}-${{ runner.arch }}-setup
           path: |
-            build-installer/ifw/installers/*.run
-            build-installer/ifw/installers/*.exe
-            build-installer/ifw/installers/*.dmg
+            build-installer/ifw/installers/setup/*.run
+            build-installer/ifw/installers/setup/*.exe
+            build-installer/ifw/installers/setup/*.dmg
           if-no-files-found: error
           retention-days: 7

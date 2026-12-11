@@ -9,14 +9,44 @@ for component management and uninstall. An online update repository,
 signing/notarization, clean-machine repair/upgrade qualification and
 platform-specific runtime locks are still release gates.
 
-## 1. Prepare Python
+## Default: lightweight setup installer
+
+The normal IFW installer includes the native application, Qt deployment,
+worker scripts, pinned ACE source and optional MCP, but **no Python interpreter,
+PyTorch wheels, CUDA wheel payload or model weights**. Build on the target OS:
+
+```sh
+python scripts/build_installer.py --ace-repo /path/to/ACE-Step-1.5 \
+  --ifw-root /path/to/QtIFW
+```
+
+Output: `build-installer/installers/setup`. The default 200 MiB budget is a
+build guard, not a measured package size. The manual installer workflow now
+builds this flavor on all three OSes without preparing a PyTorch wheelhouse.
+
+On first launch, Runtime setup is offered if Python or ACE source is missing.
+Engine > Runtime setup also lets users select an existing interpreter or
+browse for one, check its imports and actual CUDA availability, then reuse it
+without downloading Python or packages. Newer versions are accepted when
+checks pass; this is an import-level check, not inference qualification.
+If packages are missing, choose CPU or NVIDIA CUDA and explicitly approve
+installation into a new private venv with system-site-packages. Working
+inherited top-level packages are constrained at their observed versions;
+missing dependencies use tested top-level pins. Conflicts or unavailable
+wheels fail rather than silently downgrading the selected system interpreter.
+Transitive resolution is not yet a complete hash-locked flexible-version
+runtime. No Python is installed automatically when absent: obtain Python
+from the OS or python.org and select it. The no-Python native provisioning
+flow and driver/version-aware recommendation remain open.
+
+## Optional offline installer: prepare Python
 
 Do not copy a system venv: it can reference the original interpreter
 and libraries. Obtain a trusted relocatable CPython distribution with
 pip and a matching native wheelhouse, including the chosen PyTorch
 CPU/CUDA backend, ACE dependencies and transitive dependencies.
 Use an audited full pinned hash-lock for each OS/architecture/device
-variant. Those wheelhouses and locks are not yet supplied by this project.
+variant. Linux CPU/CUDA locks exist; portable wheelhouses and Windows/macOS locks remain external inputs.
 
 ```sh
 python scripts/prepare_python.py --base /path/to/portable-python \
@@ -30,10 +60,10 @@ packaging preflight checks the interpreter prefix, critical imports,
 ACE source imports and worker handshake. A standalone Python prefix
 prepared by another trusted process can also be supplied directly.
 
-## 2. Build an installer
+## Build the optional large offline installer
 
 ```sh
-python scripts/build_installer.py --python-prefix /path/to/resonance-python \
+python scripts/build_installer.py --offline --python-prefix /path/to/resonance-python \
   --ace-repo /path/to/ACE-Step-1.5 --ifw-root /path/to/QtIFW
 ```
 
@@ -44,12 +74,11 @@ selected revision, configures the installer build, runs CTest, stages
 Qt + native binaries + Python + ACE source in a Unicode/space path,
 checks relocated Python imports and exercises the installed native
 CLI and Studio smoke session. It then rebuilds without test hooks and
-runs CPack IFW. Output: build-installer/installers. No tag, release
+runs CPack IFW. Output: build-installer/installers/offline. No tag, release
 or upload is performed.
 
-Mandatory components: Studio/CLI and Python/ACE runtime.
-Optional component: MCP adapter. All are included in the offline
-installer. A Qt deployment script supplies Qt runtime libraries/plugins;
+Mandatory components: Studio/CLI and ACE source. Optional component: MCP.
+The explicit offline flavor additionally includes portable Python and its dependencies. A Qt deployment script supplies Qt runtime libraries/plugins;
 OS drivers and system libraries remain host prerequisites. Do not
 distribute Qt, Python dependencies or ACE source until license notices
 and redistribution obligations have been reviewed.

@@ -32,7 +32,7 @@ cmake --install build --config Release --prefix stage
 ## Installer development
 
 See [native installer, Python runtime preparation and model downloads](docs/installer.md).
-The IFW build requires a prepared, qualified platform-specific Python runtime.
+The default IFW setup is lightweight and reuses compatible installed Python environments; a complete offline Python runtime is an explicit optional build.
 
 ## Platform and qualification limits
 

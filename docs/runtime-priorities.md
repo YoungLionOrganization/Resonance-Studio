@@ -554,6 +554,24 @@ cross-platform security qualification remains open. See [local API](local-api.md
   clean-machine Linux distribution checks, live Hub download/resume test, signed
   IFW update repository qualification, and maintainer sign-off for `v0.1.0`.
 
+## Lightweight distribution — 2026-12-11
+
+- Default IFW setup excludes Python/PyTorch; 200 MiB size gate (target,
+  not a measured artifact). Explicit --offline retains the qualified large
+  distribution path. Manual native installer CI builds the thin flavor.
+- Runtime setup discovers existing Python/venv/Conda/PATH candidates and
+  probes actual imports, matching Torch/TorchAudio and CUDA availability.
+  Reuse newer compatible runtime without downloads; explicit CPU/CUDA
+  provisioning installs missing dependencies into an isolated environment,
+  constraining already healthy top-level versions. No system pip changes.
+- Missing Python still requires user installation or selection; no native
+  signed bootstrap download yet. Flexible-version dependency resolution,
+  cancellation of subprocess trees, driver recommendations and physical
+  thin installer tests remain open. Existing offline qualification is
+  historical evidence, not evidence for the new setup.
+- Suppress worker/download bytecode writes in installed prefixes.
+- No public release or update feed.
+
 ## Open work (priority order)
 
 - [ ] P0: Local integration API, shared session controller and live CLI
