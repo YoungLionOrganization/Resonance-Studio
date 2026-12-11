@@ -253,6 +253,9 @@ def main():
         for name in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
             environment.pop(name, None)
         run(native_dir / ("resonance-cli" + exe), "--help", env=environment, timeout=30)
+        if os.name == "nt":
+            run(sys.executable, ROOT / "scripts/verify_supervisor.py",
+                native_dir / "resonance-setup-supervisor.exe", timeout=60)
         run(native_dir / ("resonance-studio" + exe), "--smoke-test", "--automation-generate",
             "--automation-control", "--automation-results", "--cli-smoke-test",
             native_dir / ("resonance-cli" + exe), env=environment, timeout=60)

@@ -71,6 +71,10 @@ jobs:
         run: cmake --build build --config Release --parallel 2
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify Windows setup process-tree cancellation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python scripts/verify_supervisor.py build/Release/resonance-setup-supervisor.exe
       - name: Verify staged installation
         run: cmake --install build --config Release --prefix stage
       - name: Verify portable backend contracts
