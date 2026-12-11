@@ -658,3 +658,5 @@ measurements or completions only when verified.
 - Development: installer acceptance harness (`scripts/verify_installer.py`) added for actual native installation, component removal/reinstallation, local upgrade and purge. Test execution remains required; no new physical qualification claimed.
 
 - Development: native runtime setup now displays driver-aware CUDA 12.8 recommendations without changing inference settings. Additional wheel variants and physical qualification remain open.
+
+- Runtime setup distinguishes ABI3 compatibility from the selected ACE source's declared Python compatibility range and refuses package installation into an incompatible interpreter. Native Cython release compilation disables Unix compiler debug information; installer size impact requires measurement.

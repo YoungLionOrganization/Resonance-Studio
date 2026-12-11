@@ -144,3 +144,12 @@ def test_free_threaded_build_rejected_even_when_gil_enabled(tmp_path, monkeypatc
     monkeypatch.setattr(sysconfig, "get_config_var", lambda key: 1 if key == "Py_GIL_DISABLED" else None)
     report = probe(tmp_path, "existing")
     assert not report["abi_compatible"] and report["free_threaded"]
+
+
+def test_selected_ace_python_range_is_separate_from_extension_abi(tmp_path):
+    from backends.ace_step.runtime_setup import source_python_requirement
+    (tmp_path/"pyproject.toml").write_text('[project]\nrequires-python = ">=3.11,<3.13"\n[tool.example]\n',encoding="utf-8")
+    assert source_python_requirement(tmp_path,(3,10,22)) == (">=3.11,<3.13",False)
+    assert source_python_requirement(tmp_path,(3,11,18)) == (">=3.11,<3.13",True)
+    assert source_python_requirement(tmp_path,(3,12,16)) == (">=3.11,<3.13",True)
+    assert source_python_requirement(tmp_path,(3,14,10)) == (">=3.11,<3.13",False)

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import sysconfig
@@ -48,6 +49,44 @@ def _probe_accelerators(torch_module):
     return caps
 
 
+def source_python_requirement(source, version=None):
+    """Inspect the selected ACE project's declared Python range without imports.
+
+    ACE currently uses simple comma-separated numeric bounds. For unfamiliar
+    specifiers, defer to the packaging library when available, otherwise fail
+    closed rather than install packages into an unqualified interpreter.
+    """
+    config = Path(source) / "pyproject.toml"
+    if not config.is_file():
+        return "", True
+    project = re.search(r"(?ms)^\\[project\\]\\s*$(.*?)(?=^\\[|\\Z)",
+                        config.read_text(encoding="utf-8"))
+    match = re.search(r'''(?m)^\\s*requires-python\\s*=\\s*["']([^"']+)["']''',
+                      project.group(1) if project else "")
+    if not match:
+        return "", True
+    requirement = match.group(1).strip()
+    version = tuple(version or sys.version_info[:3])
+    for bound in requirement.split(","):
+        part = re.fullmatch(r"(>=|<=|==|!=|>|<)\\s*([0-9]+(?:\\.[0-9]+){1,2})", bound.strip())
+        if not part:
+            try:
+                from packaging.specifiers import SpecifierSet
+                return requirement, SpecifierSet(requirement).contains(".".join(map(str,version)))
+            except (ImportError, ValueError):
+                return requirement, False
+        op, raw = part.groups()
+        rhs = tuple(map(int, raw.split(".")))
+        lhs = version
+        width = max(len(lhs),len(rhs))
+        lhs += (0,)*(width-len(lhs))
+        rhs += (0,)*(width-len(rhs))
+        if not {"<":lhs<rhs,"<=":lhs<=rhs,">":lhs>rhs,">=":lhs>=rhs,
+                "==":lhs==rhs,"!=":lhs!=rhs}[op]:
+            return requirement, False
+    return requirement, True
+
+
 def probe(source, variant, importer=importlib.import_module):
     abi_ok = (
         sys.implementation.name == "cpython"
@@ -62,6 +101,8 @@ def probe(source, variant, importer=importlib.import_module):
         "arch": platform.machine(),
         "abi_compatible": abi_ok,
         "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+        "source_python_requirement": "",
+        "source_python_compatible": False,
         "accelerators": _probe_accelerators(None),
         "versions": {},
         "distributions": {},
@@ -75,6 +116,13 @@ def probe(source, variant, importer=importlib.import_module):
     source = Path(source).resolve()
     if not (source / "acestep").is_dir():
         report["problems"].append("ACE source not found")
+        return report
+    requirement, compatible = source_python_requirement(source)
+    report["source_python_requirement"] = requirement
+    report["source_python_compatible"] = compatible
+    if not compatible:
+        report["problems"].append("ACE source requires Python " + requirement +
+                                  "; select a compatible existing interpreter")
         return report
     sys.path.insert(0, str(source))
     try:
@@ -267,6 +315,9 @@ def main():
         if (sys.implementation.name != "cpython" or sys.version_info < (3, 10)
                 or sysconfig.get_config_var("Py_GIL_DISABLED")):
             parser.error("Standard CPython 3.10+ required")
+        requirement, compatible = source_python_requirement(args.ace_source)
+        if not compatible:
+            parser.error("Selected ACE source requires Python " + requirement)
         install(args.install, args.ace_source.resolve(), args.variant, args.requirements.resolve())
         return 0
     if args.plan and (not args.requirements or not args.requirements.is_file()):

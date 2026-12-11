@@ -65,12 +65,15 @@ def build(output, parallel):
         temp = Path(temporary)
         payload = temp / "payload"
         payload.mkdir()
+        # Do not ship compiler debug information in normal native payloads.
+        # Python's Unix sysconfig often adds -g even for optimized extensions.
+        flags = [] if os.name == "nt" else ["-g0"]
         extensions = [Extension(f"backends.ace_step.{p.stem}", [str(p)],
                                 define_macros=[("Py_LIMITED_API", "0x030A0000")],
-                                py_limited_api=True) for p in sources]
+                                extra_compile_args=flags, py_limited_api=True) for p in sources]
         extensions.append(Extension("mcp.resonance_mcp", [str(ROOT / "mcp/resonance_mcp.py")],
                                     define_macros=[("Py_LIMITED_API", "0x030A0000")],
-                                    py_limited_api=True))
+                                    extra_compile_args=flags, py_limited_api=True))
         modules = cythonize(extensions, build_dir=str(temp / "generated"),
                             nthreads=parallel, compiler_directives={
                                 "language_level": 3, "annotation_typing": False,

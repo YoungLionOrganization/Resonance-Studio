@@ -185,7 +185,8 @@ void Workspace::showRuntimeSetup()
                 planAvailable=checkedPlan.value("variant").toString()==checkedVariant &&
                     checkedPlan.value("probe").isObject() && checkedPlan.value("wanted").isArray() &&
                     checkedPlan.value("ready").isBool() &&
-                    checkedPlan.value("probe").toObject().value("abi_compatible").toBool();
+                    checkedPlan.value("probe").toObject().value("abi_compatible").toBool() &&
+                    checkedPlan.value("probe").toObject().value("source_python_compatible").toBool();
             }
             ok=planAvailable && checkedPlan.value("ready").toBool();
         }
