@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 RELEASES = Path(__file__).resolve().parent
 MANIFEST = "manifest.json"
@@ -222,6 +223,43 @@ def verify_signature(candidate_dir: Path) -> None:
                 str(signature), str(candidate_dir / MANIFEST))
 
 
+def sign_candidate(candidate_dir: Path, *, meta: dict, allowed: set[str],
+                   actor: str, expected_commit: str, fingerprint: str,
+                   private_key: str, passphrase: str) -> None:
+    """Sign only a complete, independently selected candidate. No publication."""
+    require(actor in meta.get("publishers", []), "Signing blocked: actor is not authorized")
+    require(bool(expected_commit), "Signing blocked: expected commit required")
+    preflight(candidate_dir, meta=meta, allowed=allowed, mode="validate",
+              expected_commit=expected_commit, require_all=True)
+    require(TRUSTED_KEYRING.is_file() and not TRUSTED_KEYRING.is_symlink(),
+            "Signing blocked: approved verification keyring missing")
+    require(bool(re.fullmatch(r"(?:[0-9A-F]{40}|[0-9A-F]{64})", fingerprint)),
+            "Signing blocked: full uppercase fingerprint required")
+    require(bool(private_key.strip()), "Signing blocked: private key missing")
+    signature = candidate_dir / SIGNATURE
+    require(not signature.exists() and not signature.is_symlink(), "Signature already exists")
+    with tempfile.TemporaryDirectory(prefix="resonance-sign-") as directory:
+        home = Path(directory)
+        home.chmod(0o700)
+        command = ["gpg", "--homedir", str(home), "--batch", "--no-tty"]
+        imported = subprocess.run(command + ["--import"], input=private_key.encode(),
+                                  capture_output=True, check=False, timeout=30)
+        require(imported.returncode == 0, "Signing key import failed")
+        temporary_signature = home / SIGNATURE
+        signed = subprocess.run(command + ["--pinentry-mode", "loopback",
+                                "--passphrase-fd", "0", "--local-user", fingerprint,
+                                "--output", str(temporary_signature), "--detach-sign",
+                                str(candidate_dir / MANIFEST)],
+                                input=(passphrase + "\n").encode(), capture_output=True,
+                                check=False, timeout=60)
+        require(signed.returncode == 0 and temporary_signature.is_file(), "Manifest signing failed")
+        # Verify with the independently approved keyring before exposing a signature.
+        run_command("gpgv", "--keyring", str(TRUSTED_KEYRING.resolve()),
+                    str(temporary_signature), str(candidate_dir / MANIFEST))
+        with signature.open("xb") as stream:
+            stream.write(temporary_signature.read_bytes())
+
+
 def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, actor: str = "", expected_commit: str | None = None, require_all: bool = False) -> dict:
     require(mode in ("validate", "publish"), f"Unsupported mode: {mode}")
     if expected_commit is not None:
@@ -318,6 +356,10 @@ def main() -> int:
     p_pre.add_argument("--commit")
     p_pre.add_argument("--require-all", action="store_true")
 
+    p_sign = sub.add_parser("sign")
+    p_sign.add_argument("candidate", type=Path)
+    p_sign.add_argument("--commit", required=True)
+
     p_pub = sub.add_parser("publish")
     p_pub.add_argument("candidate", type=Path)
     p_pub.add_argument("--mode", default=os.environ.get("RELEASE_MODE", "validate"))
@@ -353,6 +395,14 @@ def main() -> int:
         return 0
 
     actor = os.environ.get("GITHUB_ACTOR", "")
+    if args.command == "sign":
+        sign_candidate(args.candidate.resolve(), meta=meta, allowed=allowed,
+                       actor=actor, expected_commit=args.commit,
+                       fingerprint=os.environ.get("RESONANCE_SIGNING_FINGERPRINT", ""),
+                       private_key=os.environ.get("RESONANCE_SIGNING_PRIVATE_KEY", ""),
+                       passphrase=os.environ.get("RESONANCE_SIGNING_PASSPHRASE", ""))
+        print("Manifest signed and verified; no publication performed")
+        return 0
     manifest = preflight(
         args.candidate.resolve(),
         meta=meta,

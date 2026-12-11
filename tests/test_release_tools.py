@@ -131,3 +131,38 @@ def test_candidate_identity_independent_of_publisher_policy(tmp_path, monkeypatc
         (out / "unlisted.txt").write_text("unexpected")
         rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
                       actor="reviewer", expected_commit="b"*64)
+
+
+def test_real_manifest_signature_and_tampering(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    if not shutil.which("gpg") or not shutil.which("gpgv"):
+        pytest.skip("GnuPG tools not installed")
+    meta, allowed, out = full_candidate(tmp_path)
+    meta["publishers"] = ["reviewer"]
+    home = tmp_path / "test-gnupg"
+    home.mkdir(mode=0o700)
+    cmd = ["gpg", "--homedir", str(home), "--batch", "--no-tty"]
+    subprocess.run(cmd + ["--pinentry-mode", "loopback", "--passphrase", "",
+                          "--quick-generate-key", "Test only <test@example.invalid>",
+                          "ed25519", "sign", "1d"], check=True, capture_output=True)
+    listing = subprocess.check_output(cmd + ["--with-colons", "--list-secret-keys"], text=True)
+    fingerprint = next(line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr:"))
+    private = subprocess.check_output(cmd + ["--armor", "--export-secret-keys", fingerprint], text=True)
+    keyring = tmp_path / "test-only.gpg"
+    keyring.write_bytes(subprocess.check_output(cmd + ["--export", fingerprint]))
+    monkeypatch.setattr(rel, "TRUSTED_KEYRING", keyring)
+    with pytest.raises(ValueError, match="not authorized"):
+        rel.sign_candidate(out, meta=meta, allowed=allowed, actor="other",
+                           expected_commit="b"*64, fingerprint=fingerprint,
+                           private_key=private, passphrase="")
+    rel.sign_candidate(out, meta=meta, allowed=allowed, actor="reviewer",
+                       expected_commit="b"*64, fingerprint=fingerprint,
+                       private_key=private, passphrase="")
+    rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
+                  actor="reviewer", expected_commit="b"*64)
+    manifest = out / rel.MANIFEST
+    manifest.write_text(manifest.read_text() + "\n")
+    with pytest.raises(ValueError, match="gpgv failed"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
+                      actor="reviewer", expected_commit="b"*64)

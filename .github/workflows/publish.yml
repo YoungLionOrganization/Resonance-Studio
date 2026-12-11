@@ -16,10 +16,14 @@ on:
         required: true
         type: string
       mode:
-        description: Validation or gated publication
+        description: Validation, protected signing, or gated publication
         type: choice
         default: validate
-        options: [validate, publish]
+        options: [validate, sign, publish]
+      sign_run_id:
+        description: Successful protected signing run ID (required for publish)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
         shell: bash
         run: |
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || exit 1
-          [[ "$RELEASE_MODE" == "validate" || "$RELEASE_MODE" == "publish" ]] || exit 1
+          [[ "$RELEASE_MODE" == "validate" || "$RELEASE_MODE" == "sign" || "$RELEASE_MODE" == "publish" ]] || exit 1
       - name: Fetch exact event commit
         shell: bash
         env:
@@ -85,16 +89,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Preflight candidate checksums and release gate
-        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$CANDIDATE_COMMIT" --require-all
+        run: python3 releases/release.py preflight candidate --mode validate --commit "$CANDIDATE_COMMIT" --require-all
 
-  publish:
-    if: inputs.mode == 'publish'
+  sign:
+    if: inputs.mode == 'sign'
     needs: preflight
     runs-on: ubuntu-24.04
-    environment: release
+    environment: release-signing
     permissions:
       actions: read
-      contents: write
+      contents: read
     env:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
@@ -142,6 +146,97 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Sign verified manifest without publication
+        env:
+          RESONANCE_SIGNING_PRIVATE_KEY: ${{ secrets.RESONANCE_SIGNING_PRIVATE_KEY }}
+          RESONANCE_SIGNING_PASSPHRASE: ${{ secrets.RESONANCE_SIGNING_PASSPHRASE }}
+          RESONANCE_SIGNING_FINGERPRINT: ${{ vars.RESONANCE_SIGNING_FINGERPRINT }}
+        run: python3 releases/release.py sign candidate --commit "$CANDIDATE_COMMIT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest-signature
+          path: candidate/manifest.json.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: inputs.mode == 'publish'
+    needs: preflight
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    env:
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      RELEASE_MODE: ${{ inputs.mode }}
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+      SIGN_RUN_ID: ${{ inputs.sign_run_id }}
+    steps:
+      - name: Fetch exact event commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
+          fi
+          unset auth GH_TOKEN
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify candidate workflow provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
+          git cat-file -e "$CANDIDATE_COMMIT^{commit}"
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: candidate
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify signing run provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SIGN_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGN_RUN_ID" > signing-run.json
+          python -c 'import json,os; r=json.load(open("signing-run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/publish.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest-signature
+          path: signature
+          run-id: ${{ inputs.sign_run_id }}
+          github-token: ${{ github.token }}
+      - name: Attach and verify signature for this exact candidate
+        shell: bash
+        run: |
+          test -f signature/manifest.json.sig
+          test ! -e candidate/manifest.json.sig
+          cp signature/manifest.json.sig candidate/manifest.json.sig
+          python3 releases/release.py preflight candidate --mode publish --commit "$CANDIDATE_COMMIT" --require-all
       - name: Publish immutable release candidate
         env:
           GH_TOKEN: ${{ github.token }}

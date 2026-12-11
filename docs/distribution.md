@@ -49,3 +49,25 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 - **macOS:** Requires Developer ID Application + Installer signing (`codesign --options runtime`), `xcrun notarytool`, and `xcrun stapler` before DMG/Homebrew Cask distribution.
 
 Publication requires an explicit `candidate_commit` and `build_run_id`. The trusted current main checkout supplies publication policy and approved keys; the candidate must be a successful release run of an ancestor of that checkout. Changing publisher authorization does not change candidate identity. No publisher or production key is configured automatically.
+
+
+### Protected signing procedure (not configured)
+
+1. Maintainer approves the public verification keyring at
+   `releases/trusted-release-keys.gpg` and authorized publishers separately.
+2. Configure required reviewers and main-only restrictions for the
+   `release-signing` and `release` GitHub environments. The repository
+   workflow alone does not establish environment protection.
+3. In the signing environment set secret `RESONANCE_SIGNING_PRIVATE_KEY`,
+   optional secret `RESONANCE_SIGNING_PASSPHRASE`, and variable
+   `RESONANCE_SIGNING_FINGERPRINT` (full uppercase fingerprint).
+4. Dispatch Publish Release with mode `validate`, build run ID and exact
+   candidate commit. After independent qualification, dispatch `sign`
+   with the same inputs. This produces only a detached signature artifact.
+5. Only after explicit publication approval, select `publish` with that
+   signing run ID and the same candidate identity. GPG verification binds
+   the signature to the exact candidate even across authorization commits.
+
+No signing credential, approved keyring or production authorization has been
+created by this development change. Platform signing/notarization and
+physical qualification remain separate release gates.
