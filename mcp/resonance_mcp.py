@@ -192,11 +192,7 @@ def invoke_cli(method: str, arguments: dict, *, timeout: float = CLI_TIMEOUT_SEC
     windows = sys.platform.startswith("win")
     if windows and Path(cli).suffix.lower() != ".exe":
         raise OSError("RESONANCE_CLI must select a native .exe on Windows")
-    cmd = [cli]
-    smoke_dir = os.environ.get("RESONANCE_SMOKE_SESSION_DIR", "").strip()
-    if smoke_dir:
-        cmd.extend(["--smoke-session-directory", smoke_dir])
-    cmd.extend(["call", method, json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))])
+    cmd = [cli, "call", method, json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))]
     if windows and len(subprocess.list2cmdline(cmd).encode("utf-16-le")) // 2 >= MAX_WINDOWS_COMMAND_UNITS:
         raise OSError("Tool arguments exceed the Windows command-line limit")
     proc = subprocess.run(

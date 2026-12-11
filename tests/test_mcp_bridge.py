@@ -183,7 +183,6 @@ def test_stdio_subprocess_with_fake_cli(tmp_path):
         encoding="utf-8",
     )
     env = dict(os.environ, RESONANCE_CLI=sys.executable, PYTHONIOENCODING="latin-1", PYTHONUTF8="0")
-    env.pop("RESONANCE_SMOKE_SESSION_DIR", None)
     payload = "".join(
         json.dumps(m, ensure_ascii=False) + "\n"
         for m in (
@@ -206,7 +205,6 @@ def test_cli_timeout_returns_tool_error_and_session_stays_live(tmp_path, monkeyp
     (tmp_path / "call").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RESONANCE_CLI", sys.executable)
-    monkeypatch.delenv("RESONANCE_SMOKE_SESSION_DIR", raising=False)
     replies = _roundtrip(
         [
             INITIALIZE,
@@ -225,7 +223,6 @@ def test_cli_timeout_returns_tool_error_and_session_stays_live(tmp_path, monkeyp
 
 def test_windows_cli_requires_executable_and_fits_command_line(monkeypatch):
     monkeypatch.setattr(mcp, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.delenv("RESONANCE_SMOKE_SESSION_DIR", raising=False)
     monkeypatch.setenv("RESONANCE_CLI", "resonance-cli.cmd")
     with pytest.raises(OSError, match="must select a native .exe"):
         mcp.invoke_cli("status", {})
