@@ -67,7 +67,7 @@ def build(output, parallel):
         extensions = [Extension(f"backends.ace_step.{p.stem}", [str(p)],
                                 define_macros=[("Py_LIMITED_API", "0x030A0000")],
                                 py_limited_api=True) for p in sources]
-        extensions.append(Extension("resonance_mcp_native", [str(ROOT / "mcp/resonance_mcp.py")],
+        extensions.append(Extension("mcp.resonance_mcp", [str(ROOT / "mcp/resonance_mcp.py")],
                                     define_macros=[("Py_LIMITED_API", "0x030A0000")],
                                     py_limited_api=True))
         modules = cythonize(extensions, build_dir=str(temp / "generated"),
@@ -89,13 +89,13 @@ def build(output, parallel):
                 launcher("backends.ace_step." + name, "Path(__file__).resolve().parents[2]", name != "local_worker"),
                 encoding="utf-8")
         mcp = payload / "mcp"
-        mcp.mkdir()
-        binaries = list(payload.glob("resonance_mcp_native.*"))
+        binaries = [p for p in mcp.glob("resonance_mcp.*")
+                    if p.name.endswith((".abi3.so", ".pyd"))]
         if len(binaries) != 1:
             raise RuntimeError("MCP native module missing")
-        binaries[0].rename(mcp / binaries[0].name)
+        (mcp / "__init__.py").write_text("", encoding="utf-8")
         (mcp / "resonance_mcp.py").write_text(
-            launcher("resonance_mcp_native", "Path(__file__).resolve().parent"), encoding="utf-8")
+            launcher("mcp.resonance_mcp", "Path(__file__).resolve().parent.parent"), encoding="utf-8")
         for source in sources:
             binaries = [p for p in path.glob(source.stem + ".*")
                         if p.name.endswith((".abi3.so", ".pyd"))]
@@ -133,6 +133,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--parallel", type=int, default=2)
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--contract-tests", action="store_true", help="Exercise native modules using isolated existing regression tests")
     args = parser.parse_args()
     if args.parallel < 1:
         parser.error("--parallel must be positive")
@@ -140,6 +141,24 @@ def main():
         verify(args.output.resolve())
     else:
         build(args.output, args.parallel)
+    if args.contract_tests:
+        # The test directory and working directory must both be outside the
+        # source tree, otherwise pytest may silently import the source modules.
+        with tempfile.TemporaryDirectory(prefix="resonance-native-tests-") as temporary:
+            root = Path(temporary)
+            shutil.copytree(args.output.resolve(), root / "payload")
+            isolated = root / "payload"
+            tests = isolated / "tests"
+            tests.mkdir()
+            for name in ("test_worker_protocol.py", "test_model_download.py",
+                         "test_runtime_setup.py", "test_mcp_bridge.py"):
+                shutil.copyfile(ROOT / "tests" / name, tests / name)
+            env = dict(os.environ)
+            env.pop("PYTHONPATH", None)
+            env.pop("PYTHONHOME", None)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            subprocess.run([sys.executable, "-E", "-s", "-B", "-m", "pytest", "-q", "tests"],
+                           cwd=isolated, env=env, check=True, timeout=180)
 
 
 if __name__ == "__main__":

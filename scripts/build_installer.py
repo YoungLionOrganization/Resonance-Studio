@@ -87,6 +87,8 @@ def main():
             expected = {"__init__.py", "local_worker.py", "runtime_setup.py", "model_download.py"}
             if {p.name for p in (data / "backends/ace_step").glob("*.py")} != expected:
                 raise RuntimeError("Unexpected first-party Python source in staged installation")
+            if {p.name for p in (data / "mcp").glob("*.py")} != {"__init__.py", "resonance_mcp.py"}:
+                raise RuntimeError("Unexpected MCP Python source in staged installation")
             if sys.platform == "darwin" and (stage / "resonance-studio.app/Contents/MacOS/backends").exists():
                 raise RuntimeError("Unexpected developer backend in macOS bundle")
         installed_prefix = data / "runtime/python"
