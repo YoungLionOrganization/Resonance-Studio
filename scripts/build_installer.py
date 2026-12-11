@@ -141,6 +141,8 @@ def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
         "version": version,
         "commit": commit,
         "qualification": "development-unsigned",
+        "platform": sys.platform,
+        "arch": platform.machine(),
         "files": files,
     }
     (repo_dir / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

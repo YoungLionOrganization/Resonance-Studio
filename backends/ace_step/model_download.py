@@ -191,7 +191,7 @@ def verify_downloaded_file(path, entry):
         blob = getattr(entry, "blob_id", None)
         if isinstance(blob, str) and re.fullmatch(r"[0-9a-fA-F]{40}", blob):
             digest = hashlib.sha1(usedforsecurity=False)
-            digest.update(f"blob {entry.size}\\0".encode("ascii").replace(b"\\0", b"\0"))
+            digest.update(f"blob {entry.size}".encode("ascii") + bytes([0]))
             with path.open("rb") as stream:
                 for block in iter(lambda: stream.read(4 * 1024 * 1024), b""):
                     digest.update(block)

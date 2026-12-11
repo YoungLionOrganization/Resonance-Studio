@@ -1,0 +1,221 @@
+"""Opt-in native IFW acceptance suite; no production feed or existing install is touched.
+
+Run on the target OS, preferably a disposable clean account or VM.
+Reports are written under gpu-validation, with no models or installer binaries.
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+STUDIO = "xyz.younglion.resonancestudio.studio"
+RUNTIME = "xyz.younglion.resonancestudio.runtime"
+MCP = "xyz.younglion.resonancestudio.mcp"
+FLAGS = ["--accept-licenses", "--default-answer", "--confirm-command"]
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024*1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_local_repo(root):
+    root = root.resolve()
+    manifest = json.loads((root / "repository-manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("platform") != sys.platform or manifest.get("arch", "").lower() != platform.machine().lower():
+        raise ValueError("Local update repository platform or architecture mismatch")
+    entries = manifest.get("files", {})
+    actual = set()
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Symlink in update repository")
+        if path.is_file() and path.name != "repository-manifest.json":
+            actual.add(path.relative_to(root).as_posix())
+    if actual != set(entries) or "Updates.xml" not in actual:
+        raise ValueError("Update repository inventory mismatch")
+    for name in actual:
+        p = root / name
+        item = entries[name]
+        if p.stat().st_size != item["size_bytes"] or sha256_file(p) != item["sha256"]:
+            raise ValueError("Update repository checksum mismatch: " + name)
+    return manifest
+
+
+def bundle_executable(path):
+    if path.is_file():
+        return path
+    bundle = path / "Contents"
+    import plistlib
+    with (bundle / "Info.plist").open("rb") as stream:
+        name = plistlib.load(stream)["CFBundleExecutable"]
+    if Path(name).name != name:
+        raise ValueError("Invalid bundle executable name")
+    return bundle / "MacOS" / name
+
+
+def installed_paths(prefix):
+    if sys.platform == "darwin":
+        return (prefix / "resonance-studio.app/Contents/MacOS",
+                prefix / "resonance-studio.app/Contents/Resources",
+                bundle_executable(prefix / "ResonanceMaintenanceTool.app"))
+    suffix = ".exe" if os.name == "nt" else ""
+    return prefix / "bin", prefix / "share/resonance-studio", prefix / ("ResonanceMaintenanceTool"+suffix)
+
+
+def installed_versions(prefix):
+    xml = prefix / "components.xml"
+    if not xml.is_file():
+        raise RuntimeError("Maintenance component database missing")
+    root = ET.parse(xml).getroot()
+    return {e.findtext("Name"): e.findtext("Version") for e in root.findall(".//Package")}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installer", required=True, type=Path)
+    parser.add_argument("--local-repo", type=Path, help="Verified local development IFW repository")
+    parser.add_argument("--upgrade-version", help="Expected component version after actual local update")
+    parser.add_argument("--timeout", type=int, default=900)
+    args = parser.parse_args()
+    installer = args.installer.resolve()
+    if not installer.is_file() or args.timeout < 1:
+        parser.error("Existing installer and positive timeout required")
+    if args.upgrade_version and not args.local_repo:
+        parser.error("--upgrade-version requires --local-repo")
+    repo = args.local_repo.resolve() if args.local_repo else None
+    if repo:
+        verify_local_repo(repo)
+    sidecar = installer.with_name(installer.name + ".manifest.json")
+    manifest = json.loads(sidecar.read_text(encoding="utf-8"))
+    if manifest.get("flavor") != "setup" or manifest.get("backend_mode") != "compiled":
+        parser.error("Only compiled lightweight setup is accepted")
+    if manifest.get("filename") != installer.name or manifest.get("size_bytes") != installer.stat().st_size or manifest.get("sha256") != sha256_file(installer):
+        parser.error("Installer sidecar does not match selected artifact")
+    if manifest.get("platform") != sys.platform or manifest.get("arch", "").lower() != platform.machine().lower():
+        parser.error("Installer target does not match host")
+    if installer.stat().st_size > 200 * 1048576:
+        parser.error("Installer exceeds setup size budget")
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+    suite = ROOT / "gpu-validation" / ("installer-" + stamp)
+    suite.mkdir(parents=True)
+    prefix = suite / "Resonance Studio ə"
+    user = suite / "user-data"
+    user.mkdir()
+    sentinels = [user / name for name in ("checkpoint-fixture", "audio-fixture", "settings-fixture")]
+    for p in sentinels:
+        p.write_bytes(b"must survive")
+    report = {"schema": 1, "installer": installer.name, "commit": manifest.get("commit"),
+              "size_bytes": installer.stat().st_size, "sha256": manifest["sha256"], "cases": []}
+    env = dict(os.environ, HOME=str(user), USERPROFILE=str(user), XDG_CONFIG_HOME=str(user / "config"),
+               XDG_DATA_HOME=str(user / "data"), XDG_CACHE_HOME=str(user / "cache"),
+               QT_QPA_PLATFORM="offscreen", PYTHONDONTWRITEBYTECODE="1")
+    for name in ("QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH","LD_LIBRARY_PATH","DYLD_LIBRARY_PATH",
+                 "PYTHONHOME","PYTHONPATH","VIRTUAL_ENV","CONDA_PREFIX","RESONANCE_WORKER_DIR"):
+        env.pop(name, None)
+    def save():
+        (suite / "installer-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    def case(name, fn):
+        try:
+            fn()
+            report["cases"].append({"name":name,"status":"PASS"})
+        except Exception as exc:
+            report["cases"].append({"name":name,"status":"FAIL","reason":str(exc)})
+            save()
+            raise
+        save()
+    def run(name, cmd):
+        with (suite / (name+".log")).open("wb") as stream:
+            subprocess.run([str(x) for x in cmd], env=env, stdout=stream,
+                           stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
+    # Cache path stays ASCII even when installation root contains Unicode.
+    with tempfile.TemporaryDirectory(prefix="rs-ifw-cache-") as cache:
+        common = FLAGS + ["--cp", cache]
+        mounted = None
+        try:
+            executable = installer
+            if sys.platform == "darwin":
+                mounted = suite / "mounted"
+                mounted.mkdir()
+                subprocess.run(["hdiutil","attach",str(installer),"-readonly","-nobrowse",
+                                "-mountpoint",str(mounted)],check=True,timeout=120)
+                bundles = list(mounted.glob("*.app"))
+                if len(bundles) != 1:
+                    raise RuntimeError("Expected one installer application bundle")
+                executable = bundle_executable(bundles[0])
+            case("install", lambda: run("install",[executable,*common,"--root",prefix,"install",STUDIO,RUNTIME,MCP]))
+            native,data,maintenance = installed_paths(prefix)
+            suffix = ".exe" if os.name == "nt" else ""
+            def check_payload():
+                assert not (data / "runtime/python").exists(), "Bundled Python in thin setup"
+                assert (data / "compiled-backend.json").is_file()
+                assert (data / "runtime/ace-source/acestep").is_dir()
+                bootstrap = data / "runtime/bootstrap"
+                info = json.loads((bootstrap / "bootstrap.json").read_text(encoding="utf-8"))
+                uv = bootstrap / ("uv"+suffix)
+                assert sha256_file(uv) == info["executable_sha256"]
+                run("bootstrap-version",[uv,"--version"])
+                expected = {"__init__.py","local_worker.py","model_download.py","runtime_setup.py"}
+                assert {p.name for p in (data/"backends/ace_step").glob("*.py")} == expected
+            case("payload", check_payload)
+            case("cli",lambda:run("cli",[native/("resonance-cli"+suffix),"--help"]))
+            case("studio",lambda:run("studio",[native/("resonance-studio"+suffix),"--smoke-test"]))
+            def remove():
+                run("remove-mcp",[maintenance,*common,"remove",MCP])
+                assert not (data/"mcp/resonance_mcp.py").exists()
+            case("remove-mcp",remove)
+            if repo:
+                repo_flags = common + ["--ar",repo.as_uri()]
+                case("check-updates",lambda:run("check-updates",[maintenance,*repo_flags,"check-updates"]))
+                def reinstall():
+                    run("reinstall-mcp",[maintenance,*repo_flags,"install",MCP])
+                    assert (data/"mcp/resonance_mcp.py").is_file()
+                case("reinstall-mcp",reinstall)
+                if args.upgrade_version:
+                    def upgrade():
+                        previous = installed_versions(prefix)
+                        assert previous.get(STUDIO) != args.upgrade_version, "Not a genuine version change"
+                        run("update",[maintenance,*repo_flags,"update"])
+                        after = installed_versions(prefix)
+                        assert after.get(STUDIO) == args.upgrade_version
+                        run("updated-cli",[native/("resonance-cli"+suffix),"--help"])
+                    case("upgrade",upgrade)
+                else:
+                    report["cases"].append({"name":"upgrade","status":"NOT TESTED","reason":"No expected upgrade version"})
+            else:
+                report["cases"].append({"name":"reinstall/update","status":"NOT TESTED","reason":"No local repository supplied"})
+            case("purge",lambda:run("purge",[maintenance,*common,"purge"]))
+            def preserved():
+                assert all(p.read_bytes()==b"must survive" for p in sentinels)
+                assert not (native/("resonance-studio"+suffix)).exists()
+                assert not any(p.is_file() for p in prefix.rglob("*")), "Installation left files behind"
+            case("preservation",preserved)
+        except Exception as exc:
+            report["error"] = str(exc)
+        finally:
+            if mounted:
+                subprocess.run(["hdiutil","detach",str(mounted)],check=False,timeout=120)
+            save()
+    archive = suite.with_suffix(".zip")
+    with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as zipped:
+        for p in suite.iterdir():
+            if p.is_file() and p.suffix in (".json",".log"):
+                zipped.write(p,p.name)
+    print(archive)
+    return 1 if report.get("error") or any(c["status"]=="FAIL" for c in report["cases"]) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
