@@ -7,7 +7,7 @@ on:
       ace_revision:
         description: Pinned ACE-Step commit hash
         type: string
-        default: f36ff660abc7b03aba2d88524f42638e2826793b
+        default: dce621408bee8c31b4fcf4811682eb9359e1bc94
 
 permissions:
   contents: read
