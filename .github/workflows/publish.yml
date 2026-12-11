@@ -78,7 +78,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
           git cat-file -e "$CANDIDATE_COMMIT^{commit}"
           git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"] in ("workflow_dispatch","push"); assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -136,7 +136,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
           git cat-file -e "$CANDIDATE_COMMIT^{commit}"
           git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"] in ("workflow_dispatch","push"); assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -205,7 +205,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
           git cat-file -e "$CANDIDATE_COMMIT^{commit}"
           git merge-base --is-ancestor "$CANDIDATE_COMMIT" "$GITHUB_SHA"
-          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"] in ("workflow_dispatch","push"); assert r["head_sha"]==os.environ["CANDIDATE_COMMIT"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate

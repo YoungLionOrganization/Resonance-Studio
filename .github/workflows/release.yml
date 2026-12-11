@@ -4,6 +4,11 @@ name: Prepare Release Candidate
 # lightweight native installers, SHA256SUMS.txt, manifest.json, sbom.json).
 # Never creates tags or GitHub Releases.
 on:
+  # Only deliberate changes to this read-only candidate workflow trigger
+  # an automatic qualification build. Ordinary source pushes remain cheap.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,7 +29,7 @@ jobs:
     outputs:
       prefix: ${{ steps.release.outputs.prefix }}
     env:
-      ACE_REVISION: ${{ inputs.ace_revision }}
+      ACE_REVISION: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
       - name: Validate release inputs
@@ -77,13 +82,14 @@ jobs:
     needs: candidate
     uses: ./.github/workflows/installer.yml
     with:
-      ace_revision: ${{ inputs.ace_revision }}
+      ace_revision: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
+      qualify: true
 
   collect:
     needs: [candidate, installers]
     runs-on: ubuntu-24.04
     env:
-      ACE_REVISION: ${{ inputs.ace_revision }}
+      ACE_REVISION: ${{ inputs.ace_revision || 'f36ff660abc7b03aba2d88524f42638e2826793b' }}
     steps:
       - name: Fetch exact event commit
         shell: bash

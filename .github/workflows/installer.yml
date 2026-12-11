@@ -13,12 +13,18 @@ on:
       update_repository:
         type: boolean
         default: false
+      qualify:
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ace_revision:
         type: string
         default: f36ff660abc7b03aba2d88524f42638e2826793b
       update_repository:
+        type: boolean
+        default: false
+      qualify:
         type: boolean
         default: false
 
@@ -37,6 +43,7 @@ jobs:
       IFW_VERSION: '4.7'
       ACE_REVISION: ${{ inputs.ace_revision }}
       UPDATE_REPOSITORY: ${{ inputs.update_repository }}
+      QUALIFY: ${{ inputs.qualify }}
     steps:
       - name: Validate inputs
         shell: bash
@@ -108,6 +115,9 @@ jobs:
           if [[ "$UPDATE_REPOSITORY" == "true" ]]; then
             extra+=(--update-repo build-installer/update-repo)
           fi
+          if [[ "$QUALIFY" == "true" ]]; then
+            extra+=(--qualify)
+          fi
           python scripts/build_installer.py \
             --ace-repo build-installer/ace-repo \
             --ace-revision "$ACE_REVISION" \
@@ -124,6 +134,7 @@ jobs:
             build-installer/ifw/installers/setup/*.dmg
             build-installer/ifw/installers/setup/*.sha256
             build-installer/ifw/installers/setup/*.manifest.json
+            build-installer/ifw/installers/setup/*.qualification.json
           if-no-files-found: error
           retention-days: 7
 
@@ -135,3 +146,12 @@ jobs:
           path: build-installer/update-repo/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload acceptance logs
+        if: always() && inputs.qualify
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-qualification-logs-${{ runner.os }}-${{ runner.arch }}
+          path: gpu-validation/installer-*.zip
+          if-no-files-found: warn
+          retention-days: 14

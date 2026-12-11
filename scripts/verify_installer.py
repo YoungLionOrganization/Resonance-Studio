@@ -89,6 +89,7 @@ def main():
     parser.add_argument("--local-repo", type=Path, help="Verified local development IFW repository")
     parser.add_argument("--upgrade-version", help="Expected component version after actual local update")
     parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--report-output", type=Path, help="Write a separate artifact-bound qualification report")
     args = parser.parse_args()
     installer = args.installer.resolve()
     if not installer.is_file() or args.timeout < 1:
@@ -118,7 +119,9 @@ def main():
     for p in sentinels:
         p.write_bytes(b"must survive")
     report = {"schema": 1, "installer": installer.name, "commit": manifest.get("commit"),
-              "size_bytes": installer.stat().st_size, "sha256": manifest["sha256"], "cases": []}
+              "platform": sys.platform, "arch": platform.machine(),
+              "size_bytes": installer.stat().st_size, "sha256": manifest["sha256"], "cases": [],
+              "upgrade_kind": "synthetic-component-version" if args.upgrade_version else None}
     env = dict(os.environ, HOME=str(user), USERPROFILE=str(user), XDG_CONFIG_HOME=str(user / "config"),
                XDG_DATA_HOME=str(user / "data"), XDG_CACHE_HOME=str(user / "cache"),
                QT_QPA_PLATFORM="offscreen", PYTHONDONTWRITEBYTECODE="1")
@@ -215,6 +218,9 @@ def main():
         for p in suite.iterdir():
             if p.is_file() and p.suffix in (".json",".log"):
                 zipped.write(p,p.name)
+    if args.report_output:
+        with args.report_output.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
     print(archive)
     return 1 if report.get("error") or any(c["status"]=="FAIL" for c in report["cases"]) else 0
 

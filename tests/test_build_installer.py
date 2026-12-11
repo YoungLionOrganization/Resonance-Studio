@@ -86,3 +86,15 @@ def test_update_repo_never_overwrites_existing_feed(tmp_path):
     with pytest.raises(FileExistsError):
         bi.generate_update_repo(ifw, tmp_path, existing, version="0.1.0", commit="a"*64)
     assert marker.read_text() == "preserve"
+
+
+def test_prepare_qualification_packages_preserves_original(tmp_path):
+    source = tmp_path/"original"
+    for name in ("studio","runtime","mcp"):
+        p=source/("xyz.younglion.resonancestudio."+name)/"meta/package.xml"
+        p.parent.mkdir(parents=True)
+        p.write_text("<Package><Version>0.1.0</Version></Package>")
+    target=tmp_path/"fixture"
+    assert bi.prepare_qualification_packages(source,target,"0.1.0")=="0.1.1"
+    assert all("0.1.0" in p.read_text() for p in source.rglob("package.xml"))
+    assert all("0.1.1" in p.read_text() for p in target.rglob("package.xml"))

@@ -42,3 +42,5 @@ The bootstrap currently pins uv 0.9.18 from official PyPI hashes; review current
 Windows now uses a native setup supervisor with a suspended child assigned to a kill-on-close Job Object before execution, covering runtime and model setup processes. It is not yet physically qualified; the installer payload check requires its presence.
 
 Windows CI and staged installer checks now execute a real process-tree cancellation contract (including a grandchild process and Windows argument quoting), rather than relying on presence of the supervisor executable alone.
+
+Release candidate collection now requires a native setup/maintenance PASS report bound to each exact installer digest and source commit. The reusable installer job runs IFW install, payload, CLI/Studio, remove/reinstall MCP, synthetic component-version upgrade and purge on disposable native CI runners. The synthetic upgrade exercises IFW mechanics, not a distinct application revision. A change to the read-only release workflow on main triggers a qualification run; it cannot publish. Physical GPU tests and signing remain separate.

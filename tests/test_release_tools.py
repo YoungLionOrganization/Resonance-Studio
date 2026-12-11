@@ -75,6 +75,12 @@ def full_candidate(tmp_path):
                 ".dmg": ("darwin", "arm64")
             }[asset.suffix]
             sidecar.write_text(json.dumps(evidence))
+            report = {"schema":1,"installer":name,"commit":evidence["commit"],
+                      "platform":evidence["platform"],"arch":evidence["arch"],
+                      "size_bytes":evidence["size_bytes"],"sha256":evidence["sha256"],
+                      "upgrade_kind":"synthetic-component-version",
+                      "cases":[{"name":n,"status":"PASS"} for n in sorted(rel.QUALIFICATION_CASES)]}
+            asset.with_name(name+".qualification.json").write_text(json.dumps(report))
     out = tmp_path / "candidate"
     rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
     return meta, allowed, out
@@ -233,3 +239,14 @@ def test_publish_draft_checks_downloaded_bytes_before_activation(tmp_path, monke
             manifest=manifest, repository="Owner/Repo")
     assert any(call[:3] == ("gh","release","create") and "--draft" in call for call in calls)
     assert not any(call[:3] == ("gh","release","edit") for call in calls)
+
+
+def test_release_rejects_failed_native_installer_qualification(tmp_path):
+    meta, allowed, out = full_candidate(tmp_path)
+    path = next((tmp_path/"incoming").glob("*.qualification.json"))
+    report = json.loads(path.read_text())
+    report["cases"][0]["status"] = "FAIL"
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError,match="qualification did not pass"):
+        rel.collect(tmp_path/"incoming",tmp_path/"bad",meta=meta,allowed=allowed,
+                    commit="b"*64,require_all=True)

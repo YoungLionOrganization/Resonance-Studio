@@ -144,6 +144,28 @@ def verify_installer_platform(name, evidence):
             f"Installer platform or architecture mismatch: {name}")
 
 
+QUALIFICATION_CASES = frozenset(("install", "payload", "cli", "studio", "remove-mcp",
+                                  "check-updates", "reinstall-mcp", "upgrade", "purge", "preservation"))
+
+
+def verify_qualification(evidence):
+    report = evidence.get("acceptance")
+    require(isinstance(report, dict), "Missing native installer qualification report")
+    expected = {"installer": evidence["filename"], "commit": evidence["commit"],
+                "platform": evidence["platform"], "arch": evidence["arch"],
+                "size_bytes": evidence["size_bytes"], "sha256": evidence["sha256"]}
+    require(all(report.get(k) == v for k,v in expected.items()), "Installer qualification identity mismatch")
+    require(report.get("schema") == 1 and not report.get("error"), "Installer qualification failed")
+    cases = report.get("cases")
+    require(isinstance(cases, list) and all(isinstance(c,dict) for c in cases), "Invalid qualification cases")
+    names = [c.get("name") for c in cases]
+    require(len(names) == len(set(names)) and QUALIFICATION_CASES <= set(names),
+            "Missing or duplicate installer qualification cases")
+    require(all(c.get("status") == "PASS" for c in cases), "Installer qualification did not pass")
+    require(report.get("upgrade_kind") == "synthetic-component-version",
+            "Missing IFW component upgrade qualification")
+
+
 def installer_evidence(path, *, meta, commit, ace_revision, digest):
     sidecar = path.with_name(path.name + ".manifest.json")
     checksum = path.with_name(path.name + ".sha256")
@@ -161,6 +183,10 @@ def installer_evidence(path, *, meta, commit, ace_revision, digest):
     require(checksum.read_text(encoding="utf-8").strip() == f"{digest}  {path.name}",
             f"Installer sidecar checksum mismatch: {path.name}")
     require(path.stat().st_size <= 200 * 1048576, f"Installer size budget exceeded: {path.name}")
+    report_path = path.with_name(path.name + ".qualification.json")
+    require(report_path.is_file() and not report_path.is_symlink(), "Missing native installer qualification report")
+    evidence["acceptance"] = json.loads(report_path.read_text(encoding="utf-8"))
+    verify_qualification(evidence)
     return evidence
 
 
@@ -341,6 +367,7 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
                     "version": meta["version"], "flavor": "setup", "backend_mode": "compiled"
                 }.items()), f"Missing or inconsistent installer evidence: {item['name']}")
                 verify_installer_platform(item["name"], evidence)
+                verify_qualification(evidence)
                 require(evidence.get("compiled_backend", {}).get("abi") == "cp310-abi3",
                         f"Installer ABI mismatch: {item['name']}")
                 require(item["size"] <= 200 * 1048576, f"Installer size budget exceeded: {item['name']}")

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -159,6 +160,29 @@ def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
     return repo_dir
 
 
+def prepare_qualification_packages(packages, target, version):
+    """Create a private synthetic version increment of the same payload.
+    Tests IFW upgrade mechanics, not migration between distinct app revisions.
+    Never publish this repository.
+    """
+    major, minor, patch = map(int, version.split("."))
+    newer = f"{major}.{minor}.{patch+1}"
+    shutil.copytree(packages, target)
+    required = {"xyz.younglion.resonancestudio." + name for name in ("studio","runtime","mcp")}
+    updated = set()
+    for xml in target.glob("*/meta/package.xml"):
+        tree = ET.parse(xml)
+        node = tree.getroot().find("Version")
+        if node is None or node.text != version:
+            raise RuntimeError("Unexpected qualification package version: " + str(xml))
+        node.text = newer
+        tree.write(xml, encoding="utf-8", xml_declaration=True)
+        updated.add(xml.parent.parent.name)
+    if not required <= updated:
+        raise RuntimeError("Missing qualification components: " + str(required - updated))
+    return newer
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-prefix", type=Path, help="Portable runtime for explicit --offline builds")
@@ -171,11 +195,15 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=Path("build-installer"))
     parser.add_argument("--update-repo", type=Path, help="Optional Qt IFW update repository output directory")
     parser.add_argument("--parallel", type=int, default=2)
+    parser.add_argument("--qualify", action="store_true",
+                        help="Run installed setup/maintenance acceptance on a disposable native test account")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.ace_revision):
         parser.error("--ace-revision must be an immutable full commit hash")
     if args.parallel < 1:
         parser.error("--parallel must be positive")
+    if args.qualify and (args.offline or args.source_backend):
+        parser.error("Qualification requires the compiled lightweight setup")
     if args.offline != bool(args.python_prefix):
         parser.error("--offline and --python-prefix must be supplied together")
     if args.max_setup_mib < 1:
@@ -312,6 +340,17 @@ def main():
                                 if not args.offline else None),
                 installed_size=installed_size,
             )
+        if args.qualify:
+            pkg_dir = find_ifw_packages_dir(out, build)
+            if pkg_dir is None:
+                raise RuntimeError("IFW package directory missing for acceptance")
+            test_packages = temporary / "qualification-packages"
+            upgrade_version = prepare_qualification_packages(pkg_dir, test_packages, version)
+            test_repo = generate_update_repo(ifw, test_packages, temporary / "qualification-feed",
+                                             version=upgrade_version, commit=commit)
+            run(sys.executable, ROOT / "scripts/verify_installer.py", "--installer", canonical,
+                "--local-repo", test_repo, "--upgrade-version", upgrade_version,
+                "--report-output", canonical.with_name(canonical.name + ".qualification.json"))
         if args.update_repo:
             pkg_dir = find_ifw_packages_dir(out, build)
             if pkg_dir is None:
