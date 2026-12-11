@@ -14,6 +14,8 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import sysconfig
+import tempfile
 
 MODULES = ("torch", "torchaudio", "transformers", "safetensors", "huggingface_hub",
            "soundfile", "numpy", "accelerate", "diffusers", "scipy",
@@ -51,7 +53,7 @@ def probe(source, variant, importer=importlib.import_module):
     abi_ok = (
         sys.implementation.name == "cpython"
         and sys.version_info >= (3, 10)
-        and getattr(sys, "_is_gil_enabled", lambda: True)() is not False
+        and not sysconfig.get_config_var("Py_GIL_DISABLED")
     )
     report = {
         "python": sys.version.split()[0],
@@ -147,6 +149,38 @@ def dependency_plan(report, requirements, variant):
     return reuse_torch, wanted, preserved
 
 
+def environment_python(target):
+    return target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def probe_environment(python, source, variant, report_path):
+    check = subprocess.run([str(python), "-E", "-s", "-B", str(Path(__file__).with_name("runtime_setup.py").resolve()),
+                            "--ace-source", str(source), "--variant", variant,
+                            "--report", str(report_path)], capture_output=True, timeout=90)
+    if not report_path.is_file():
+        raise RuntimeError("Cannot determine which inherited dependencies are safe to reuse: "
+                           + check.stderr.decode("utf-8", "replace").strip())
+    return json.loads(report_path.read_text(encoding="utf-8"))
+
+
+def planned_environment(source, variant):
+    # Nested venvs inherit from CPython's base site, not the parent venv's site.
+    # Probe precisely what the new private environment can see, without pip or downloads.
+    with tempfile.TemporaryDirectory(prefix="resonance-runtime-plan-") as temporary:
+        root = Path(temporary)
+        target = root / "environment"
+        subprocess.run([sys.executable, "-E", "-s", "-m", "venv", "--without-pip",
+                        "--system-site-packages", str(target)], check=True, capture_output=True, timeout=30)
+        return probe_environment(environment_python(target), source, variant, root / "probe.json")
+
+
+def torch_install(variant):
+    if variant not in ("cpu", "cu128") or sys.platform == "darwin":
+        return None, []
+    suffix = "+cu128" if variant == "cu128" else ""
+    return f"https://download.pytorch.org/whl/{variant}", [f"torch==2.10.0{suffix}", f"torchaudio==2.10.0{suffix}"]
+
+
 def install(target, source, variant, requirements):
     target = Path(target).absolute()
     if target.exists() or target.is_symlink():
@@ -155,7 +189,7 @@ def install(target, source, variant, requirements):
     # A private venv may reuse compatible packages from the base interpreter.
     # pip writes only inside the new environment; a venv cannot be relocated.
     run_checked([sys.executable, "-E", "-s", "-m", "venv", "--system-site-packages", target])
-    python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python = environment_python(target)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")
            and k not in ("PYTHONHOME", "PYTHONPATH")}
     env["PIP_CONFIG_FILE"] = os.devnull
@@ -164,27 +198,17 @@ def install(target, source, variant, requirements):
         run_checked([python, "-E", "-s", "-m", "pip", *args], env=env)
     # Prefer installed compatible packages. Only if the inherited environment
     # fails the probe, resolve a known top-level version set in the private venv.
-    report_path = target / "resonance-probe.json"
-    check = subprocess.run([str(python), "-E", "-s", "-B", str(Path(__file__).with_name("runtime_setup.py").resolve()),
-                            "--ace-source", str(source), "--variant", variant,
-                            "--report", str(report_path)], env=env, check=False, timeout=90)
-    if not report_path.is_file():
-        raise RuntimeError("Cannot determine which inherited dependencies are safe to reuse")
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    if check.returncode == 0:
+    report = probe_environment(python, source, variant, target / "resonance-probe.json")
+    if not report["problems"]:
         return
     reuse_torch, wanted, preserved = dependency_plan(report, requirements.read_text(encoding="utf-8"), variant)
     print("Reuse:", ", ".join(preserved), flush=True)
     print("Install:", ", ".join(wanted), flush=True)
     constraints = target / "resonance-preserve.txt"
     constraints.write_text("\n".join(preserved) + "\n", encoding="utf-8")
-    if not reuse_torch and variant == "cu128":
-        pip("install", "--only-binary=:all:", "--index-url",
-            "https://download.pytorch.org/whl/cu128", "torch==2.10.0+cu128", "torchaudio==2.10.0+cu128")
-    elif not reuse_torch and variant == "cpu" and sys.platform != "darwin":
-        pip("install", "--only-binary=:all:", "--index-url",
-            "https://download.pytorch.org/whl/cpu", "torch==2.10.0", "torchaudio==2.10.0")
-    if not reuse_torch and sys.platform != "darwin":
+    index, wheels = torch_install(variant)
+    if not reuse_torch and index:
+        pip("install", "--only-binary=:all:", "--index-url", index, *wheels)
         wanted = [line for line in wanted if not line.startswith(("torch==", "torchaudio=="))]
     if wanted:
         missing = target / "resonance-missing.txt"
@@ -222,16 +246,25 @@ def main():
     with redirect_stdout(sys.stderr):
         report = probe(args.ace_source, args.variant)
     if args.plan:
+        inherited = planned_environment(args.ace_source, args.variant) if report["problems"] and args.variant != "existing" else report
         reuse_torch, wanted, preserved = dependency_plan(
-            report, args.requirements.read_text(encoding="utf-8"), args.variant
+            inherited, args.requirements.read_text(encoding="utf-8"), args.variant
         )
+        indexes = {"dependencies": "https://pypi.org/simple"}
+        index, wheels = torch_install(args.variant)
+        if not reuse_torch and index:
+            indexes["torch"] = index
+            wanted = wheels + [p for p in wanted if not p.startswith(("torch==", "torchaudio=="))]
+        if not report["problems"]:
+            wanted = []
         plan_payload = {
             "variant": args.variant,
             "ready": not report["problems"],
             "reuse_torch": reuse_torch,
             "preserved": preserved,
             "wanted": wanted,
-            "requires_network": bool(wanted) or (not reuse_torch and args.variant in ("cpu", "cu128")),
+            "requires_network": bool(wanted),
+            "indexes": indexes,
             "probe": report,
         }
         if args.report:

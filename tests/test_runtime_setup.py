@@ -90,3 +90,29 @@ def test_plan_cli_outputs_dry_run_json(tmp_path):
     payload = json.loads(run.stdout)
     assert payload["variant"] == "cpu"
     assert "probe" in payload and isinstance(payload["wanted"], list)
+
+
+def test_managed_plan_does_not_claim_packages_from_parent_venv(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    (tmp_path / "acestep").mkdir()
+    parent = tmp_path / "parent venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(parent)], check=True)
+    python = parent / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    purelib = Path(subprocess.check_output([str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip())
+    (purelib / "safetensors.py").write_text("__version__ = '9.9.9'\n", encoding="utf-8")
+    metadata = purelib / "safetensors-9.9.9.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: safetensors\nVersion: 9.9.9\n", encoding="utf-8")
+    req = tmp_path / "req.in"
+    req.write_text("safetensors==0.7.0\n", encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "backends/ace_step/runtime_setup.py"
+    run = subprocess.run([str(python), "-E", "-s", "-B", str(script), "--ace-source", str(tmp_path),
+                          "--variant", "cpu", "--plan", "--requirements", str(req)],
+                         capture_output=True, text=True, check=True, timeout=45)
+    plan = json.loads(run.stdout)
+    assert plan["probe"]["distributions"]["safetensors"] == "9.9.9"
+    assert "safetensors==9.9.9" not in plan["preserved"]
