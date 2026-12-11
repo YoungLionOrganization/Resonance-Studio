@@ -110,7 +110,7 @@ def install(target, source, variant, requirements):
     # Prefer installed compatible packages. Only if the inherited environment
     # fails the probe, resolve a known top-level version set in the private venv.
     report_path = target / "resonance-probe.json"
-    check = subprocess.run([str(python), "-E", "-s", "-B", str(Path(__file__).resolve()),
+    check = subprocess.run([str(python), "-E", "-s", "-B", str(Path(__file__).with_name("runtime_setup.py").resolve()),
                             "--ace-source", str(source), "--variant", variant,
                             "--report", str(report_path)], env=env, check=False, timeout=90)
     if not report_path.is_file():
@@ -136,7 +136,7 @@ def install(target, source, variant, requirements):
         missing.write_text("\n".join(wanted) + "\n", encoding="utf-8")
         pip("install", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
             "-c", str(constraints), "-r", str(missing))
-    run_checked([python, "-E", "-s", Path(__file__).resolve(), "--ace-source", source,
+    run_checked([python, "-E", "-s", Path(__file__).with_name("runtime_setup.py").resolve(), "--ace-source", source,
                  "--variant", variant], env=env)
 
 
