@@ -10,11 +10,17 @@ on:
         description: Pinned ACE-Step commit hash
         type: string
         default: f36ff660abc7b03aba2d88524f42638e2826793b
+      update_repository:
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ace_revision:
         type: string
         default: f36ff660abc7b03aba2d88524f42638e2826793b
+      update_repository:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,6 +36,7 @@ jobs:
       QT_VERSION: '6.8.3'
       IFW_VERSION: '4.7'
       ACE_REVISION: ${{ inputs.ace_revision }}
+      UPDATE_REPOSITORY: ${{ inputs.update_repository }}
     steps:
       - name: Validate inputs
         shell: bash
@@ -97,12 +104,16 @@ jobs:
           git init build-installer/ace-repo
           git -C build-installer/ace-repo fetch --depth 1 https://github.com/ace-step/ACE-Step-1.5.git "$ACE_REVISION"
           git -C build-installer/ace-repo checkout FETCH_HEAD
+          extra=()
+          if [[ "$UPDATE_REPOSITORY" == "true" ]]; then
+            extra+=(--update-repo build-installer/update-repo)
+          fi
           python scripts/build_installer.py \
             --ace-repo build-installer/ace-repo \
             --ace-revision "$ACE_REVISION" \
             --ifw-root "$IFW_ROOT" \
             --build-dir build-installer/ifw \
-            --parallel 2
+            --parallel 2 "${extra[@]}"
       - name: Upload development installer artifact
         uses: actions/upload-artifact@v4
         with:
@@ -113,5 +124,14 @@ jobs:
             build-installer/ifw/installers/setup/*.dmg
             build-installer/ifw/installers/setup/*.sha256
             build-installer/ifw/installers/setup/*.manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload platform-specific update repository
+        if: inputs.update_repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-studio-ifw-update-repo-${{ runner.os }}-${{ runner.arch }}-dev
+          path: build-installer/update-repo/
           if-no-files-found: error
           retention-days: 7

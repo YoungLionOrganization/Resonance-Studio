@@ -48,9 +48,10 @@ def test_find_ifw_packages_dir_and_generate_update_repo_manifest(tmp_path, monke
     repo_dir = tmp_path / "repo"
 
     def fake_run(*command, **kwargs):
-        repo_dir.mkdir(parents=True, exist_ok=True)
-        (repo_dir / "Updates.xml").write_text("<Updates/>", encoding="utf-8")
-        (repo_dir / "component.7z").write_bytes(b"archive")
+        staged = Path(command[-1])
+        staged.mkdir(parents=True, exist_ok=True)
+        (staged / "Updates.xml").write_text("<Updates/>", encoding="utf-8")
+        (staged / "component.7z").write_bytes(b"archive")
 
     monkeypatch.setattr(bi, "run", fake_run)
     bi.generate_update_repo(ifw_root, found, repo_dir, version="0.1.0", commit="b" * 64)
@@ -70,3 +71,18 @@ def test_staged_size_inventory(tmp_path):
     (tmp_path / "bin" / "studio").write_bytes(b"abcd")
     (tmp_path / "bin" / "cli").write_bytes(b"xy")
     assert bi.staged_size_inventory(tmp_path) == {"total_bytes": 6, "categories": {"bin": 6}}
+
+
+def test_update_repo_never_overwrites_existing_feed(tmp_path):
+    import pytest
+    ifw = tmp_path / "ifw"
+    tool = ifw / "bin" / ("repogen.exe" if bi.os.name == "nt" else "repogen")
+    tool.parent.mkdir(parents=True)
+    tool.write_text("stub")
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    marker = existing / "Updates.xml"
+    marker.write_text("preserve")
+    with pytest.raises(FileExistsError):
+        bi.generate_update_repo(ifw, tmp_path, existing, version="0.1.0", commit="a"*64)
+    assert marker.read_text() == "preserve"

@@ -73,3 +73,5 @@ created by this development change. Platform signing/notarization and
 physical qualification remain separate release gates.
 
 Hosted installer CI now advertises only the supported lightweight setup build; offline builds remain local with an explicitly prepared runtime. Installer filenames are normalized and release validation checks actual platform/architecture metadata. Build sidecars include a production-stage installed-size inventory and native bootstrap provenance; compressed installer size is still measured separately.
+
+Development update repositories now use the same reusable native installer workflow, producing separate OS/architecture artifacts. `repogen` writes to a private staging directory and never overwrites an existing destination. The metadata includes native target and hashes of every repository file. Production IFW update authenticity, client verification and activation remain separate gates; do not use the unsigned test feed in production.

@@ -125,27 +125,37 @@ def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
     repogen = Path(ifw_root) / "bin" / repogen_name
     if not repogen.is_file():
         raise RuntimeError(f"Qt IFW repogen not found: {repogen}")
-    repo_dir = Path(repo_dir).resolve()
+    repo_dir = Path(repo_dir).absolute()
+    if repo_dir.exists() or repo_dir.is_symlink():
+        raise FileExistsError("Choose a new update repository directory; existing feed is never overwritten")
     repo_dir.parent.mkdir(parents=True, exist_ok=True)
-    run(repogen, "-p", packages_dir, "--remove", repo_dir)
-    if not (repo_dir / "Updates.xml").is_file():
-        raise RuntimeError("repogen did not generate Updates.xml")
-    files = {}
-    for entry in sorted(repo_dir.rglob("*")):
-        if not entry.is_file() or entry.name == "repository-manifest.json":
-            continue
-        rel = entry.relative_to(repo_dir).as_posix()
-        files[rel] = {"size_bytes": entry.stat().st_size, "sha256": sha256_file(entry)}
-    manifest = {
-        "product": "YoungLion Resonance Studio",
-        "version": version,
-        "commit": commit,
-        "qualification": "development-unsigned",
-        "platform": sys.platform,
-        "arch": platform.machine(),
-        "files": files,
-    }
-    (repo_dir / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Stage beside the destination so publication is a same-filesystem rename.
+    with tempfile.TemporaryDirectory(prefix=".resonance-ifw-", dir=repo_dir.parent) as tmp:
+        staged = Path(tmp) / "repository"
+        run(repogen, "-p", packages_dir, staged)
+        if not (staged / "Updates.xml").is_file():
+            raise RuntimeError("repogen did not generate Updates.xml")
+        files = {}
+        for entry in sorted(staged.rglob("*")):
+            if entry.is_symlink():
+                raise RuntimeError("Unexpected symlink in IFW repository")
+            if not entry.is_file():
+                continue
+            rel = entry.relative_to(staged).as_posix()
+            files[rel] = {"size_bytes": entry.stat().st_size, "sha256": sha256_file(entry)}
+        manifest = {
+            "product": "YoungLion Resonance Studio",
+            "version": version,
+            "commit": commit,
+            "qualification": "development-unsigned",
+            "platform": sys.platform,
+            "arch": platform.machine(),
+            "files": files,
+        }
+        (staged / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        if repo_dir.exists() or repo_dir.is_symlink():
+            raise FileExistsError("Repository destination appeared during generation")
+        staged.rename(repo_dir)
     return repo_dir
 
 
