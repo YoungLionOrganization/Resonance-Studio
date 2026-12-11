@@ -78,7 +78,6 @@ jobs:
     uses: ./.github/workflows/installer.yml
     with:
       ace_revision: ${{ inputs.ace_revision }}
-      flavor: setup
 
   collect:
     needs: [candidate, installers]

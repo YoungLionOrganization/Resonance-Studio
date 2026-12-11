@@ -67,6 +67,14 @@ def full_candidate(tmp_path):
             bi.write_installer_metadata(asset, version=meta["version"], commit="b"*64,
                 ace_revision="f36ff660abc7b03aba2d88524f42638e2826793b", flavor="setup",
                 backend_mode="compiled", compiled_info={"abi": "cp310-abi3"})
+            # Synthetic fixture represents different native runners.
+            sidecar = asset.with_name(asset.name + ".manifest.json")
+            evidence = json.loads(sidecar.read_text())
+            evidence["platform"], evidence["arch"] = {
+                ".run": ("linux", "x86_64"), ".exe": ("win32", "AMD64"),
+                ".dmg": ("darwin", "arm64")
+            }[asset.suffix]
+            sidecar.write_text(json.dumps(evidence))
     out = tmp_path / "candidate"
     rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
     return meta, allowed, out
@@ -166,3 +174,15 @@ def test_real_manifest_signature_and_tampering(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="gpgv failed"):
         rel.preflight(out, meta=meta, allowed=allowed, mode="publish",
                       actor="reviewer", expected_commit="b"*64)
+
+
+def test_collector_rejects_wrong_native_target(tmp_path):
+    meta, allowed, out = full_candidate(tmp_path)
+    incoming = tmp_path / "incoming"
+    sidecar = next(incoming.glob("*.run.manifest.json"))
+    evidence = json.loads(sidecar.read_text())
+    evidence["arch"] = "arm64"
+    sidecar.write_text(json.dumps(evidence))
+    with pytest.raises(ValueError, match="platform or architecture mismatch"):
+        rel.collect(incoming, tmp_path / "wrong", meta=meta, allowed=allowed,
+                    commit="b"*64, require_all=True)

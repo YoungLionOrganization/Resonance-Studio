@@ -10,19 +10,11 @@ on:
         description: Pinned ACE-Step commit hash
         type: string
         default: f36ff660abc7b03aba2d88524f42638e2826793b
-      flavor:
-        description: Installer flavor (setup = lightweight default; offline requires pre-staged Python)
-        type: choice
-        default: setup
-        options: [setup, offline]
   workflow_call:
     inputs:
       ace_revision:
         type: string
         default: f36ff660abc7b03aba2d88524f42638e2826793b
-      flavor:
-        type: string
-        default: setup
 
 permissions:
   contents: read
@@ -38,17 +30,11 @@ jobs:
       QT_VERSION: '6.8.3'
       IFW_VERSION: '4.7'
       ACE_REVISION: ${{ inputs.ace_revision }}
-      INSTALLER_FLAVOR: ${{ inputs.flavor || 'setup' }}
     steps:
       - name: Validate inputs
         shell: bash
         run: |
           [[ "$ACE_REVISION" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || exit 1
-          [[ "$INSTALLER_FLAVOR" == "setup" || "$INSTALLER_FLAVOR" == "offline" ]] || exit 1
-          if [[ "$INSTALLER_FLAVOR" == "offline" ]]; then
-            echo "::error::Offline builds require a pre-verified relocatable Python prefix and hash-locked wheelhouse; not auto-downloaded in CI."
-            exit 1
-          fi
       - name: Fetch exact event commit
         shell: bash
         env:

@@ -57,3 +57,16 @@ def test_find_ifw_packages_dir_and_generate_update_repo_manifest(tmp_path, monke
     repo_manifest = json.loads((repo_dir / "repository-manifest.json").read_text(encoding="utf-8"))
     assert "Updates.xml" in repo_manifest["files"]
     assert "component.7z" in repo_manifest["files"]
+
+
+def test_native_installer_names_are_stable():
+    assert bi.installer_filename("0.1.0", "setup", "win32", "AMD64").endswith("Windows-AMD64-setup.exe")
+    assert bi.installer_filename("0.1.0", "setup", "linux", "x86_64").endswith("Linux-x86_64-setup.run")
+    assert bi.installer_filename("0.1.0", "setup", "darwin", "arm64").endswith("Darwin-arm64-setup.dmg")
+
+
+def test_staged_size_inventory(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "studio").write_bytes(b"abcd")
+    (tmp_path / "bin" / "cli").write_bytes(b"xy")
+    assert bi.staged_size_inventory(tmp_path) == {"total_bytes": 6, "categories": {"bin": 6}}

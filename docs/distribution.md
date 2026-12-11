@@ -71,3 +71,5 @@ Publication requires an explicit `candidate_commit` and `build_run_id`. The trus
 No signing credential, approved keyring or production authorization has been
 created by this development change. Platform signing/notarization and
 physical qualification remain separate release gates.
+
+Hosted installer CI now advertises only the supported lightweight setup build; offline builds remain local with an explicitly prepared runtime. Installer filenames are normalized and release validation checks actual platform/architecture metadata. Build sidecars include a production-stage installed-size inventory and native bootstrap provenance; compressed installer size is still measured separately.

@@ -133,6 +133,17 @@ def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -
     }
 
 
+def verify_installer_platform(name, evidence):
+    targets = {"Linux-x86_64-setup.run": ("linux", {"x86_64", "amd64"}),
+               "Windows-AMD64-setup.exe": ("win32", {"amd64", "x86_64"}),
+               "Darwin-arm64-setup.dmg": ("darwin", {"arm64", "aarch64"})}
+    target = next((v for suffix, v in targets.items() if name.endswith(suffix)), None)
+    require(target is not None, f"Unsupported release installer target: {name}")
+    require(evidence.get("platform") == target[0] and
+            str(evidence.get("arch", "")).lower() in target[1],
+            f"Installer platform or architecture mismatch: {name}")
+
+
 def installer_evidence(path, *, meta, commit, ace_revision, digest):
     sidecar = path.with_name(path.name + ".manifest.json")
     checksum = path.with_name(path.name + ".sha256")
@@ -144,6 +155,7 @@ def installer_evidence(path, *, meta, commit, ace_revision, digest):
                 "sha256": digest, "size_bytes": path.stat().st_size}
     for key, value in expected.items():
         require(evidence.get(key) == value, f"Installer manifest {key} mismatch: {path.name}")
+    verify_installer_platform(path.name, evidence)
     require(evidence.get("compiled_backend", {}).get("abi") == "cp310-abi3",
             f"Installer ABI mismatch: {path.name}")
     require(checksum.read_text(encoding="utf-8").strip() == f"{digest}  {path.name}",
@@ -328,6 +340,7 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
                     "commit": manifest["commit"], "ace_revision": manifest["ace_revision"],
                     "version": meta["version"], "flavor": "setup", "backend_mode": "compiled"
                 }.items()), f"Missing or inconsistent installer evidence: {item['name']}")
+                verify_installer_platform(item["name"], evidence)
                 require(evidence.get("compiled_backend", {}).get("abi") == "cp310-abi3",
                         f"Installer ABI mismatch: {item['name']}")
                 require(item["size"] <= 200 * 1048576, f"Installer size budget exceeded: {item['name']}")

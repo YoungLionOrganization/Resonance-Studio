@@ -44,10 +44,46 @@ def git_commit(repo_root):
 def project_version(repo_root):
     cmake = (Path(repo_root) / "CMakeLists.txt").read_text(encoding="utf-8")
     match = re.search(r"project\(\s*YoungLionResonanceStudio\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", cmake)
-    return match.group(1) if match else "0.1.0"
+    if not match:
+        raise ValueError("Cannot determine CMake project version")
+    return match.group(1)
 
 
-def write_installer_metadata(package, *, version, commit, ace_revision, flavor, backend_mode, compiled_info):
+def installer_filename(version, flavor, system=None, machine=None):
+    system = system or sys.platform
+    machine = (machine or platform.machine()).lower()
+    if machine in ("amd64", "x86_64"):
+        arch = "x86_64"
+    elif machine in ("arm64", "aarch64"):
+        arch = "arm64"
+    else:
+        raise ValueError(f"Unsupported installer architecture: {machine}")
+    if system == "win32":
+        platform_name, suffix = "Windows", ".exe"
+        arch = "AMD64" if arch == "x86_64" else "ARM64"
+    elif system == "darwin":
+        platform_name, suffix = "Darwin", ".dmg"
+    elif system.startswith("linux"):
+        platform_name, suffix = "Linux", ".run"
+    else:
+        raise ValueError(f"Unsupported installer platform: {system}")
+    return f"YoungLion-Resonance-Studio-{version}-{platform_name}-{arch}-{flavor}{suffix}"
+
+
+def staged_size_inventory(stage):
+    """Measure installed bytes by top-level category, not compressed estimates."""
+    totals = {}
+    for entry in stage.rglob("*"):
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        parts = entry.relative_to(stage).parts
+        category = "/".join(parts[:min(3, len(parts)-1)]) or "."
+        totals[category] = totals.get(category, 0) + entry.stat().st_size
+    return {"total_bytes": sum(totals.values()), "categories": dict(sorted(totals.items()))}
+
+
+def write_installer_metadata(package, *, version, commit, ace_revision, flavor, backend_mode, compiled_info,
+                             bootstrap_info=None, installed_size=None):
     package = Path(package)
     digest = sha256_file(package)
     (package.parent / (package.name + ".sha256")).write_text(f"{digest}  {package.name}\n", encoding="utf-8")
@@ -65,6 +101,8 @@ def write_installer_metadata(package, *, version, commit, ace_revision, flavor, 
         "sha256": digest,
         "compiled_backend": compiled_info,
         "qualification": "development-unsigned",
+        "bootstrap": bootstrap_info,
+        "installed_size": installed_size,
     }
     manifest_path = package.parent / (package.name + ".manifest.json")
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -209,6 +247,11 @@ def main():
         # The installer itself contains no test-only command-line hooks.
         run("cmake", "-S", ROOT, "-B", build, "-DBUILD_TESTING=OFF")
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)
+        # Measure the production build (not the earlier test-enabled stage).
+        production_stage = temporary / "production-stage"
+        run("cmake", "--install", build, "--config", "Release", "--prefix", production_stage)
+        installed_size = staged_size_inventory(production_stage)
+        print("Installed payload bytes:", installed_size["total_bytes"])
         flavor = "offline" if args.offline else "setup"
         out = build / "installers" / (flavor + "-source" if args.source_backend else flavor)
         out.mkdir(parents=True, exist_ok=True)
@@ -219,10 +262,18 @@ def main():
                 old.unlink()
         run("cpack", "--config", build / "CPackConfig.cmake", "-C", "Release", "-G", "IFW", "-B", out)
         packages = [p for p in out.iterdir() if p.is_file() and p.suffix.lower() in (".run",".exe",".dmg")]
-        if not packages:
-            raise RuntimeError("IFW did not produce a native installer")
+        if len(packages) != 1:
+            raise RuntimeError("IFW must produce exactly one native installer")
         version = project_version(ROOT)
         commit = git_commit(ROOT)
+        if commit == "unknown":
+            raise RuntimeError("Cannot bind installer to a source commit")
+        canonical = out / installer_filename(version, flavor)
+        if packages[0].suffix.lower() != canonical.suffix.lower():
+            raise RuntimeError("IFW installer format does not match target platform")
+        if packages[0] != canonical:
+            packages[0].rename(canonical)
+        packages = [canonical]
         compiled_info = (
             json.loads((compiled / "compiled-backend.json").read_text(encoding="utf-8"))
             if not args.source_backend and (compiled / "compiled-backend.json").is_file()
@@ -242,6 +293,9 @@ def main():
                 flavor=flavor,
                 backend_mode=backend_mode,
                 compiled_info=compiled_info,
+                bootstrap_info=(json.loads((bootstrap / "bootstrap.json").read_text(encoding="utf-8"))
+                                if not args.offline else None),
+                installed_size=installed_size,
             )
         if args.update_repo:
             pkg_dir = find_ifw_packages_dir(out, build)
