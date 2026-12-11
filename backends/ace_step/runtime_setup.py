@@ -17,8 +17,9 @@ import sys
 
 MODULES = ("torch", "torchaudio", "transformers", "safetensors", "huggingface_hub",
            "soundfile", "numpy", "accelerate", "diffusers", "scipy",
-           "einops", "einx", "loguru", "numba", "yaml", "sentencepiece",
-           "vector_quantize_pytorch", "xxhash", "torchcodec", "psutil", "tqdm")
+           "einops", "einx", "loguru", "numba", "yaml",
+           "vector_quantize_pytorch", "xxhash", "psutil", "tqdm")
+OPTIONAL_MODULES = ("torchcodec",)
 
 
 def _probe_accelerators(torch_module):
@@ -62,6 +63,7 @@ def probe(source, variant, importer=importlib.import_module):
         "versions": {},
         "distributions": {},
         "problems": [],
+        "warnings": [],
         "cuda": False,
     }
     if not abi_ok:
@@ -93,6 +95,16 @@ def probe(source, variant, importer=importlib.import_module):
                 report["versions"].pop(name, None)
                 report["distributions"].pop({"yaml":"pyyaml"}.get(name, name.replace("_", "-")), None)
                 report["problems"].append(f"{name}: {type(exc).__name__}: {exc}")
+        for name in OPTIONAL_MODULES:
+            try:
+                module = importer(name)
+                report["versions"][name] = str(getattr(module, "__version__", "available"))
+                try:
+                    report["distributions"][name.replace("_", "-")] = importlib.metadata.version(name.replace("_", "-"))
+                except importlib.metadata.PackageNotFoundError:
+                    pass
+            except Exception as exc:
+                report["warnings"].append(f"{name} (optional, soundfile fallback active): {type(exc).__name__}: {exc}")
         if variant == "cu128" and not report["cuda"]:
             report["problems"].append("NVIDIA CUDA is unavailable in this interpreter")
         torch = report["versions"].get("torch", "").split("+")[0]

@@ -62,6 +62,18 @@ def test_probe_reports_abi_and_accelerators(tmp_path):
     assert result["cuda"] is False
 
 
+def test_probe_treats_broken_optional_torchcodec_as_warning(tmp_path):
+    (tmp_path / "acestep").mkdir()
+    def importer(name):
+        if name == "torchcodec":
+            raise RuntimeError("Could not load libtorchcodec")
+        return N(__version__="2.10.0", cuda=N(is_available=lambda: True),
+                 version=N(hip=None), __file__=str(tmp_path / "acestep" / "module.py"))
+    result = probe(tmp_path, "cu128", importer)
+    assert not result["problems"]
+    assert any("torchcodec" in w for w in result["warnings"])
+
+
 def test_plan_cli_outputs_dry_run_json(tmp_path):
     import json
     import subprocess
