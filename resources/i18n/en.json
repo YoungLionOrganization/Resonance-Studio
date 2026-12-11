@@ -276,5 +276,10 @@
   "All models": "All models",
   "Installed": "Installed",
   "Estimated memory requirement": "Estimated memory requirement",
-  "Update bundled ACE runtime": "Update bundled ACE runtime"
+  "Update bundled ACE runtime": "Update bundled ACE runtime",
+  "Refresh": "Refresh",
+  "Install Python (uv)": "Install Python (uv)",
+  "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.": "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.",
+  "Python installation completed.": "Python installation completed.",
+  "Python installation failed.": "Python installation failed."
 }

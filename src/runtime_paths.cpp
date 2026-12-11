@@ -1,6 +1,8 @@
 #include "runtime_paths.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QStandardPaths>
 #include <QCoreApplication>
@@ -83,17 +85,57 @@ QStringList discoverPythonInterpreters(const QString &configured)
         const auto path=pythonInterpreter(candidate);
         if (!path.isEmpty() && !result.contains(path)) result.append(path);
     };
+    const auto addSubdirs=[&](const QDir &dir,const QStringList &filters={}) {
+        if (!dir.exists()) return;
+        for (const auto &entry:dir.entryList(filters,QDir::Dirs|QDir::NoDotAndDotDot,QDir::Name|QDir::Reversed))
+            add(dir.filePath(entry));
+    };
     add(configured);
     add(qEnvironmentVariable("VIRTUAL_ENV"));
     add(qEnvironmentVariable("CONDA_PREFIX"));
     add(defaultPythonEnvironment());
+    const auto appData=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (!appData.isEmpty())
+        addSubdirs(QDir(QDir(appData).filePath("runtime/environments")));
     for (const auto &name : QStringList{"python3","python","python3.14","python3.13","python3.12","python3.11","python3.10"})
         add(QStandardPaths::findExecutable(name));
 #ifdef Q_OS_WIN
-    const QDir root(QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("Programs/Python"));
-    if (!qEnvironmentVariable("LOCALAPPDATA").isEmpty())
-        for (const auto &dir:root.entryList({"Python*"},QDir::Dirs|QDir::NoDotAndDotDot,QDir::Name|QDir::Reversed))
-            add(root.filePath(dir));
+    const auto localAppData=qEnvironmentVariable("LOCALAPPDATA");
+    if (!localAppData.isEmpty()) {
+        addSubdirs(QDir(QDir(localAppData).filePath("Programs/Python")),{"Python*"});
+        addSubdirs(QDir(QDir(localAppData).filePath("uv/python")),{"cpython-*"});
+    }
+    const auto appDataRoaming=qEnvironmentVariable("APPDATA");
+    if (!appDataRoaming.isEmpty())
+        addSubdirs(QDir(QDir(appDataRoaming).filePath("uv/python")),{"cpython-*"});
+    const auto pyLauncher=QStandardPaths::findExecutable("py");
+    if (!pyLauncher.isEmpty()) {
+        QProcess probe;
+        probe.start(pyLauncher,{"-0p"});
+        if (probe.waitForFinished(1500) && probe.exitCode()==0) {
+            const auto out=QString::fromUtf8(probe.readAllStandardOutput());
+            const QRegularExpression re("([A-Za-z]:[\\\\/][^\\r\\n]+python\\.exe)",QRegularExpression::CaseInsensitiveOption);
+            auto it=re.globalMatch(out);
+            while (it.hasNext()) add(it.next().captured(1).trimmed());
+        }
+    }
+#else
+    const auto xdgData=qEnvironmentVariable("XDG_DATA_HOME");
+    const auto uvRoot=xdgData.isEmpty()?QDir::home().filePath(".local/share/uv/python"):QDir(xdgData).filePath("uv/python");
+    addSubdirs(QDir(uvRoot),{"cpython-*"});
+    const auto pyenvRoot=qEnvironmentVariable("PYENV_ROOT");
+    addSubdirs(QDir(pyenvRoot.isEmpty()?QDir::home().filePath(".pyenv/versions"):QDir(pyenvRoot).filePath("versions")));
+#ifdef Q_OS_MACOS
+    for (const auto &brewBin:QStringList{"/opt/homebrew/bin","/usr/local/bin"})
+        for (const auto &name:QStringList{"python3","python3.14","python3.13","python3.12","python3.11","python3.10"})
+            add(QDir(brewBin).filePath(name));
+    addSubdirs(QDir("/Library/Frameworks/Python.framework/Versions"));
 #endif
+#endif
+    for (const auto &condaDir:QStringList{"miniforge3","miniconda3","anaconda3"}) {
+        const QDir base(QDir::home().filePath(condaDir));
+        add(base.path());
+        addSubdirs(QDir(base.filePath("envs")));
+    }
     return result;
 }

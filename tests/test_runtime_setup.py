@@ -47,3 +47,34 @@ def test_dependency_plan_cpu_torch_is_not_reused_for_cuda():
         {"cuda": False, "distributions": {"torch": "2.10.0+cpu", "torchaudio": "2.10.0+cpu"}},
         "torch==2.10.0\ntorchaudio==2.10.0", "cu128")
     assert not reuse and len(missing) == 2 and not constraints
+
+
+def test_probe_reports_abi_and_accelerators(tmp_path):
+    (tmp_path / "acestep").mkdir()
+    def importer(name):
+        return N(__version__="2.10.0", cuda=N(is_available=lambda: True),
+                 version=N(hip="6.3"), backends=N(mps=N(is_available=lambda: False)),
+                 xpu=N(is_available=lambda: False),
+                 __file__=str(tmp_path / "acestep" / "module.py"))
+    result = probe(tmp_path, "existing", importer)
+    assert result["abi_compatible"] is True
+    assert result["accelerators"] == {"cpu": True, "cuda": False, "rocm": True, "mps": False, "xpu": False}
+    assert result["cuda"] is False
+
+
+def test_plan_cli_outputs_dry_run_json(tmp_path):
+    import json
+    import subprocess
+    import sys
+    (tmp_path / "acestep").mkdir()
+    req = tmp_path / "req.in"
+    req.write_text("torch==2.10.0\nsafetensors==0.7.0\n", encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "backends/ace_step/runtime_setup.py"
+    run = subprocess.run(
+        [sys.executable, "-E", "-s", "-B", str(script),
+         "--ace-source", str(tmp_path), "--variant", "cpu", "--plan", "--requirements", str(req)],
+        capture_output=True, text=True, check=True, timeout=30
+    )
+    payload = json.loads(run.stdout)
+    assert payload["variant"] == "cpu"
+    assert "probe" in payload and isinstance(payload["wanted"], list)

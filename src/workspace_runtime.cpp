@@ -45,8 +45,9 @@ void Workspace::showRuntimeSetup()
     python->setEditable(true);
     python->addItems(discoverPythonInterpreters(engine.value("env").toString()));
     auto *browse=new QPushButton(trKey("Browse"),&dialog);
+    auto *refresh=new QPushButton(trKey("Refresh"),&dialog);
     auto *row=new QHBoxLayout;
-    row->addWidget(python,1);row->addWidget(browse);layout->addLayout(row);
+    row->addWidget(python,1);row->addWidget(browse);row->addWidget(refresh);layout->addLayout(row);
     auto *variant=new StudioComboBox(&dialog);
     variant->addItem(trKey("Existing runtime (check only)"),"existing");
     variant->addItem("CPU","cpu");
@@ -57,10 +58,12 @@ void Workspace::showRuntimeSetup()
     auto *log=new QPlainTextEdit(&dialog);log->setReadOnly(true);
     log->document()->setMaximumBlockCount(2000);
     layout->addWidget(log,1);
+    const auto uvExecutable=QStandardPaths::findExecutable("uv");
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close,&dialog);
     auto *check=buttons->addButton(trKey("Check runtime"),QDialogButtonBox::ActionRole);
     auto *use=buttons->addButton(trKey("Use checked runtime"),QDialogButtonBox::ActionRole);
     auto *install=buttons->addButton(trKey("Install missing dependencies"),QDialogButtonBox::ActionRole);
+    auto *installPython=uvExecutable.isEmpty()?nullptr:buttons->addButton(trKey("Install Python (uv)"),QDialogButtonBox::ActionRole);
     auto *stop=buttons->addButton(trKey("Cancel"),QDialogButtonBox::ActionRole);
     use->setEnabled(false);install->setEnabled(false);stop->setEnabled(false);
     layout->addWidget(buttons);
@@ -71,17 +74,25 @@ void Workspace::showRuntimeSetup()
     env.insert("PYTHONUTF8","1");env.insert("PYTHONNOUSERSITE","1");env.insert("PYTHONDONTWRITEBYTECODE","1");
     process.setProcessEnvironment(env);
     QString checkedPython,checkedVariant,managed;
-    bool probing=false,installing=false,prepared=false;
+    bool probing=false,installing=false,installingPython=false,prepared=false;
     QTimer probeDeadline;
     probeDeadline.setSingleShot(true);
+    const auto reloadInterpreters=[&]{
+        const auto current=python->currentText();
+        python->clear();
+        python->addItems(discoverPythonInterpreters(engine.value("env").toString()));
+        if (!current.isEmpty()) python->setEditText(current);
+        else if (python->count()>0) python->setCurrentIndex(0);
+    };
     const auto enabled=[&]{
         const bool busy=process.state()!=QProcess::NotRunning;
         const bool available=!pythonInterpreter(python->currentText()).isEmpty() && QFileInfo(script).isFile() && !source.isEmpty();
         const bool same=checkedPython==pythonInterpreter(python->currentText()) && checkedVariant==variant->currentData().toString();
-        python->setEnabled(!busy);browse->setEnabled(!busy);variant->setEnabled(!busy);
+        python->setEnabled(!busy);browse->setEnabled(!busy);refresh->setEnabled(!busy);variant->setEnabled(!busy);
         check->setEnabled(!busy && available);
         use->setEnabled(!busy && prepared && same);
         install->setEnabled(!busy && available && same && !prepared && !requirements.isEmpty() && checkedVariant!="existing");
+        if (installPython) installPython->setEnabled(!busy);
         stop->setEnabled(busy);
     };
     const auto reset=[&]{prepared=false;checkedPython.clear();checkedVariant.clear();enabled();};
@@ -90,6 +101,10 @@ void Workspace::showRuntimeSetup()
     connect(browse,&QPushButton::clicked,&dialog,[&]{
         const auto path=QFileDialog::getOpenFileName(&dialog,trKey("Python environment"));
         if (!path.isEmpty()) python->setEditText(path);
+    });
+    connect(refresh,&QPushButton::clicked,&dialog,[&]{
+        reloadInterpreters();
+        reset();
     });
     const auto launch=[&](const QString &exe,const QStringList &args){
         modelSetupRunning=true;
@@ -107,6 +122,18 @@ void Workspace::showRuntimeSetup()
         log->appendPlainText(QString::fromUtf8(process.readAll()));
         const bool ok=code==0 && status==QProcess::NormalExit;
         modelSetupRunning=false;
+        if (installingPython) {
+            installingPython=false;
+            if (ok) {
+                reloadInterpreters();
+                if (python->count()>0) python->setCurrentIndex(0);
+            }
+            prepared=false;
+            log->appendPlainText(trKey(ok?"Python installation completed.":"Python installation failed."));
+            enabled();
+            startNext();
+            return;
+        }
         if (installing && ok) {
             python->setEditText(pythonInterpreter(managed));
             checkedPython=pythonInterpreter(managed);
@@ -119,9 +146,19 @@ void Workspace::showRuntimeSetup()
     });
     connect(&process,&QProcess::errorOccurred,&dialog,[&](QProcess::ProcessError error){
         if (error!=QProcess::FailedToStart) return;
-        probeDeadline.stop();modelSetupRunning=false;probing=false;installing=false;prepared=false;
+        probeDeadline.stop();modelSetupRunning=false;probing=false;installing=false;installingPython=false;prepared=false;
         log->appendPlainText(process.errorString());enabled();startNext();
     });
+    if (installPython) {
+        connect(installPython,&QPushButton::clicked,&dialog,[&]{
+            if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+            if (QMessageBox::question(&dialog,dialog.windowTitle(),
+                trKey("Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified."))!=QMessageBox::Yes) return;
+            if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+            installingPython=true;probing=false;installing=false;prepared=false;log->clear();
+            launch(uvExecutable,{"python","install","3.12"});
+        });
+    }
     connect(check,&QPushButton::clicked,&dialog,[&]{
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
         checkedPython=pythonInterpreter(python->currentText());checkedVariant=variant->currentData().toString();

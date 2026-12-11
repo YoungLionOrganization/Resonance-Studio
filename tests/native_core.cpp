@@ -51,6 +51,9 @@ int main(int argc, char **argv)
     CHECK(pyFile.open(QIODevice::WriteOnly));
     pyFile.close();
     CHECK(pythonInterpreter(unicodeEnv) == QFileInfo(pyFile).absoluteFilePath());
+    const auto discovered = discoverPythonInterpreters(unicodeEnv);
+    CHECK(!discovered.isEmpty() && discovered.first() == QFileInfo(pyFile).absoluteFilePath());
+    CHECK(discovered.count(QFileInfo(pyFile).absoluteFilePath()) == 1);
     const auto path = QDir(temp.path()).filePath("track.wav");
     QFile audio(path);
     CHECK(audio.open(QIODevice::WriteOnly));

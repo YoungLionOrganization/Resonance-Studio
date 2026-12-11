@@ -276,5 +276,10 @@
   "All models": "Bütün modellər",
   "Installed": "Quraşdırılıb",
   "Estimated memory requirement": "Təxmini yaddaş tələbi",
-  "Update bundled ACE runtime": "Paketləşdirilmiş ACE runtime-ını yenilə"
+  "Update bundled ACE runtime": "Paketləşdirilmiş ACE runtime-ını yenilə",
+  "Refresh": "Yenilə",
+  "Install Python (uv)": "Python quraşdır (uv)",
+  "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.": "uv ilə daşınabilən Python 3.12 təfsirçisi yüklənsinmi? Mövcud mühitlər dəyişdirilmir.",
+  "Python installation completed.": "Python quraşdırılması tamamlandı.",
+  "Python installation failed.": "Python quraşdırılması uğursuz oldu."
 }

@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -20,11 +21,51 @@ MODULES = ("torch", "torchaudio", "transformers", "safetensors", "huggingface_hu
            "vector_quantize_pytorch", "xxhash", "torchcodec", "psutil", "tqdm")
 
 
+def _probe_accelerators(torch_module):
+    caps = {"cpu": True, "cuda": False, "rocm": False, "mps": False, "xpu": False}
+    if torch_module is None:
+        return caps
+    version = getattr(torch_module, "version", None)
+    hip_ver = getattr(version, "hip", None)
+    try:
+        cuda_avail = bool(torch_module.cuda.is_available())
+    except Exception:
+        cuda_avail = False
+    caps["rocm"] = cuda_avail and bool(hip_ver)
+    caps["cuda"] = cuda_avail and not bool(hip_ver)
+    try:
+        mps_backend = getattr(getattr(torch_module, "backends", None), "mps", None)
+        caps["mps"] = bool(mps_backend is not None and mps_backend.is_available())
+    except Exception:
+        pass
+    try:
+        xpu = getattr(torch_module, "xpu", None)
+        caps["xpu"] = bool(xpu is not None and xpu.is_available())
+    except Exception:
+        pass
+    return caps
+
+
 def probe(source, variant, importer=importlib.import_module):
-    report = {"python": sys.version.split()[0], "executable": sys.executable,
-              "versions": {}, "distributions": {}, "problems": [], "cuda": False}
-    if sys.version_info < (3, 10):
-        report["problems"].append("Python 3.10+ required")
+    abi_ok = (
+        sys.implementation.name == "cpython"
+        and sys.version_info >= (3, 10)
+        and getattr(sys, "_is_gil_enabled", lambda: True)() is not False
+    )
+    report = {
+        "python": sys.version.split()[0],
+        "executable": sys.executable,
+        "platform": sys.platform,
+        "arch": platform.machine(),
+        "abi_compatible": abi_ok,
+        "accelerators": _probe_accelerators(None),
+        "versions": {},
+        "distributions": {},
+        "problems": [],
+        "cuda": False,
+    }
+    if not abi_ok:
+        report["problems"].append("Standard CPython 3.10+ with GIL enabled is required")
         return report
     source = Path(source).resolve()
     if not (source / "acestep").is_dir():
@@ -43,7 +84,9 @@ def probe(source, variant, importer=importlib.import_module):
                     except importlib.metadata.PackageNotFoundError:
                         pass
                 if name == "torch":
-                    report["cuda"] = bool(module.cuda.is_available() and not getattr(module.version, "hip", None))
+                    acc = _probe_accelerators(module)
+                    report["accelerators"] = acc
+                    report["cuda"] = acc["cuda"]
                 if name.startswith("acestep.") and not Path(module.__file__).resolve().is_relative_to(source):
                     raise RuntimeError("ACE import resolved outside selected source")
             except Exception as exc:
@@ -145,9 +188,12 @@ def main():
     parser.add_argument("--ace-source", required=True, type=Path)
     parser.add_argument("--variant", choices=("existing", "cpu", "cu128"), default="existing")
     parser.add_argument("--install", type=Path)
+    parser.add_argument("--plan", action="store_true", help="Output a dry-run dependency reuse/install plan")
     parser.add_argument("--requirements", type=Path)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.plan and args.install:
+        parser.error("Choose either --plan or --install")
     if args.install:
         if args.variant == "existing" or not args.requirements or not args.requirements.is_file():
             parser.error("Installation requires a CPU/CUDA variant and a requirements file")
@@ -157,10 +203,29 @@ def main():
             parser.error("Python 3.10+ required")
         install(args.install, args.ace_source.resolve(), args.variant, args.requirements.resolve())
         return 0
+    if args.plan and (not args.requirements or not args.requirements.is_file()):
+        parser.error("--plan requires a valid --requirements file")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     with redirect_stdout(sys.stderr):
         report = probe(args.ace_source, args.variant)
+    if args.plan:
+        reuse_torch, wanted, preserved = dependency_plan(
+            report, args.requirements.read_text(encoding="utf-8"), args.variant
+        )
+        plan_payload = {
+            "variant": args.variant,
+            "ready": not report["problems"],
+            "reuse_torch": reuse_torch,
+            "preserved": preserved,
+            "wanted": wanted,
+            "requires_network": bool(wanted) or (not reuse_torch and args.variant in ("cpu", "cu128")),
+            "probe": report,
+        }
+        if args.report:
+            args.report.write_text(json.dumps(plan_payload, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(plan_payload, ensure_ascii=False, indent=2), flush=True)
+        return 0
     if args.report:
         args.report.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
