@@ -59,16 +59,16 @@ def source_python_requirement(source, version=None):
     config = Path(source) / "pyproject.toml"
     if not config.is_file():
         return "", True
-    project = re.search(r"(?ms)^\\[project\\]\\s*$(.*?)(?=^\\[|\\Z)",
+    project = re.search(r"(?ms)^\[project\][ \t]*\r?$(.*?)(?=^\[|\Z)",
                         config.read_text(encoding="utf-8"))
-    match = re.search(r'''(?m)^\\s*requires-python\\s*=\\s*["']([^"']+)["']''',
+    match = re.search(r'''(?m)^[ \t]*requires-python[ \t]*=[ \t]*["']([^"']+)["']''',
                       project.group(1) if project else "")
     if not match:
         return "", True
     requirement = match.group(1).strip()
     version = tuple(version or sys.version_info[:3])
     for bound in requirement.split(","):
-        part = re.fullmatch(r"(>=|<=|==|!=|>|<)\\s*([0-9]+(?:\\.[0-9]+){1,2})", bound.strip())
+        part = re.fullmatch(r"(>=|<=|==|!=|>|<)\s*([0-9]+(?:\.[0-9]+){1,2})", bound.strip())
         if not part:
             try:
                 from packaging.specifiers import SpecifierSet

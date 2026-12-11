@@ -21,8 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run(*command, **kwargs):
     command = [str(c) for c in command]
-    print(">", subprocess.list2cmdline(command), flush=True)
+    # Redirected Windows consoles may use cp1252. Log safely without altering argv.
+    line = "> " + subprocess.list2cmdline(command)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(line.encode(encoding, errors="backslashreplace").decode(encoding), flush=True)
     return subprocess.run(command, check=True, **kwargs)
+
+
+def qualification_qpa(system=None):
+    # Exercise the shipped native desktop plugin on desktop CI runners.
+    # Linux runners are headless, so their staged payload needs offscreen.
+    system = system or sys.platform
+    return {"darwin": "cocoa", "win32": "windows"}.get(system, "offscreen")
 
 
 def sha256_file(path):
@@ -277,7 +287,7 @@ def main():
         # Exercise the staged native binaries with the packaged Qt deployment.
         native_dir = (stage / "resonance-studio.app/Contents/MacOS" if sys.platform == "darwin" else stage / "bin")
         exe = ".exe" if os.name == "nt" else ""
-        environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        environment = dict(os.environ, QT_QPA_PLATFORM=qualification_qpa())
         for name in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
             environment.pop(name, None)
         run(native_dir / ("resonance-cli" + exe), "--help", env=environment, timeout=30)

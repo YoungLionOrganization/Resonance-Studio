@@ -125,7 +125,7 @@ def main():
               "upgrade_kind": "synthetic-component-version" if args.upgrade_version else None}
     env = dict(os.environ, HOME=str(user), USERPROFILE=str(user), XDG_CONFIG_HOME=str(user / "config"),
                XDG_DATA_HOME=str(user / "data"), XDG_CACHE_HOME=str(user / "cache"),
-               QT_QPA_PLATFORM="offscreen", PYTHONDONTWRITEBYTECODE="1")
+               QT_QPA_PLATFORM={"darwin":"cocoa","win32":"windows"}.get(sys.platform,"offscreen"), PYTHONDONTWRITEBYTECODE="1")
     for name in ("QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH","LD_LIBRARY_PATH","DYLD_LIBRARY_PATH",
                  "PYTHONHOME","PYTHONPATH","VIRTUAL_ENV","CONDA_PREFIX","RESONANCE_WORKER_DIR"):
         env.pop(name, None)

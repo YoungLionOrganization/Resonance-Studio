@@ -98,3 +98,21 @@ def test_prepare_qualification_packages_preserves_original(tmp_path):
     assert bi.prepare_qualification_packages(source,target,"0.1.0")=="0.1.1"
     assert all("0.1.0" in p.read_text() for p in source.rglob("package.xml"))
     assert all("0.1.1" in p.read_text() for p in target.rglob("package.xml"))
+
+
+def test_native_qualification_platform_plugin():
+    assert bi.qualification_qpa("darwin") == "cocoa"
+    assert bi.qualification_qpa("win32") == "windows"
+    assert bi.qualification_qpa("linux") == "offscreen"
+
+
+def test_command_logging_handles_non_utf8_console(monkeypatch):
+    import io
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(bi.sys, "stdout", stream)
+    received = []
+    monkeypatch.setattr(bi.subprocess, "run", lambda cmd, **kw: received.append(cmd))
+    bi.run("cmake", "--prefix", "kurulum ə")
+    assert received == [["cmake", "--prefix", "kurulum ə"]]
+    stream.flush()
+    assert b"kurulum " in stream.buffer.getvalue()
