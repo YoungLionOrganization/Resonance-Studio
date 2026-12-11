@@ -493,6 +493,7 @@ void Workspace::startNext()
         env.remove("PYTHONHOME");
         env.remove("PYTHONPATH");
         env.insert("PYTHONNOUSERSITE","1");
+        env.insert("PYTHONDONTWRITEBYTECODE","1");
         env.insert("HF_HUB_OFFLINE", "1");
         env.insert("TRANSFORMERS_OFFLINE", "1");
         worker->setProcessEnvironment(env);

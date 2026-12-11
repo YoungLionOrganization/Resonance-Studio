@@ -673,6 +673,7 @@ void Workspace::showModelManager()
         env.remove("PYTHONHOME");
         env.remove("PYTHONPATH");
         env.insert("PYTHONNOUSERSITE","1");
+        env.insert("PYTHONDONTWRITEBYTECODE","1");
         process.setProcessEnvironment(env);
         process.setProgram(python);
         process.setArguments(QStringList{"-u",script,"--repo",repo}+arguments);

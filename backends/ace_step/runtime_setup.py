@@ -22,7 +22,7 @@ MODULES = ("torch", "torchaudio", "transformers", "safetensors", "huggingface_hu
 
 def probe(source, variant, importer=importlib.import_module):
     report = {"python": sys.version.split()[0], "executable": sys.executable,
-              "versions": {}, "problems": [], "cuda": False}
+              "versions": {}, "distributions": {}, "problems": [], "cuda": False}
     if sys.version_info < (3, 10):
         report["problems"].append("Python 3.10+ required")
         return report
@@ -36,11 +36,19 @@ def probe(source, variant, importer=importlib.import_module):
             try:
                 module = importer(name)
                 report["versions"][name] = str(getattr(module, "__version__", "available"))
+                distribution = {"yaml":"pyyaml"}.get(name, name.replace("_", "-"))
+                if not name.startswith("acestep."):
+                    try:
+                        report["distributions"][distribution] = importlib.metadata.version(distribution)
+                    except importlib.metadata.PackageNotFoundError:
+                        pass
                 if name == "torch":
                     report["cuda"] = bool(module.cuda.is_available() and not getattr(module.version, "hip", None))
                 if name.startswith("acestep.") and not Path(module.__file__).resolve().is_relative_to(source):
                     raise RuntimeError("ACE import resolved outside selected source")
             except Exception as exc:
+                report["versions"].pop(name, None)
+                report["distributions"].pop({"yaml":"pyyaml"}.get(name, name.replace("_", "-")), None)
                 report["problems"].append(f"{name}: {type(exc).__name__}: {exc}")
         if variant == "cu128" and not report["cuda"]:
             report["problems"].append("NVIDIA CUDA is unavailable in this interpreter")
@@ -56,6 +64,32 @@ def probe(source, variant, importer=importlib.import_module):
 def run_checked(command, **kwargs):
     print(">", subprocess.list2cmdline([str(p) for p in command]), flush=True)
     return subprocess.run([str(p) for p in command], check=True, **kwargs)
+
+
+def dependency_plan(report, requirements, variant):
+    """Keep working inherited packages; use tested pins for missing ones.
+
+    Pin healthy inherited distributions as constraints to avoid replacement.
+    A resolver conflict is a failure, not authorization to downgrade.
+    """
+    existing = report.get("distributions", {})
+    torch = existing.get("torch", "")
+    audio = existing.get("torchaudio", "")
+    reuse_torch = bool(torch and audio and torch.split("+")[0] == audio.split("+")[0]
+                       and (variant != "cu128" or report.get("cuda")))
+    wanted, preserved = [], []
+    for line in requirements.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, version = line.partition("==")
+        if not separator or not name or not version:
+            raise ValueError("Expected exact top-level requirement pins")
+        if name in existing and (name not in ("torch", "torchaudio") or reuse_torch):
+            preserved.append(f"{name}=={existing[name]}")
+        else:
+            wanted.append(line)
+    return reuse_torch, wanted, preserved
 
 
 def install(target, source, variant, requirements):
@@ -75,19 +109,33 @@ def install(target, source, variant, requirements):
         run_checked([python, "-E", "-s", "-m", "pip", *args], env=env)
     # Prefer installed compatible packages. Only if the inherited environment
     # fails the probe, resolve a known top-level version set in the private venv.
-    check = subprocess.run([str(python), "-E", "-s", str(Path(__file__).resolve()),
-                            "--ace-source", str(source), "--variant", variant],
-                           env=env, check=False)
+    report_path = target / "resonance-probe.json"
+    check = subprocess.run([str(python), "-E", "-s", "-B", str(Path(__file__).resolve()),
+                            "--ace-source", str(source), "--variant", variant,
+                            "--report", str(report_path)], env=env, check=False, timeout=90)
+    if not report_path.is_file():
+        raise RuntimeError("Cannot determine which inherited dependencies are safe to reuse")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     if check.returncode == 0:
         return
-    if variant == "cu128":
+    reuse_torch, wanted, preserved = dependency_plan(report, requirements.read_text(encoding="utf-8"), variant)
+    print("Reuse:", ", ".join(preserved), flush=True)
+    print("Install:", ", ".join(wanted), flush=True)
+    constraints = target / "resonance-preserve.txt"
+    constraints.write_text("\n".join(preserved) + "\n", encoding="utf-8")
+    if not reuse_torch and variant == "cu128":
         pip("install", "--only-binary=:all:", "--index-url",
             "https://download.pytorch.org/whl/cu128", "torch==2.10.0+cu128", "torchaudio==2.10.0+cu128")
-    elif variant == "cpu" and sys.platform != "darwin":
+    elif not reuse_torch and variant == "cpu" and sys.platform != "darwin":
         pip("install", "--only-binary=:all:", "--index-url",
             "https://download.pytorch.org/whl/cpu", "torch==2.10.0", "torchaudio==2.10.0")
-    pip("install", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
-        "-r", str(requirements))
+    if not reuse_torch and sys.platform != "darwin":
+        wanted = [line for line in wanted if not line.startswith(("torch==", "torchaudio=="))]
+    if wanted:
+        missing = target / "resonance-missing.txt"
+        missing.write_text("\n".join(wanted) + "\n", encoding="utf-8")
+        pip("install", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
+            "-c", str(constraints), "-r", str(missing))
     run_checked([python, "-E", "-s", Path(__file__).resolve(), "--ace-source", source,
                  "--variant", variant], env=env)
 
@@ -98,6 +146,7 @@ def main():
     parser.add_argument("--variant", choices=("existing", "cpu", "cu128"), default="existing")
     parser.add_argument("--install", type=Path)
     parser.add_argument("--requirements", type=Path)
+    parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.install:
         if args.variant == "existing" or not args.requirements or not args.requirements.is_file():
@@ -112,6 +161,8 @@ def main():
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     with redirect_stdout(sys.stderr):
         report = probe(args.ace_source, args.variant)
+    if args.report:
+        args.report.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
     return 0 if not report["problems"] else 1
 
