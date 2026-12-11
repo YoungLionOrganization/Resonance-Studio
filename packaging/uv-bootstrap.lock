@@ -1,0 +1,6 @@
+# Official uv wheel SHA-256 digests: https://pypi.org/project/uv/0.9.18/#files
+uv==0.9.18 \
+    --hash=sha256:3332188fd8d96a68e5001409a52156dced910bf1bc41ec3066534cffcd46eb68 \
+    --hash=sha256:c82b0e2e36b33e2146fba5f0ae6906b9679b3b5fe6a712e5d624e45e441e58e9 \
+    --hash=sha256:cf33f4146fd97e94cdebe6afc5122208eea8c55b65ca4127f5a5643c9717c8b8 \
+    --hash=sha256:d91abfd2649987996e3778729140c305ef0f6ff5909f55aac35c3c372544a24f

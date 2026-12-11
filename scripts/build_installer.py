@@ -151,6 +151,9 @@ def main():
         with zipfile.ZipFile(archive) as zipped:
             zipped.extractall(seed)
         (seed / ".resonance-ace-revision").write_text(args.ace_revision + "\n", encoding="utf-8")
+        bootstrap = temporary / "bootstrap"
+        if not args.offline:
+            run(sys.executable, ROOT / "scripts/prepare_bootstrap.py", "--output", bootstrap)
         compiled = temporary / "compiled-backend"
         if not args.source_backend:
             run(sys.executable, ROOT / "scripts/compile_backend.py", "--output", compiled,
@@ -158,6 +161,7 @@ def main():
         run("cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON", "-DRESONANCE_INSTALLER=ON",
             f"-DRESONANCE_OFFLINE_RUNTIME={'ON' if args.offline else 'OFF'}",
+            f"-DRESONANCE_BOOTSTRAP_DIR={bootstrap if not args.offline else ''}",
             f"-DRESONANCE_SOURCE_BACKEND={'ON' if args.source_backend else 'OFF'}",
             f"-DRESONANCE_COMPILED_BACKEND={compiled if not args.source_backend else ''}",
             f"-DRESONANCE_PYTHON_PREFIX={prefix or ''}", f"-DRESONANCE_ACE_SOURCE={seed}",
@@ -186,6 +190,12 @@ def main():
                 "--worker", data / "backends/ace_step/local_worker.py")
         elif installed_prefix.exists():
             raise RuntimeError("Thin installer unexpectedly contains Python")
+        if not args.offline:
+            native_uv = data / "runtime/bootstrap" / ("uv.exe" if os.name == "nt" else "uv")
+            info = json.loads((native_uv.parent / "bootstrap.json").read_text(encoding="utf-8"))
+            if sha256_file(native_uv) != info["executable_sha256"]:
+                raise RuntimeError("Staged bootstrap digest mismatch")
+            run(native_uv, "--version", timeout=15)
         # Exercise the staged native binaries with the packaged Qt deployment.
         native_dir = (stage / "resonance-studio.app/Contents/MacOS" if sys.platform == "darwin" else stage / "bin")
         exe = ".exe" if os.name == "nt" else ""

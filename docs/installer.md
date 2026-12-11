@@ -186,3 +186,7 @@ checkpoints directory, outside the default installation prefix.
 - Verify IFW online repository updates and repair/reinstall against a signed
   test feed (no production update feed is configured).
 - Maintainer authorization before tagging or distributing `v0.1.0`.
+
+### Python-free bootstrap
+
+Thin installers now build with a small native uv executable extracted from a SHA-256-pinned official wheel (see `packaging/uv-bootstrap.lock`), not Python or PyTorch. Runtime Setup can install Python into app-local `runtime/interpreters` with explicit consent even if neither Python nor uv is installed. No PATH changes; uv cache is app-local. The pinned uv version and supported Python build catalog require periodic security review. The new installer size and clean-device flow still need native qualification.

@@ -95,8 +95,10 @@ QStringList discoverPythonInterpreters(const QString &configured)
     add(qEnvironmentVariable("CONDA_PREFIX"));
     add(defaultPythonEnvironment());
     const auto appData=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (!appData.isEmpty())
+    if (!appData.isEmpty()) {
         addSubdirs(QDir(QDir(appData).filePath("runtime/environments")));
+        addSubdirs(QDir(QDir(appData).filePath("runtime/interpreters")),{"cpython-*"});
+    }
     for (const auto &name : QStringList{"python3","python","python3.14","python3.13","python3.12","python3.11","python3.10"})
         add(QStandardPaths::findExecutable(name));
 #ifdef Q_OS_WIN

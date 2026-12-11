@@ -652,3 +652,5 @@ scheduler, direct GPU lazy loading, portability/adapter qualification,
 full benchmark/quality validation, and local API/CLI/MCP integration.
 Keep it short and mark new
 measurements or completions only when verified.
+
+- Development: added build-time verified standalone uv bootstrap for clean devices; native installer size and no-Python installation tests remain pending.

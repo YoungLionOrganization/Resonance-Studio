@@ -58,7 +58,12 @@ void Workspace::showRuntimeSetup()
     auto *log=new QPlainTextEdit(&dialog);log->setReadOnly(true);
     log->document()->setMaximumBlockCount(2000);
     layout->addWidget(log,1);
-    const auto uvExecutable=QStandardPaths::findExecutable("uv");
+#ifdef Q_OS_WIN
+    const auto bundledUv=bundledRuntimePath(appDir,"bootstrap/uv.exe");
+#else
+    const auto bundledUv=bundledRuntimePath(appDir,"bootstrap/uv");
+#endif
+    const auto uvExecutable=bundledUv.isEmpty()?QStandardPaths::findExecutable("uv"):bundledUv;
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close,&dialog);
     auto *check=buttons->addButton(trKey("Check runtime"),QDialogButtonBox::ActionRole);
     auto *use=buttons->addButton(trKey("Use checked runtime"),QDialogButtonBox::ActionRole);
@@ -108,6 +113,7 @@ void Workspace::showRuntimeSetup()
     });
     const auto launch=[&](const QString &exe,const QStringList &args){
         modelSetupRunning=true;
+        process.setProcessEnvironment(env);
         process.setProgram(exe);process.setArguments(args);process.start();enabled();
     };
     connect(&process,&QProcess::readyRead,&dialog,[&]{
@@ -156,7 +162,18 @@ void Workspace::showRuntimeSetup()
                 trKey("Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified."))!=QMessageBox::Yes) return;
             if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
             installingPython=true;probing=false;installing=false;prepared=false;log->clear();
-            launch(uvExecutable,{"python","install","3.12"});
+            const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+            if (root.isEmpty()) { installingPython=false; return; }
+            auto original=env;
+            // Ignore arbitrary uv config/mirrors and do not modify PATH or
+            // the user's global uv-managed interpreter directory.
+            for (const auto &name:env.keys())
+                if (name.startsWith("UV_")) env.remove(name);
+            env.insert("UV_PYTHON_INSTALL_DIR",QDir(root).filePath("runtime/interpreters"));
+            env.insert("UV_CACHE_DIR",QDir(root).filePath("runtime/uv-cache"));
+            env.insert("UV_NO_CONFIG","1");
+            launch(uvExecutable,{"python","install","--no-bin","3.12"});
+            env=original;
         });
     }
     connect(check,&QPushButton::clicked,&dialog,[&]{
