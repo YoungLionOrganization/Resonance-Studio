@@ -78,7 +78,7 @@ def full_candidate(tmp_path):
             report = {"schema":1,"installer":name,"commit":evidence["commit"],
                       "platform":evidence["platform"],"arch":evidence["arch"],
                       "size_bytes":evidence["size_bytes"],"sha256":evidence["sha256"],
-                      "upgrade_kind":"synthetic-component-version",
+                      "upgrade_kind":"synthetic-component-version","managed_python":"Python 3.12.10",
                       "cases":[{"name":n,"status":"PASS"} for n in sorted(rel.QUALIFICATION_CASES)]}
             asset.with_name(name+".qualification.json").write_text(json.dumps(report))
     out = tmp_path / "candidate"

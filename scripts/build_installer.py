@@ -349,7 +349,7 @@ def main():
             test_repo = generate_update_repo(ifw, test_packages, temporary / "qualification-feed",
                                              version=upgrade_version, commit=commit)
             run(sys.executable, ROOT / "scripts/verify_installer.py", "--installer", canonical,
-                "--local-repo", test_repo, "--upgrade-version", upgrade_version,
+                "--local-repo", test_repo, "--upgrade-version", upgrade_version, "--bootstrap-python",
                 "--report-output", canonical.with_name(canonical.name + ".qualification.json"))
         if args.update_repo:
             pkg_dir = find_ifw_packages_dir(out, build)

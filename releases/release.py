@@ -144,7 +144,7 @@ def verify_installer_platform(name, evidence):
             f"Installer platform or architecture mismatch: {name}")
 
 
-QUALIFICATION_CASES = frozenset(("install", "payload", "cli", "studio", "remove-mcp",
+QUALIFICATION_CASES = frozenset(("install", "payload", "bootstrap-python", "cli", "studio", "remove-mcp",
                                   "check-updates", "reinstall-mcp", "upgrade", "purge", "preservation"))
 
 
@@ -162,6 +162,8 @@ def verify_qualification(evidence):
     require(len(names) == len(set(names)) and QUALIFICATION_CASES <= set(names),
             "Missing or duplicate installer qualification cases")
     require(all(c.get("status") == "PASS" for c in cases), "Installer qualification did not pass")
+    require(str(report.get("managed_python", "")).startswith("Python 3.12."),
+            "Missing managed Python bootstrap evidence")
     require(report.get("upgrade_kind") == "synthetic-component-version",
             "Missing IFW component upgrade qualification")
 

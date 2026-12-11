@@ -194,7 +194,19 @@ void Workspace::showRuntimeSetup()
             installingPython=false;
             if (ok) {
                 reloadInterpreters();
-                if (python->count()>0) python->setCurrentIndex(0);
+                // Prefer the newly provisioned managed interpreter, not an
+                // earlier incompatible external interpreter in the list.
+                const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+                const auto managedRoot=QDir(root).filePath("runtime/interpreters");
+                for (int i=0;i<python->count();++i) {
+                    if (QDir::fromNativeSeparators(python->itemText(i)).startsWith(QDir::fromNativeSeparators(managedRoot)+"/",
+#ifdef Q_OS_WIN
+                        Qt::CaseInsensitive
+#else
+                        Qt::CaseSensitive
+#endif
+                    )) {python->setCurrentIndex(i);break;}
+                }
             }
             prepared=false;planAvailable=false;checkedPlan={};checkedPython.clear();checkedVariant.clear();
             log->appendPlainText(trKey(ok?"Python installation completed.":"Python installation failed."));

@@ -90,6 +90,7 @@ def main():
     parser.add_argument("--upgrade-version", help="Expected component version after actual local update")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--report-output", type=Path, help="Write a separate artifact-bound qualification report")
+    parser.add_argument("--bootstrap-python", action="store_true", help="Exercise actual managed CPython download; no inference dependencies")
     args = parser.parse_args()
     installer = args.installer.resolve()
     if not installer.is_file() or args.timeout < 1:
@@ -139,9 +140,9 @@ def main():
             save()
             raise
         save()
-    def run(name, cmd):
+    def run(name, cmd, *, environment=None):
         with (suite / (name+".log")).open("wb") as stream:
-            subprocess.run([str(x) for x in cmd], env=env, stdout=stream,
+            subprocess.run([str(x) for x in cmd], env=environment or env, stdout=stream,
                            stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
     # Cache path stays ASCII even when installation root contains Unicode.
     with tempfile.TemporaryDirectory(prefix="rs-ifw-cache-") as cache:
@@ -175,6 +176,29 @@ def main():
                 expected = {"__init__.py","local_worker.py","model_download.py","runtime_setup.py"}
                 assert {p.name for p in (data/"backends/ace_step").glob("*.py")} == expected
             case("payload", check_payload)
+            if args.bootstrap_python:
+                def bootstrap_python():
+                    uv = data / "runtime/bootstrap" / ("uv"+suffix)
+                    managed = user / "runtime/interpreters"
+                    boot_env = {k:v for k,v in env.items() if not k.startswith("UV_")}
+                    boot_env.update(UV_PYTHON_INSTALL_DIR=str(managed),
+                                    UV_CACHE_DIR=str(user/"runtime/uv-cache"), UV_NO_CONFIG="1")
+                    run("bootstrap-python",[uv,"python","install","--no-bin","3.12"],environment=boot_env)
+                    result = subprocess.check_output([str(uv),"python","find","--managed-python","3.12"],
+                                    env=boot_env, text=True, timeout=60).strip()
+                    interpreter = Path(result).resolve(strict=True)
+                    assert interpreter.is_relative_to(managed.resolve()), "External interpreter selected"
+                    worker = data/"backends/ace_step/local_worker.py"
+                    check = subprocess.run([str(interpreter),"-E","-s","-B","-u",str(worker)],
+                               input=b'{"op":"shutdown"}\n',env=boot_env,capture_output=True,
+                               timeout=60,check=True)
+                    assert json.loads(check.stdout.splitlines()[0]) == {"event":"ready","protocol_version":1}
+                    run("bootstrap-venv",[interpreter,"-E","-s","-B","-m","venv",user/"runtime/test-venv"],environment=boot_env)
+                    report["managed_python"] = subprocess.check_output([str(interpreter),"--version"],
+                                        env=boot_env,text=True,timeout=15).strip()
+                case("bootstrap-python",bootstrap_python)
+            else:
+                report["cases"].append({"name":"bootstrap-python","status":"NOT TESTED","reason":"Network test not requested"})
             case("cli",lambda:run("cli",[native/("resonance-cli"+suffix),"--help"]))
             case("studio",lambda:run("studio",[native/("resonance-studio"+suffix),"--smoke-test"]))
             def remove():
