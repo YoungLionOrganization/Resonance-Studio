@@ -1,0 +1,308 @@
+"""Validate, collect and preflight YoungLion Resonance Studio release candidates.
+
+Supports both SHA-1 (40-hex) and SHA-256 (64-hex) Git object formats.
+Never creates release tags or GitHub Releases unless explicitly invoked in
+`publish` mode with `RELEASE_MODE=publish` and an authorized `publishers` entry.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+RELEASES = Path(__file__).resolve().parent
+MANIFEST = "manifest.json"
+CHECKSUMS = "SHA256SUMS.txt"
+SBOM = "sbom.json"
+SHA_RE = re.compile(r"^[0-9a-f]{40}|[0-9a-f]{64}$")
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def run_command(*args: str, allow_missing: bool = False) -> str | None:
+    result = subprocess.run(args, check=False, text=True, capture_output=True)
+    if allow_missing and result.returncode and re.search(r"\bHTTP 404\b", result.stderr):
+        return None
+    if result.returncode:
+        raise ValueError(f"{args[0]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def load_metadata(releases_dir: Path = RELEASES):
+    meta = json.loads((releases_dir / "release.json").read_text(encoding="utf-8"))
+    require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", meta["name"]), "Invalid package name")
+    require(re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", meta["version"]), "Expected MAJOR.MINOR.PATCH")
+    tag_pattern = r"v" + re.escape(meta["version"]) + r"(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
+    require(re.fullmatch(tag_pattern, meta["tag"]), "Tag must match release version")
+    require(isinstance(meta["prerelease"], bool), "prerelease must be a boolean")
+    require(meta["prerelease"] == ("-" in meta["tag"]), "Tag and prerelease flag disagree")
+    require(isinstance(meta["title"], str) and meta["title"].strip(), "Release title is required")
+    require(re.fullmatch(r"[A-Za-z0-9._/-]{1,80}", meta["branch"]), "Invalid branch name")
+
+    require(meta["notes"] == f"notes/{meta['tag']}.md", "Use the versioned notes path")
+    notes = releases_dir / meta["notes"]
+    require(notes.is_file() and notes.read_text(encoding="utf-8").strip(), "Release notes are empty or missing")
+
+    publishers = meta["publishers"]
+    require(isinstance(publishers, list), "publishers must be a list")
+    for login in publishers:
+        require(isinstance(login, str) and re.fullmatch(r"[a-zA-Z0-9-]{1,39}", login), f"Invalid publisher: {login!r}")
+
+    filenames = json.loads((releases_dir / "assets.json").read_text(encoding="utf-8"))
+    require(isinstance(filenames, list) and filenames, "Asset allowlist must be a nonempty list")
+    allowed = set()
+    for template in filenames:
+        rendered = template.format(name=meta["name"], tag=meta["tag"], version=meta["version"])
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", rendered), f"Unsafe asset filename: {rendered}")
+        require(rendered not in allowed and rendered not in (MANIFEST, CHECKSUMS, SBOM), f"Duplicate/reserved asset: {rendered}")
+        allowed.add(rendered)
+    return meta, notes, allowed
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def resolve_commit(commit: str | None = None, repo_root: Path | None = None) -> str:
+    if commit:
+        value = commit.strip().lower()
+    elif os.environ.get("GITHUB_SHA"):
+        value = os.environ["GITHUB_SHA"].strip().lower()
+    else:
+        root = str(repo_root or RELEASES.parent)
+        out = run_command("git", "-C", root, "rev-parse", "HEAD") or ""
+        value = out.strip().lower()
+    require(bool(SHA_RE.fullmatch(value)), f"Expected 40-hex SHA-1 or 64-hex SHA-256 commit, got: {value!r}")
+    return value
+
+
+def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -> dict:
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "component": {
+                "type": "application",
+                "name": meta["name"],
+                "version": meta["version"],
+                "properties": [
+                    {"name": "younglion:commit", "value": commit},
+                    {"name": "younglion:ace_revision", "value": ace_revision},
+                ],
+            }
+        },
+        "components": [
+            {
+                "type": "application",
+                "name": item["name"],
+                "version": meta["version"],
+                "hashes": [{"alg": "SHA-256", "content": item["sha256"]}],
+                "properties": [{"name": "size_bytes", "value": str(item["size"])}],
+            }
+            for item in assets
+        ] + [
+            {
+                "type": "library",
+                "name": "ACE-Step-1.5",
+                "version": ace_revision,
+            },
+            {
+                "type": "framework",
+                "name": "Qt6",
+                "version": "6.x",
+            },
+        ],
+    }
+
+
+def collect(
+    incoming: Path,
+    output: Path,
+    *,
+    meta: dict,
+    allowed: set[str],
+    commit: str,
+    ace_revision: str = "f36ff660abc7b03aba2d88524f42638e2826793b",
+    require_all: bool = False,
+) -> Path:
+    require(incoming.is_dir(), f"Incoming artifact directory not found: {incoming}")
+    output.mkdir(parents=True, exist_ok=True)
+    discovered = {}
+    for candidate in sorted(incoming.rglob("*")):
+        if not candidate.is_file() or candidate.is_symlink():
+            continue
+        if candidate.name in allowed:
+            require(candidate.name not in discovered, f"Duplicate asset discovered: {candidate.name}")
+            discovered[candidate.name] = candidate
+    require(bool(discovered), "No allowlisted assets found in incoming directory")
+    if require_all:
+        missing = sorted(allowed - set(discovered))
+        require(not missing, f"Missing required release assets: {missing}")
+
+    assets = []
+    checksum_lines = []
+    for name in sorted(discovered):
+        src = discovered[name]
+        size = src.stat().st_size
+        require(size > 0, f"Empty asset: {name}")
+        digest = sha256_file(src)
+        dest = output / name
+        shutil.copy2(src, dest)
+        assets.append({"name": name, "size": size, "sha256": digest})
+        checksum_lines.append(f"{digest}  {name}")
+
+    manifest = {
+        "product": meta.get("product", meta["name"]),
+        "name": meta["name"],
+        "version": meta["version"],
+        "tag": meta["tag"],
+        "commit": commit,
+        "ace_revision": ace_revision,
+        "prerelease": meta["prerelease"],
+        "status": "release-candidate-unreleased",
+        "assets": assets,
+    }
+    (output / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (output / CHECKSUMS).write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
+    sbom = build_sbom(meta, assets, commit, ace_revision)
+    (output / SBOM).write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+    return output / MANIFEST
+
+
+def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, actor: str = "", expected_commit: str | None = None) -> dict:
+    require(mode in ("validate", "publish"), f"Unsupported mode: {mode}")
+    manifest_path = candidate_dir / MANIFEST
+    checksums_path = candidate_dir / CHECKSUMS
+    sbom_path = candidate_dir / SBOM
+    require(manifest_path.is_file(), f"Missing {MANIFEST}")
+    require(checksums_path.is_file(), f"Missing {CHECKSUMS}")
+    require(sbom_path.is_file(), f"Missing {SBOM}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    require(manifest.get("version") == meta["version"], "Manifest version mismatch")
+    require(manifest.get("tag") == meta["tag"], "Manifest tag mismatch")
+    require(bool(SHA_RE.fullmatch(manifest.get("commit", ""))), "Manifest commit SHA invalid")
+    if expected_commit:
+        require(manifest["commit"] == expected_commit.lower(), "Manifest commit does not match expected commit")
+
+    assets = manifest.get("assets", [])
+    require(isinstance(assets, list) and len(assets) > 0, "Manifest contains no assets")
+    checksum_map = {}
+    for line in checksums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, _, filename = line.partition("  ")
+        require(bool(re.fullmatch(r"[0-9a-f]{64}", digest)) and bool(filename), f"Malformed checksum line: {line!r}")
+        checksum_map[filename] = digest
+
+    for item in assets:
+        name = item["name"]
+        require(name in allowed, f"Unexpected asset outside allowlist: {name}")
+        path = candidate_dir / name
+        require(path.is_file() and not path.is_symlink(), f"Missing candidate asset: {name}")
+        require(path.stat().st_size == item["size"], f"Size mismatch for {name}")
+        actual = sha256_file(path)
+        require(actual == item["sha256"], f"SHA-256 mismatch for {name}")
+        require(checksum_map.get(name) == actual, f"SHA256SUMS mismatch for {name}")
+
+    if mode == "publish":
+        publishers = meta.get("publishers", [])
+        require(bool(publishers), "Publication blocked: publishers list in release.json is empty (v0.1.0 is unreleased)")
+        require(actor in publishers, f"Publication blocked: actor {actor!r} is not in authorized publishers")
+    return manifest
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_meta = sub.add_parser("metadata")
+    p_meta.add_argument("--check-branch", action="store_true")
+    p_meta.add_argument("--json", action="store_true")
+
+    p_collect = sub.add_parser("collect")
+    p_collect.add_argument("incoming", type=Path)
+    p_collect.add_argument("output", type=Path)
+    p_collect.add_argument("--commit")
+    p_collect.add_argument("--ace-revision", default="f36ff660abc7b03aba2d88524f42638e2826793b")
+    p_collect.add_argument("--require-all", action="store_true")
+
+    p_pre = sub.add_parser("preflight")
+    p_pre.add_argument("candidate", type=Path)
+    p_pre.add_argument("--mode", default=os.environ.get("RELEASE_MODE", "validate"))
+    p_pre.add_argument("--commit")
+
+    p_pub = sub.add_parser("publish")
+    p_pub.add_argument("candidate", type=Path)
+    p_pub.add_argument("--mode", default=os.environ.get("RELEASE_MODE", "validate"))
+    p_pub.add_argument("--commit")
+
+    args = parser.parse_args()
+    meta, notes, allowed = load_metadata()
+
+    if args.command == "metadata":
+        if args.check_branch and os.environ.get("GITHUB_REF"):
+            require(os.environ["GITHUB_REF"] == f"refs/heads/{meta['branch']}", "Not on configured release branch")
+        if args.json:
+            print(json.dumps({**meta, "assets": sorted(allowed)}, indent=2))
+        else:
+            print(f"name={meta['name']}")
+            print(f"version={meta['version']}")
+            print(f"tag={meta['tag']}")
+            print(f"prefix={meta['name']}-{meta['tag']}")
+        return 0
+
+    if args.command == "collect":
+        commit = resolve_commit(args.commit)
+        manifest_path = collect(
+            args.incoming.resolve(),
+            args.output.resolve(),
+            meta=meta,
+            allowed=allowed,
+            commit=commit,
+            ace_revision=args.ace_revision,
+            require_all=args.require_all,
+        )
+        print(f"Collected candidate manifest: {manifest_path}")
+        return 0
+
+    actor = os.environ.get("GITHUB_ACTOR", "")
+    manifest = preflight(
+        args.candidate.resolve(),
+        meta=meta,
+        allowed=allowed,
+        mode=args.mode,
+        actor=actor,
+        expected_commit=args.commit,
+    )
+    if args.command == "preflight":
+        print(f"Preflight OK ({args.mode}) for {meta['tag']} @ {manifest['commit'][:12]}")
+        return 0
+
+    require(args.mode == "publish", "publish command requires RELEASE_MODE=publish")
+    cmd = ["gh", "release", "create", meta["tag"], "--target", manifest["commit"], "--title", meta["title"], "--notes-file", str(notes)]
+    if meta["prerelease"]:
+        cmd.append("--prerelease")
+    cmd.extend(str(args.candidate.resolve() / item["name"]) for item in manifest["assets"])
+    cmd.extend(str(args.candidate.resolve() / extra) for extra in (MANIFEST, CHECKSUMS, SBOM))
+    run_command(*cmd)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

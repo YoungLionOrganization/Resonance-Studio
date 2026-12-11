@@ -1,0 +1,11 @@
+{
+  "name": "younglion-resonance-studio",
+  "product": "YoungLion Resonance Studio",
+  "version": "0.1.0",
+  "tag": "v0.1.0",
+  "title": "YoungLion Resonance Studio v0.1.0",
+  "branch": "main",
+  "notes": "notes/v0.1.0.md",
+  "prerelease": false,
+  "publishers": []
+}

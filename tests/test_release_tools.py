@@ -1,0 +1,55 @@
+import hashlib
+import json
+from pathlib import Path
+import pytest
+
+from releases import release as rel
+
+
+def test_load_metadata_validates_repo_files():
+    meta, notes, allowed = rel.load_metadata()
+    assert meta["name"] == "younglion-resonance-studio"
+    assert meta["version"] == "0.1.0"
+    assert meta["tag"] == "v0.1.0"
+    assert meta["publishers"] == []
+    assert notes.is_file()
+    assert "YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run" in allowed
+    assert "younglion-resonance-studio-v0.1.0-source.zip" in allowed
+
+
+def test_collect_and_preflight_support_sha256_commits_and_sbom(tmp_path):
+    meta, _, allowed = rel.load_metadata()
+    incoming = tmp_path / "incoming"
+    nested = incoming / "linux-artifact"
+    nested.mkdir(parents=True)
+    asset = nested / "YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run"
+    asset.write_bytes(b"setup-payload-bytes")
+
+    out = tmp_path / "candidate"
+    commit_sha256 = "e" * 64
+    rel.collect(incoming, out, meta=meta, allowed=allowed, commit=commit_sha256)
+
+    manifest = rel.preflight(out, meta=meta, allowed=allowed, mode="validate", expected_commit=commit_sha256)
+    assert manifest["commit"] == commit_sha256
+    assert manifest["assets"][0]["sha256"] == hashlib.sha256(b"setup-payload-bytes").hexdigest()
+
+    sbom = json.loads((out / rel.SBOM).read_text(encoding="utf-8"))
+    assert sbom["bomFormat"] == "CycloneDX"
+    assert any(c["name"] == "ACE-Step-1.5" for c in sbom["components"])
+
+    # Same-size corruption must still fail SHA-256 preflight immediately.
+    (out / asset.name).write_bytes(b"X" * len(b"setup-payload-bytes"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate")
+
+
+def test_publish_mode_blocked_when_publishers_empty(tmp_path):
+    meta, _, allowed = rel.load_metadata()
+    incoming = tmp_path / "in"
+    incoming.mkdir()
+    (incoming / "younglion-resonance-studio-v0.1.0-source.zip").write_bytes(b"zip")
+    out = tmp_path / "cand"
+    rel.collect(incoming, out, meta=meta, allowed=allowed, commit="a" * 40)
+
+    with pytest.raises(ValueError, match="publishers list"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="Cavanshirpro")
