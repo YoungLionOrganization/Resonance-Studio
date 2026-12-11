@@ -137,3 +137,10 @@ def test_real_venv_overlay_reuses_package_without_copying(tmp_path):
         "import resonance_fixture,json;print(json.dumps([resonance_fixture.VALUE,resonance_fixture.__file__]))"], text=True))
     assert actual[0] == 42 and Path(actual[1]).resolve() == package.resolve()
     assert package.read_text(encoding="utf-8") == "VALUE = 42\n"
+
+
+def test_free_threaded_build_rejected_even_when_gil_enabled(tmp_path, monkeypatch):
+    import sysconfig
+    monkeypatch.setattr(sysconfig, "get_config_var", lambda key: 1 if key == "Py_GIL_DISABLED" else None)
+    report = probe(tmp_path, "existing")
+    assert not report["abi_compatible"] and report["free_threaded"]

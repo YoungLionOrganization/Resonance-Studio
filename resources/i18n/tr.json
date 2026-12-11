@@ -282,5 +282,8 @@
   "Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified.": "uv kullanarak taşınabilir bir Python 3.12 yorumlayıcısı indirilsin mi? Mevcut ortamlar değiştirilmez.",
   "Python installation completed.": "Python kurulumu tamamlandı.",
   "Python installation failed.": "Python kurulumu başarısız oldu.",
-  "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.": "Eksik paketler yeni bir özel ortama kurulsun mu? Seçilen ortamdaki uyumlu paketler kopyalanmadan kullanılabilir. Bu ortamı koruyun. İndirmeler büyük olabilir."
+  "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.": "Eksik paketler yeni bir özel ortama kurulsun mu? Seçilen ortamdaki uyumlu paketler kopyalanmadan kullanılabilir. Bu ortamı koruyun. İndirmeler büyük olabilir.",
+  "Reuse:": "Yeniden kullanılacak:",
+  "Install:": "Kurulacak:",
+  "Download size is not yet known. Dependency resolution may require additional packages.": "İndirme boyutu henüz bilinmiyor. Bağımlılık çözümlemesi ek paketler gerektirebilir."
 }

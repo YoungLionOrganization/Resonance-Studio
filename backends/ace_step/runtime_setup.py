@@ -61,6 +61,7 @@ def probe(source, variant, importer=importlib.import_module):
         "platform": sys.platform,
         "arch": platform.machine(),
         "abi_compatible": abi_ok,
+        "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
         "accelerators": _probe_accelerators(None),
         "versions": {},
         "distributions": {},
@@ -284,7 +285,8 @@ def main():
             "reuse_torch": reuse_torch,
             "preserved": preserved,
             "wanted": wanted,
-            "requires_network": bool(wanted) or (not reuse_torch and args.variant in ("cpu", "cu128")),
+            "requires_network": bool(report["problems"]) and (bool(wanted) or (not reuse_torch and args.variant in ("cpu", "cu128"))),
+            "download_size_bytes": None,  # resolver/network metadata not queried by offline probe
             "probe": report,
         }
         if args.report:

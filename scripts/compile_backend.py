@@ -33,8 +33,9 @@ import importlib.util
 from importlib.machinery import ExtensionFileLoader
 from pathlib import Path
 import sys
+import sysconfig
 
-if sys.implementation.name != "cpython" or sys.version_info < {MINIMUM!r} or getattr(sys, "_is_gil_enabled", lambda: True)() is False:
+if sys.implementation.name != "cpython" or sys.version_info < {MINIMUM!r} or sysconfig.get_config_var("Py_GIL_DISABLED") or getattr(sys, "_is_gil_enabled", lambda: True)() is False:
     raise SystemExit("Unsupported CPython ABI for the compiled Resonance backend.")
 sys.path.insert(0, str({root_expression}))
 spec = importlib.util.find_spec({module!r})

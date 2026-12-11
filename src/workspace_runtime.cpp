@@ -9,6 +9,12 @@
 #include <QUuid>
 #include <QProcessEnvironment>
 #include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QFile>
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 void Workspace::offerRuntimeSetup()
 {
@@ -72,14 +78,29 @@ void Workspace::showRuntimeSetup()
     auto *stop=buttons->addButton(trKey("Cancel"),QDialogButtonBox::ActionRole);
     use->setEnabled(false);install->setEnabled(false);stop->setEnabled(false);
     layout->addWidget(buttons);
+    QTemporaryDir probeFiles;
+    const auto probeReport=probeFiles.filePath("runtime-plan.json");
     QProcess process;
+#ifdef Q_OS_UNIX
+    // Put setup and its pip/uv descendants into a separate process group.
+    process.setChildProcessModifier([] { if (::setpgid(0,0)!=0) ::_exit(126); });
+#endif
+    const auto cancelProcess=[&]{
+        if (process.state()==QProcess::NotRunning) return;
+#ifdef Q_OS_UNIX
+        const auto pid=process.processId();
+        if (pid>0) ::kill(-static_cast<pid_t>(pid),SIGKILL);
+#endif
+        process.kill();
+    };
     process.setProcessChannelMode(QProcess::MergedChannels);
     auto env=QProcessEnvironment::systemEnvironment();
     env.remove("PYTHONHOME");env.remove("PYTHONPATH");
     env.insert("PYTHONUTF8","1");env.insert("PYTHONNOUSERSITE","1");env.insert("PYTHONDONTWRITEBYTECODE","1");
     process.setProcessEnvironment(env);
     QString checkedPython,checkedVariant,managed;
-    bool probing=false,installing=false,installingPython=false,prepared=false;
+    bool probing=false,installing=false,installingPython=false,prepared=false,planAvailable=false;
+    QJsonObject checkedPlan;
     QTimer probeDeadline;
     probeDeadline.setSingleShot(true);
     const auto reloadInterpreters=[&]{
@@ -96,11 +117,11 @@ void Workspace::showRuntimeSetup()
         python->setEnabled(!busy);browse->setEnabled(!busy);refresh->setEnabled(!busy);variant->setEnabled(!busy);
         check->setEnabled(!busy && available);
         use->setEnabled(!busy && prepared && same);
-        install->setEnabled(!busy && available && same && !prepared && !requirements.isEmpty() && checkedVariant!="existing");
+        install->setEnabled(!busy && available && same && !prepared && planAvailable && !requirements.isEmpty() && checkedVariant!="existing");
         if (installPython) installPython->setEnabled(!busy);
         stop->setEnabled(busy);
     };
-    const auto reset=[&]{prepared=false;checkedPython.clear();checkedVariant.clear();enabled();};
+    const auto reset=[&]{prepared=false;planAvailable=false;checkedPlan={};checkedPython.clear();checkedVariant.clear();enabled();};
     connect(python,&QComboBox::currentTextChanged,&dialog,reset);
     connect(variant,&QComboBox::currentIndexChanged,&dialog,reset);
     connect(browse,&QPushButton::clicked,&dialog,[&]{
@@ -121,12 +142,22 @@ void Workspace::showRuntimeSetup()
         log->insertPlainText(QString::fromUtf8(process.readAll()));
     });
     connect(&probeDeadline,&QTimer::timeout,&dialog,[&]{
-        if (probing && process.state()!=QProcess::NotRunning) process.kill();
+        if (probing && process.state()!=QProcess::NotRunning) cancelProcess();
     });
     connect(&process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),&dialog,[&](int code,QProcess::ExitStatus status){
         probeDeadline.stop();
         log->appendPlainText(QString::fromUtf8(process.readAll()));
-        const bool ok=code==0 && status==QProcess::NormalExit;
+        bool ok=code==0 && status==QProcess::NormalExit;
+        if (probing && !requirements.isEmpty()) {
+            QFile report(probeReport);
+            if (ok && report.open(QIODevice::ReadOnly) && report.size()<=1024*1024) {
+                checkedPlan=QJsonDocument::fromJson(report.readAll()).object();
+                planAvailable=checkedPlan.value("variant").toString()==checkedVariant &&
+                    checkedPlan.value("probe").isObject() && checkedPlan.value("wanted").isArray() &&
+                    checkedPlan.value("ready").isBool();
+            }
+            ok=planAvailable && checkedPlan.value("ready").toBool();
+        }
         modelSetupRunning=false;
         if (installingPython) {
             installingPython=false;
@@ -134,7 +165,7 @@ void Workspace::showRuntimeSetup()
                 reloadInterpreters();
                 if (python->count()>0) python->setCurrentIndex(0);
             }
-            prepared=false;
+            prepared=false;planAvailable=false;checkedPlan={};checkedPython.clear();checkedVariant.clear();
             log->appendPlainText(trKey(ok?"Python installation completed.":"Python installation failed."));
             enabled();
             startNext();
@@ -179,14 +210,27 @@ void Workspace::showRuntimeSetup()
     connect(check,&QPushButton::clicked,&dialog,[&]{
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
         checkedPython=pythonInterpreter(python->currentText());checkedVariant=variant->currentData().toString();
-        prepared=false;probing=true;installing=false;log->clear();
-        launch(checkedPython,{"-E","-s","-B","-u",script,"--ace-source",source,"--variant",checkedVariant});
+        prepared=false;planAvailable=false;checkedPlan={};probing=true;installing=false;log->clear();
+        QStringList args{"-E","-s","-B","-u",script,"--ace-source",source,"--variant",checkedVariant};
+        if (!requirements.isEmpty()) {
+            if (!probeFiles.isValid()) { probing=false;return; }
+            QFile::remove(probeReport);
+            args << "--plan" << "--requirements" << requirements << "--report" << probeReport;
+        }
+        launch(checkedPython,args);
         probeDeadline.start(90000);
     });
     connect(install,&QPushButton::clicked,&dialog,[&]{
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
-        if (QMessageBox::question(&dialog,dialog.windowTitle(),
-            trKey("Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large."))!=QMessageBox::Yes) return;
+        if (!planAvailable || checkedPython!=pythonInterpreter(python->currentText()) ||
+            checkedVariant!=variant->currentData().toString()) return;
+        QStringList wanted,preserved;
+        for (const auto &item:checkedPlan.value("wanted").toArray()) wanted << item.toString();
+        for (const auto &item:checkedPlan.value("preserved").toArray()) preserved << item.toString();
+        const auto summary=trKey("Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.")
+            +"\n\n"+trKey("Reuse:")+" "+preserved.join(", ")+"\n\n"+trKey("Install:")+" "+wanted.join(", ")
+            +"\n\n"+trKey("Download size is not yet known. Dependency resolution may require additional packages.");
+        if (QMessageBox::question(&dialog,dialog.windowTitle(),summary)!=QMessageBox::Yes) return;
         if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
         const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         if (root.isEmpty()) return;
@@ -202,7 +246,7 @@ void Workspace::showRuntimeSetup()
         else if (checkedVariant=="cu128") settings.setValue("ace-device","cuda");
         settings.sync();dialog.accept();
     });
-    connect(stop,&QPushButton::clicked,&dialog,[&]{process.kill();});
+    connect(stop,&QPushButton::clicked,&dialog,cancelProcess);
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if (python->count()==0)
         log->appendPlainText(trKey("No Python interpreter detected. Install a compatible Python from your OS or python.org, then browse to it."));
@@ -211,7 +255,7 @@ void Workspace::showRuntimeSetup()
     dialog.exec();
     probeDeadline.stop();
     if (process.state()!=QProcess::NotRunning) {
-        process.kill();process.waitForFinished(3000);
+        cancelProcess();process.waitForFinished(3000);
     }
     modelSetupRunning=false;
     startNext();
