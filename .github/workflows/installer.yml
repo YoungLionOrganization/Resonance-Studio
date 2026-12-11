@@ -91,7 +91,9 @@ jobs:
             aqt_os=mac; aqt_arch=clang_64; ifw_host=mac
           fi
           python -m aqt list-qt "$aqt_os" desktop --arch "$QT_VERSION"
-          python -m aqt install-qt "$aqt_os" desktop "$QT_VERSION" "$aqt_arch" -m qtmultimedia -O "$RUNNER_TEMP/qt"
+          modules=(qtmultimedia)
+          if [[ "$aqt_os" == "linux" ]]; then modules+=(qtwayland); fi
+          python -m aqt install-qt "$aqt_os" desktop "$QT_VERSION" "$aqt_arch" -m "${modules[@]}" -O "$RUNNER_TEMP/qt"
           python -m aqt install-tool "$ifw_host" desktop tools_ifw "qt.tools.ifw.47" -O "$RUNNER_TEMP/ifw"
           if [ "${{ runner.os }}" = "Linux" ]; then
             qt_dir="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64"

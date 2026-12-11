@@ -65,26 +65,36 @@ def build(output, parallel):
         temp = Path(temporary)
         payload = temp / "payload"
         payload.mkdir()
-        # Do not ship compiler debug information in normal native payloads.
-        # Python's Unix sysconfig often adds -g even for optimized extensions.
-        flags = [] if os.name == "nt" else ["-g0"]
-        extensions = [Extension(f"backends.ace_step.{p.stem}", [str(p)],
-                                define_macros=[("Py_LIMITED_API", "0x030A0000")],
-                                extra_compile_args=flags, py_limited_api=True) for p in sources]
-        extensions.append(Extension("mcp.resonance_mcp", [str(ROOT / "mcp/resonance_mcp.py")],
+        # Compile from short relative paths. Absolute generated paths can be
+        # nested again by setuptools/MSVC's object naming, exceeding Win32's
+        # supported path length even when the original source is short.
+        for directory in ("backends/ace_step", "mcp"):
+            (temp / directory).mkdir(parents=True, exist_ok=True)
+        for source in sources:
+            shutil.copy2(source, temp / "backends/ace_step" / source.name)
+        shutil.copy2(ROOT / "mcp/resonance_mcp.py", temp / "mcp/resonance_mcp.py")
+        previous = Path.cwd()
+        try:
+            os.chdir(temp)
+            # Do not ship Unix compiler debug information in release payloads.
+            flags = [] if os.name == "nt" else ["-g0"]
+            extensions = [Extension(f"backends.ace_step.{p.stem}", [f"backends/ace_step/{p.name}"],
                                     define_macros=[("Py_LIMITED_API", "0x030A0000")],
-                                    extra_compile_args=flags, py_limited_api=True))
-        modules = cythonize(extensions, build_dir=str(temp / "generated"),
-                            nthreads=parallel, compiler_directives={
-                                "language_level": 3, "annotation_typing": False,
-                                "infer_types": False, "binding": True,
-                                "embedsignature": True})
-        dist = Distribution({"name": "resonance-native-backend", "ext_modules": modules})
-        command = dist.get_command_obj("build_ext")
-        command.build_lib = str(payload)
-        command.build_temp = str(temp / "objects")
-        command.parallel = parallel
-        dist.run_command("build_ext")
+                                    extra_compile_args=flags, py_limited_api=True) for p in sources]
+            extensions.append(Extension("mcp.resonance_mcp", ["mcp/resonance_mcp.py"],
+                                        define_macros=[("Py_LIMITED_API", "0x030A0000")],
+                                        extra_compile_args=flags, py_limited_api=True))
+            modules = cythonize(extensions, build_dir="gen", nthreads=parallel,
+                                compiler_directives={"language_level":3,"annotation_typing":False,
+                                                     "infer_types":False,"binding":True,"embedsignature":True})
+            dist = Distribution({"name": "resonance-native-backend", "ext_modules": modules})
+            command = dist.get_command_obj("build_ext")
+            command.build_lib = "payload"
+            command.build_temp = "obj"
+            command.parallel = parallel
+            dist.run_command("build_ext")
+        finally:
+            os.chdir(previous)
         path = payload / "backends/ace_step"
         (payload / "backends/__init__.py").write_text("", encoding="utf-8")
         (path / "__init__.py").write_text("", encoding="utf-8")
