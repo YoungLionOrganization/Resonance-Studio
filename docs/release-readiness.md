@@ -36,3 +36,5 @@ created by these changes.
 The first release remains C++ Studio + compiled first-party backend +
 adaptive external Python/PyTorch. Native C++ inference and experimental
 accelerators remain post-release work.
+
+The bootstrap currently pins uv 0.9.18 from official PyPI hashes; review current security advisories and the supported standalone CPython catalog before freezing that dependency. The 200 MiB size limit must be re-measured with the bootstrap included. Windows process-tree cancellation remains a qualification/implementation gap.

@@ -147,3 +147,13 @@ def test_mcp_rejects_invalid_unicode_and_argument_sizes():
     assert mcp.validate_arguments("studio_generate", {"prompt": "x", "duration": 601})
     assert mcp.validate_arguments("studio_generate", {"prompt": "x"})
     assert mcp.validate_arguments("studio_generate", {"prompt": "x", "duration": 15}) is None
+
+
+def test_mcp_binary_stream_rejects_malformed_utf8_and_recovers():
+    stdout = io.StringIO()
+    stdin = io.BytesIO(b'{"jsonrpc":"2.0","id":1,"method":"\xff"}\n'
+                       b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
+    mcp.serve(stdin, stdout, lambda *_: (0, "{}", ""))
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert replies[0]["error"]["code"] == -32600
+    assert replies[1]["id"] == 2

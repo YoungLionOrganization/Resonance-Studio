@@ -343,13 +343,17 @@ def serve(stdin=None, stdout=None, runner=invoke_cli) -> int:
         if not raw_line:
             break
         oversized = len(raw_line) > MAX_FRAME
-        if oversized and not raw_line.endswith("\n"):
-            while raw_line and not raw_line.endswith("\n"):
+        newline = b"\n" if isinstance(raw_line, bytes) else "\n"
+        if oversized and not raw_line.endswith(newline):
+            while raw_line and not raw_line.endswith(newline):
                 raw_line = in_stream.readline(MAX_FRAME + 1)
         try:
+            if isinstance(raw_line, bytes):
+                raw_line = raw_line.decode("utf-8", errors="strict")
             oversized = oversized or len(raw_line.encode("utf-8")) > MAX_FRAME
         except UnicodeError:
             oversized = True
+            raw_line = ""
         line = raw_line.strip()
         if oversized:
             reply = _rpc_error(None, -32600, "Request exceeds 64 KiB frame limit")
@@ -372,7 +376,9 @@ def serve(stdin=None, stdout=None, runner=invoke_cli) -> int:
                             and "id" not in message and message.get("jsonrpc") == "2.0"):
                         initialized = True
         if reply is not None:
-            out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
+            # ASCII JSON escapes preserve Unicode semantics and cannot emit
+            # lone surrogate code points to a strict UTF-8 stdout.
+            out_stream.write(json.dumps(reply, ensure_ascii=True) + "\n")
             out_stream.flush()
     return 0
 
@@ -384,7 +390,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    return serve()
+    return serve(stdin=getattr(sys.stdin, "buffer", sys.stdin))
 
 
 if __name__ == "__main__":

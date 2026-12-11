@@ -177,7 +177,8 @@ void Workspace::showRuntimeSetup()
                 checkedPlan=QJsonDocument::fromJson(report.readAll()).object();
                 planAvailable=checkedPlan.value("variant").toString()==checkedVariant &&
                     checkedPlan.value("probe").isObject() && checkedPlan.value("wanted").isArray() &&
-                    checkedPlan.value("ready").isBool();
+                    checkedPlan.value("ready").isBool() &&
+                    checkedPlan.value("probe").toObject().value("abi_compatible").toBool();
             }
             ok=planAvailable && checkedPlan.value("ready").toBool();
         }

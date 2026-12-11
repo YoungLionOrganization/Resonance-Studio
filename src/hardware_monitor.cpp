@@ -107,7 +107,7 @@ bool HardwareMonitor::cuda128DriverRecommended(const QString &version,bool windo
     // Conservative CUDA 12.8 GA toolkit driver recommendation, not a
     // hard compatibility boundary: older drivers may support minor-version
     // compatibility. The actual PyTorch probe remains authoritative.
-    static const QRegularExpression pattern(QStringLiteral("^[0-9]+(\\\\.[0-9]+){1,2}$"));
+    static const QRegularExpression pattern(QStringLiteral("^[0-9]+([.][0-9]+){1,2}$"));
     if (!pattern.match(version).hasMatch()) return false;
     const auto floor=windows?QVersionNumber(570,65):QVersionNumber(570,26);
     return QVersionNumber::compare(QVersionNumber::fromString(version),floor)>=0;
