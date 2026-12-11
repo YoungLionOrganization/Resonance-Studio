@@ -2,6 +2,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts import build_installer as bi
 
 
@@ -48,12 +50,17 @@ def test_find_ifw_packages_dir_and_generate_update_repo_manifest(tmp_path, monke
     repo_dir = tmp_path / "repo"
 
     def fake_run(*command, **kwargs):
-        repo_dir.mkdir(parents=True, exist_ok=True)
-        (repo_dir / "Updates.xml").write_text("<Updates/>", encoding="utf-8")
-        (repo_dir / "component.7z").write_bytes(b"archive")
+        assert "--remove" not in command
+        stage = Path(command[-1])
+        stage.mkdir()
+        (stage / "Updates.xml").write_text("<Updates/>", encoding="utf-8")
+        (stage / "component.7z").write_bytes(b"archive")
 
     monkeypatch.setattr(bi, "run", fake_run)
     bi.generate_update_repo(ifw_root, found, repo_dir, version="0.1.0", commit="b" * 64)
     repo_manifest = json.loads((repo_dir / "repository-manifest.json").read_text(encoding="utf-8"))
     assert "Updates.xml" in repo_manifest["files"]
     assert "component.7z" in repo_manifest["files"]
+    with pytest.raises(FileExistsError):
+        bi.generate_update_repo(ifw_root, found, repo_dir, version="0.1.0", commit="b" * 64)
+    assert (repo_dir / "component.7z").read_bytes() == b"archive"

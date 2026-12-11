@@ -82,30 +82,41 @@ def find_ifw_packages_dir(*roots):
     return None
 
 
-def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
+def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit,
+                         ace_revision=None, flavor="setup", backend_mode="compiled"):
     repogen_name = "repogen.exe" if os.name == "nt" else "repogen"
     repogen = Path(ifw_root) / "bin" / repogen_name
     if not repogen.is_file():
         raise RuntimeError(f"Qt IFW repogen not found: {repogen}")
-    repo_dir = Path(repo_dir).resolve()
+    repo_dir = Path(repo_dir).absolute()
+    if os.path.lexists(repo_dir):
+        raise FileExistsError(f"Update repository already exists: {repo_dir}")
     repo_dir.parent.mkdir(parents=True, exist_ok=True)
-    run(repogen, "-p", packages_dir, "--remove", repo_dir)
-    if not (repo_dir / "Updates.xml").is_file():
-        raise RuntimeError("repogen did not generate Updates.xml")
-    files = {}
-    for entry in sorted(repo_dir.rglob("*")):
-        if not entry.is_file() or entry.name == "repository-manifest.json":
-            continue
-        rel = entry.relative_to(repo_dir).as_posix()
-        files[rel] = {"size_bytes": entry.stat().st_size, "sha256": sha256_file(entry)}
-    manifest = {
-        "product": "YoungLion Resonance Studio",
-        "version": version,
-        "commit": commit,
-        "qualification": "development-unsigned",
-        "files": files,
-    }
-    (repo_dir / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix="ifw-repository-", dir=repo_dir.parent) as staging:
+        tree = Path(staging) / "repository"
+        run(repogen, "-p", packages_dir, tree)
+        if not (tree / "Updates.xml").is_file():
+            raise RuntimeError("repogen did not generate Updates.xml")
+        files = {}
+        for entry in sorted(tree.rglob("*")):
+            if not entry.is_file():
+                continue
+            rel = entry.relative_to(tree).as_posix()
+            files[rel] = {"size_bytes": entry.stat().st_size, "sha256": sha256_file(entry)}
+        manifest = {
+            "product": "YoungLion Resonance Studio",
+            "version": version,
+            "commit": commit,
+            "ace_revision": ace_revision,
+            "platform": sys.platform,
+            "arch": platform.machine(),
+            "flavor": flavor,
+            "backend_mode": backend_mode,
+            "qualification": "development-unsigned",
+            "files": files,
+        }
+        (tree / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        tree.rename(repo_dir)
     return repo_dir
 
 
@@ -239,6 +250,7 @@ def main():
                 raise RuntimeError("CPack IFW packages directory not found for update repository generation")
             repo_out = generate_update_repo(
                 ifw, pkg_dir, args.update_repo, version=version, commit=commit,
+                ace_revision=args.ace_revision, flavor=flavor, backend_mode=backend_mode,
             )
             print("IFW update repository:", repo_out)
         print("Installer output:", out)
