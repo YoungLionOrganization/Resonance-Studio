@@ -285,5 +285,8 @@
   "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.": "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.",
   "Reuse:": "Reuse:",
   "Install:": "Install:",
-  "Download size is not yet known. Dependency resolution may require additional packages.": "Download size is not yet known. Dependency resolution may require additional packages."
+  "Download size is not yet known. Dependency resolution may require additional packages.": "Download size is not yet known. Dependency resolution may require additional packages.",
+  "NVIDIA GPU not detected yet. Check an existing runtime first; CPU is an alternative.": "NVIDIA GPU not detected yet. Check an existing runtime first; CPU is an alternative.",
+  "CUDA 12.8 is a recommended candidate. Actual PyTorch compatibility must be checked.": "CUDA 12.8 is a recommended candidate. Actual PyTorch compatibility must be checked.",
+  "Driver compatibility with CUDA 12.8 is uncertain. Check the existing runtime before downloading.": "Driver compatibility with CUDA 12.8 is uncertain. Check the existing runtime before downloading."
 }

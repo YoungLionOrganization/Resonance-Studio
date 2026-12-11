@@ -1,6 +1,8 @@
 #include "hardware_monitor.h"
 #include <QFile>
 #include <QStandardPaths>
+#include <QVersionNumber>
+#include <QRegularExpression>
 #include <utility>
 #if defined(Q_OS_WIN)
 #include <windows.h>
@@ -89,15 +91,26 @@ void HardwareMonitor::parseLinuxMeminfo(const QByteArray &meminfo, HardwareSampl
 bool HardwareMonitor::parseNvidia(const QByteArray &output, HardwareSample &sample)
 {
     const auto fields = output.trimmed().split('\n').value(0).split(',');
-    if (fields.size() != 4) return false;
+    if (fields.size() != 4 && fields.size() != 5) return false;
     bool a=false,b=false,c=false;
     const int util=fields[1].trimmed().toInt(&a), used=fields[2].trimmed().toInt(&b), total=fields[3].trimmed().toInt(&c);
     if (!a || !b || !c || util<0 || util>100 || used<0 || total<=0 || used>total) return false;
     sample.gpuName = QString::fromUtf8(fields[0].trimmed());
+    sample.driverVersion = fields.size()==5?QString::fromUtf8(fields[4].trimmed()):QString{};
     sample.gpuUtilization = util;
     sample.vramUsedMiB = used;
     sample.vramTotalMiB = total;
     return true;
+}
+bool HardwareMonitor::cuda128DriverRecommended(const QString &version,bool windows)
+{
+    // Conservative CUDA 12.8 GA toolkit driver recommendation, not a
+    // hard compatibility boundary: older drivers may support minor-version
+    // compatibility. The actual PyTorch probe remains authoritative.
+    static const QRegularExpression pattern(QStringLiteral("^[0-9]+(\\\\.[0-9]+){1,2}$"));
+    if (!pattern.match(version).hasMatch()) return false;
+    const auto floor=windows?QVersionNumber(570,65):QVersionNumber(570,26);
+    return QVersionNumber::compare(QVersionNumber::fromString(version),floor)>=0;
 }
 void HardwareMonitor::poll()
 {
@@ -106,7 +119,7 @@ void HardwareMonitor::poll()
     const auto executable = QStandardPaths::findExecutable("nvidia-smi");
     if (executable.isEmpty()) { publish(); return; }
     process.setProgram(executable);
-    process.setArguments({"--id=0", "--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"});
+    process.setArguments({"--id=0", "--query-gpu=name,utilization.gpu,memory.used,memory.total,driver_version", "--format=csv,noheader,nounits"});
     process.start();
     deadline.start();
 }

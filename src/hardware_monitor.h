@@ -7,7 +7,7 @@
 struct HardwareSample {
     qint64 ramTotalMiB = -1, ramAvailableMiB = -1, swapAvailableMiB = -1;
     int gpuUtilization = -1, vramUsedMiB = -1, vramTotalMiB = -1;
-    QString gpuName;
+    QString gpuName, driverVersion;
 };
 class HardwareMonitor final : public QObject {
 public:
@@ -17,6 +17,7 @@ public:
     static HardwareSample readSystem();
     static void parseLinuxMeminfo(const QByteArray &meminfo, HardwareSample &sample);
     static bool parseNvidia(const QByteArray &output, HardwareSample &sample);
+    static bool cuda128DriverRecommended(const QString &version, bool windows);
 private:
     void poll();
     void publish();

@@ -656,3 +656,5 @@ measurements or completions only when verified.
 - Development: added build-time verified standalone uv bootstrap for clean devices; native installer size and no-Python installation tests remain pending.
 
 - Development: installer acceptance harness (`scripts/verify_installer.py`) added for actual native installation, component removal/reinstallation, local upgrade and purge. Test execution remains required; no new physical qualification claimed.
+
+- Development: native runtime setup now displays driver-aware CUDA 12.8 recommendations without changing inference settings. Additional wheel variants and physical qualification remain open.

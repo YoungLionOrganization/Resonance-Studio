@@ -90,6 +90,13 @@ int main(int argc, char **argv)
     CHECK(meminfo.ramTotalMiB == 15935 && meminfo.ramAvailableMiB == 7967 && meminfo.swapAvailableMiB == 2);
     HardwareSample sample;
     CHECK(HardwareMonitor::parseNvidia("RTX 5060, 78, 2345, 8151\n", sample));
+    CHECK(HardwareMonitor::parseNvidia("RTX 5060, 78, 2345, 8151, 580.82.07\n", sample));
+    CHECK(sample.driverVersion=="580.82.07");
+    CHECK(HardwareMonitor::cuda128DriverRecommended(sample.driverVersion,false));
+    CHECK(!HardwareMonitor::cuda128DriverRecommended("570.26",true));
+    CHECK(HardwareMonitor::cuda128DriverRecommended("570.65",true));
+    CHECK(!HardwareMonitor::cuda128DriverRecommended("570.25",false));
+    CHECK(!HardwareMonitor::cuda128DriverRecommended("580.invalid",false));
     CHECK(sample.gpuUtilization == 78 && sample.vramUsedMiB == 2345 && sample.vramTotalMiB == 8151);
     CHECK(!HardwareMonitor::parseNvidia("GPU, N/A, 100, 200", sample));
     CHECK(!HardwareMonitor::parseNvidia("GPU, 101, 100, 200", sample));

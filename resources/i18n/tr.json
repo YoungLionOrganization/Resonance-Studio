@@ -285,5 +285,8 @@
   "Install missing packages in a new private environment? Compatible packages from the selected environment may be referenced without copying. Keep that environment available. Downloads may be large.": "Eksik paketler yeni bir özel ortama kurulsun mu? Seçilen ortamdaki uyumlu paketler kopyalanmadan kullanılabilir. Bu ortamı koruyun. İndirmeler büyük olabilir.",
   "Reuse:": "Yeniden kullanılacak:",
   "Install:": "Kurulacak:",
-  "Download size is not yet known. Dependency resolution may require additional packages.": "İndirme boyutu henüz bilinmiyor. Bağımlılık çözümlemesi ek paketler gerektirebilir."
+  "Download size is not yet known. Dependency resolution may require additional packages.": "İndirme boyutu henüz bilinmiyor. Bağımlılık çözümlemesi ek paketler gerektirebilir.",
+  "NVIDIA GPU not detected yet. Check an existing runtime first; CPU is an alternative.": "NVIDIA GPU henüz algılanmadı. Önce mevcut çalışma ortamını kontrol edin; CPU alternatif bir seçenektir.",
+  "CUDA 12.8 is a recommended candidate. Actual PyTorch compatibility must be checked.": "CUDA 12.8 önerilen bir seçenektir. Gerçek PyTorch uyumluluğu kontrol edilmelidir.",
+  "Driver compatibility with CUDA 12.8 is uncertain. Check the existing runtime before downloading.": "Sürücünün CUDA 12.8 uyumluluğu belirsiz. İndirmeden önce mevcut çalışma ortamını kontrol edin."
 }

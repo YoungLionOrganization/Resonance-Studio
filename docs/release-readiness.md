@@ -1,0 +1,38 @@
+# v0.1.0 release readiness
+
+**Verdict: NOT_READY_RELEASE_BLOCKERS_REMAIN.** Feature freeze remains active.
+No production publication, tag, package upload or update feed activation is authorized.
+
+This is an engineering handoff, not a test certificate. The latest commit needs
+qualification; historical Linux measurements cannot be used as current binary
+evidence. Readiness must be established on the exact candidate commit and
+artifact digests.
+
+| Gate | Status | Required evidence |
+| --- | --- | --- |
+| Native builds and tests | NOT TESTED (new revision) | All native CI jobs and compiled-backend regression tests |
+| ABI3 compatibility | NOT TESTED (new revision) | Native import matrix and exact supported dependency versions |
+| Linux thin installer | NOT TESTED (new revision) | Actual installer size, staged inventory, isolated installation |
+| Windows setup | NOT TESTED | Native installer, install, launch, runtime and uninstall |
+| macOS setup | NOT TESTED | Native installer, install, launch, runtime and uninstall |
+| Clean-device Python bootstrap | NOT TESTED | No-Python/no-uv install with hash-pinned bootstrap and actual runtime probe |
+| Dependency reuse | NOT TESTED | Complete and partially populated external environment |
+| Model acquisition | NOT TESTED | Real official Hub download, interrupted resume, hash and inference |
+| Maintenance | NOT TESTED | Local A-to-B upgrade, component reinstall and purge preserving user files |
+| Release candidate | NOT TESTED | Exact complete immutable candidate, manifests, checksums and release workflow |
+| Publish preflight | NOT TESTED | Read-only validation on actual candidate |
+| Production signing | BLOCKED | Approved keyring, protected signing and release environments; platform signing/notarization credentials |
+| Production IFW update feed | BLOCKED | Client-enforced authenticity, signing and authorized activation |
+| Licensing/SBOM | NOT TESTED | Actual staged component and third-party license inventory review |
+| Package-manager channels | DEFERRED | Qualify separately; do not advertise unbuilt recipes |
+| Publication | BLOCKED | Explicit maintainer approval after all applicable gates pass |
+
+Use `scripts/verify_installer.py` for native setup and maintenance tests and
+`scripts/verify_device.py` / `scripts/verify_gpu.py` for physical inference.
+All reports stay under `gpu-validation`. Verify actual CI artifacts later,
+not just YAML syntax. No signing credentials or publisher authorization are
+created by these changes.
+
+The first release remains C++ Studio + compiled first-party backend +
+adaptive external Python/PyTorch. Native C++ inference and experimental
+accelerators remain post-release work.

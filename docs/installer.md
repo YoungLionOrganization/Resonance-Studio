@@ -212,3 +212,5 @@ It records skipped upgrade cases explicitly. Reports remain under
 report archive. The suite itself has not yet been physically qualified on
 all target OSes. Run in a disposable account on Windows/macOS because
 environment variables alone do not isolate every OS registration mechanism.
+
+Runtime Setup displays the detected NVIDIA driver and a conservative CUDA 12.8 recommendation based on the [NVIDIA CUDA 12.8 GA toolkit driver table](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html). This is advisory, not a compatibility boundary or a claim that PyTorch inference works. Actual import/device probes remain required; no automatic CPU fallback or GPU download is triggered.

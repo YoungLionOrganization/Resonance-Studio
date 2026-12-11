@@ -61,6 +61,29 @@ void Workspace::showRuntimeSetup()
     variant->addItem("NVIDIA CUDA 12.8","cu128");
 #endif
     layout->addWidget(variant);
+    auto *hardwareHint=new QLabel(&dialog);
+    hardwareHint->setWordWrap(true);
+    layout->addWidget(hardwareHint);
+    const auto updateHardwareHint=[&]{
+        if (latestHardware.gpuName.isEmpty()) {
+            hardwareHint->setText(trKey("NVIDIA GPU not detected yet. Check an existing runtime first; CPU is an alternative."));
+            return;
+        }
+#ifdef Q_OS_WIN
+        constexpr bool windows=true;
+#else
+        constexpr bool windows=false;
+#endif
+        const bool recommended=HardwareMonitor::cuda128DriverRecommended(latestHardware.driverVersion,windows);
+        const auto description=latestHardware.gpuName+" · "+latestHardware.driverVersion;
+        hardwareHint->setText(description+"\n"+trKey(recommended?
+            "CUDA 12.8 is a recommended candidate. Actual PyTorch compatibility must be checked.":
+            "Driver compatibility with CUDA 12.8 is uncertain. Check the existing runtime before downloading."));
+    };
+    QTimer hardwareHintTimer(&dialog);
+    connect(&hardwareHintTimer,&QTimer::timeout,&dialog,updateHardwareHint);
+    hardwareHintTimer.start(2000);
+    updateHardwareHint();
     auto *log=new QPlainTextEdit(&dialog);log->setReadOnly(true);
     log->document()->setMaximumBlockCount(2000);
     layout->addWidget(log,1);
