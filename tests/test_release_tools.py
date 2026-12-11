@@ -186,3 +186,44 @@ def test_collector_rejects_wrong_native_target(tmp_path):
     with pytest.raises(ValueError, match="platform or architecture mismatch"):
         rel.collect(incoming, tmp_path / "wrong", meta=meta, allowed=allowed,
                     commit="b"*64, require_all=True)
+
+
+def test_publish_draft_rejects_existing_tag(tmp_path, monkeypatch):
+    meta, _, out = full_candidate(tmp_path)
+    calls = []
+    def fake(*args, **kwargs):
+        calls.append(args)
+        return "{}"
+    monkeypatch.setattr(rel, "run_command", fake)
+    with pytest.raises(ValueError, match="tag already exists"):
+        rel.publish_verified_draft(out, meta=meta, notes=tmp_path/"notes",
+            manifest=json.loads((out/rel.MANIFEST).read_text()), repository="Owner/Repo")
+    assert len(calls) == 1
+
+
+def test_publish_draft_checks_downloaded_bytes_before_activation(tmp_path, monkeypatch):
+    import shutil
+    meta, _, out = full_candidate(tmp_path)
+    (out / rel.SIGNATURE).write_bytes(b"signature fixture")
+    manifest = json.loads((out / rel.MANIFEST).read_text())
+    names = [item["name"] for item in manifest["assets"]] + [rel.MANIFEST, rel.CHECKSUMS, rel.SBOM, rel.SIGNATURE]
+    calls = []
+    def fake(*args, **kwargs):
+        calls.append(args)
+        if args[:2] == ("gh", "api"):
+            return None if "/git/ref/" in args[-1] else ""
+        if args[2] == "view":
+            return json.dumps({"isDraft":True,"tagName":meta["tag"],
+                "targetCommitish":manifest["commit"],"assets":[{"name":n} for n in names]})
+        if args[2] == "download":
+            destination = Path(args[args.index("--dir")+1])
+            for name in names:
+                shutil.copyfile(out / name, destination / name)
+            (destination / rel.MANIFEST).write_text("corrupt")
+        return ""
+    monkeypatch.setattr(rel, "run_command", fake)
+    with pytest.raises(RuntimeError, match="inspect release state"):
+        rel.publish_verified_draft(out, meta=meta, notes=tmp_path/"notes",
+            manifest=manifest, repository="Owner/Repo")
+    assert any(call[:3] == ("gh","release","create") and "--draft" in call for call in calls)
+    assert not any(call[:3] == ("gh","release","edit") for call in calls)

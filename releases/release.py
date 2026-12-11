@@ -349,6 +349,49 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
     return manifest
 
 
+def publish_verified_draft(candidate_dir: Path, *, meta: dict, notes: Path,
+                           manifest: dict, repository: str) -> None:
+    """Called only after authorization and signature verification.
+
+    Never replace an existing tag or release. A failed upload/verification
+    leaves an unpublished draft for explicit operator inspection.
+    """
+    require(bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)),
+            "Explicit repository is required")
+    tag = meta["tag"]
+    tag_ref = run_command("gh", "api", f"repos/{repository}/git/ref/tags/{tag}", allow_missing=True)
+    require(tag_ref is None, "Release tag already exists; refusing to replace it")
+    existing = run_command("gh", "api", "--paginate", f"repos/{repository}/releases?per_page=100",
+                           "--jq", ".[].tag_name") or ""
+    require(tag not in existing.splitlines(), "Release or draft already exists; inspect it manually")
+    names = [item["name"] for item in manifest["assets"]] + [MANIFEST, CHECKSUMS, SBOM, SIGNATURE]
+    expected = {name: sha256_file(candidate_dir / name) for name in names}
+    cmd = ["gh", "release", "create", tag, "--repo", repository, "--draft",
+           "--target", manifest["commit"], "--title", meta["title"], "--notes-file", str(notes)]
+    if meta["prerelease"]:
+        cmd.append("--prerelease")
+    cmd.extend(str(candidate_dir / name) for name in names)
+    run_command(*cmd)
+    try:
+        details = json.loads(run_command("gh", "release", "view", tag, "--repo", repository,
+                                         "--json", "isDraft,tagName,targetCommitish,assets") or "{}")
+        require(details.get("isDraft") is True and details.get("tagName") == tag
+                and details.get("targetCommitish") == manifest["commit"],
+                "Draft release identity differs from signed candidate")
+        require(sorted(a["name"] for a in details.get("assets", [])) == sorted(names),
+                "Draft asset inventory mismatch")
+        with tempfile.TemporaryDirectory(prefix="resonance-release-check-") as tmp:
+            run_command("gh", "release", "download", tag, "--repo", repository,
+                        "--pattern", "*", "--dir", tmp)
+            downloaded = Path(tmp)
+            require({p.name for p in downloaded.iterdir()} == set(names), "Downloaded draft inventory mismatch")
+            for name, digest in expected.items():
+                require(sha256_file(downloaded / name) == digest, "Uploaded draft digest mismatch: " + name)
+        run_command("gh", "release", "edit", tag, "--repo", repository, "--draft=false")
+    except Exception as exc:
+        raise RuntimeError("Draft publication did not complete; inspect release state before retrying") from exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -431,12 +474,8 @@ def main() -> int:
         return 0
 
     require(args.mode == "publish", "publish command requires RELEASE_MODE=publish")
-    cmd = ["gh", "release", "create", meta["tag"], "--target", manifest["commit"], "--title", meta["title"], "--notes-file", str(notes)]
-    if meta["prerelease"]:
-        cmd.append("--prerelease")
-    cmd.extend(str(args.candidate.resolve() / item["name"]) for item in manifest["assets"])
-    cmd.extend(str(args.candidate.resolve() / extra) for extra in (MANIFEST, CHECKSUMS, SBOM, SIGNATURE))
-    run_command(*cmd)
+    publish_verified_draft(args.candidate.resolve(), meta=meta, notes=notes, manifest=manifest,
+                           repository=os.environ.get("GITHUB_REPOSITORY", ""))
     return 0
 
 
