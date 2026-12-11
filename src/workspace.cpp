@@ -676,8 +676,13 @@ void Workspace::showModelManager()
         env.insert("PYTHONNOUSERSITE","1");
         env.insert("PYTHONDONTWRITEBYTECODE","1");
         process.setProcessEnvironment(env);
+#ifdef Q_OS_WIN
+        process.setProgram(QDir(QCoreApplication::applicationDirPath()).filePath("resonance-setup-supervisor.exe"));
+        process.setArguments(QStringList{python,"-u",script,"--repo",repo}+arguments);
+#else
         process.setProgram(python);
         process.setArguments(QStringList{"-u",script,"--repo",repo}+arguments);
+#endif
         bool success=false;
         bool finished=false;
         const auto finish=[&](bool ok){

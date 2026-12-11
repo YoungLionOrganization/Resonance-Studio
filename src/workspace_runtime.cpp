@@ -158,7 +158,14 @@ void Workspace::showRuntimeSetup()
     const auto launch=[&](const QString &exe,const QStringList &args){
         modelSetupRunning=true;
         process.setProcessEnvironment(env);
-        process.setProgram(exe);process.setArguments(args);process.start();enabled();
+#ifdef Q_OS_WIN
+        const auto supervisor=QDir(appDir).filePath("resonance-setup-supervisor.exe");
+        process.setProgram(supervisor);
+        process.setArguments(QStringList{exe}+args);
+#else
+        process.setProgram(exe);process.setArguments(args);
+#endif
+        process.start();enabled();
     };
     connect(&process,&QProcess::readyRead,&dialog,[&]{
         log->moveCursor(QTextCursor::End);

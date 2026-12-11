@@ -160,6 +160,8 @@ def main():
             suffix = ".exe" if os.name == "nt" else ""
             def check_payload():
                 assert not (data / "runtime/python").exists(), "Bundled Python in thin setup"
+                if os.name == "nt":
+                    assert (native/"resonance-setup-supervisor.exe").is_file()
                 assert (data / "compiled-backend.json").is_file()
                 assert (data / "runtime/ace-source/acestep").is_dir()
                 bootstrap = data / "runtime/bootstrap"
