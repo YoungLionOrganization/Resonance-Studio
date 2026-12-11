@@ -10,6 +10,17 @@ from mcp import resonance_mcp as mcp
 
 ROOT = Path(__file__).resolve().parents[1]
 BRIDGE = ROOT / "mcp" / "resonance_mcp.py"
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {"name": "contract-test", "version": "1"},
+    },
+}
+INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 
 
 def _roundtrip(messages, runner):
@@ -22,8 +33,8 @@ def _roundtrip(messages, runner):
 def test_initialize_ping_and_tools_list():
     replies = _roundtrip(
         [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            INITIALIZE,
+            INITIALIZED,
             {"jsonrpc": "2.0", "id": 2, "method": "ping"},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
         ],
@@ -56,7 +67,8 @@ def test_tools_call_unicode_errors_and_parse_errors():
         return 3, "", "No reachable automation session"
 
     stdin = io.StringIO(
-        json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "studio_generate", "arguments": {"prompt": "Şarkı ərzində", "duration": 15}}}, ensure_ascii=False)
+        json.dumps(INITIALIZE) + "\n" + json.dumps(INITIALIZED) + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "studio_generate", "arguments": {"prompt": "Şarkı ərzində", "duration": 15}}}, ensure_ascii=False)
         + "\n"
         + json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "studio_job_cancel", "arguments": {"job_id": "j-1"}}})
         + "\n"
@@ -68,7 +80,7 @@ def test_tools_call_unicode_errors_and_parse_errors():
     )
     stdout = io.StringIO()
     assert mcp.serve(stdin=stdin, stdout=stdout, runner=fake_runner) == 0
-    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()][1:]
     assert len(replies) == 5
 
     assert recorded == [("generate", {"prompt": "Şarkı ərzində", "duration": 15}), ("job.cancel", {"job_id": "j-1"})]
@@ -79,6 +91,55 @@ def test_tools_call_unicode_errors_and_parse_errors():
     assert replies[2]["error"]["code"] == -32602
     assert replies[3]["error"]["code"] == -32601
     assert replies[4]["error"]["code"] == -32700
+
+
+def test_tool_requests_require_completed_initialization():
+    tool = {"jsonrpc": "2.0", "id": "call", "method": "tools/call", "params": {"name": "studio_status"}}
+    recorded = []
+
+    def runner(method, arguments):
+        recorded.append((method, arguments))
+        return 0, "{}", ""
+
+    replies = _roundtrip(
+        [INITIALIZED, tool, INITIALIZE, tool, INITIALIZED, tool, INITIALIZE],
+        runner,
+    )
+    assert [reply["error"]["code"] for reply in replies if "error" in reply] == [-32002, -32002, -32600]
+    assert recorded == [("status", {})]
+
+
+def test_request_envelopes_validate_id_version_and_params():
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    replies = _roundtrip(
+        [
+            {"method": "ping", "id": 2},
+            dict(ping, id=True),
+            dict(ping, id=None),
+            dict(ping, method=None),
+            dict(ping, params=None),
+            dict(INITIALIZE, params={}),
+            dict(ping, id="Türkçe"),
+        ],
+        runner=lambda *_: (0, "", ""),
+    )
+    assert [reply["error"]["code"] for reply in replies[:-1]] == [-32600] * 4 + [-32602] * 2
+    assert all(reply["id"] is None for reply in replies[:3])
+    assert replies[-1] == {"jsonrpc": "2.0", "id": "Türkçe", "result": {}}
+
+
+def test_stdin_bounds_utf8_frames_and_recovers_to_next_request():
+    ping = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    padding = mcp.MAX_FRAME_BYTES - len(ping) - 1
+    accepted = ping + b" " * padding + b"\n"
+    rejected = ping + b" " * (padding * 2) + b"\n"
+    malformed_utf8 = b'{"jsonrpc":"2.0","id":"\xff","method":"ping"}\n'
+    non_json_number = b'{"jsonrpc":"2.0","id":NaN,"method":"ping"}\n'
+    stdout = io.StringIO()
+    assert mcp.serve(stdin=io.BytesIO(accepted + rejected + malformed_utf8 + non_json_number + accepted), stdout=stdout) == 0
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert [reply["error"]["code"] for reply in replies[1:4]] == [-32700] * 3
+    assert replies[0] == replies[-1] == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
 def test_stdio_subprocess_with_fake_cli(tmp_path):
@@ -102,8 +163,8 @@ def test_stdio_subprocess_with_fake_cli(tmp_path):
     payload = "".join(
         json.dumps(m, ensure_ascii=False) + "\n"
         for m in (
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            INITIALIZE,
+            INITIALIZED,
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "studio_status", "arguments": {}}},
         )
     ).encode("utf-8")

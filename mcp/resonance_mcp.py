@@ -15,6 +15,7 @@ import sys
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_INFO = {"name": "resonance-studio-mcp", "version": "0.1.0"}
+MAX_FRAME_BYTES = 64 * 1024
 
 
 def _obj_schema(properties: dict, required: list[str] | None = None) -> dict:
@@ -211,36 +212,60 @@ def _rpc_error(req_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def handle_message(message: object, runner=invoke_cli) -> dict | None:
-    if not isinstance(message, dict):
-        return _rpc_error(None, -32600, "Invalid Request: expected JSON object")
-    req_id = message.get("id")
-    is_notification = "id" not in message
-    method = message.get("method")
-    if not isinstance(method, str) or not method:
-        return None if is_notification else _rpc_error(req_id, -32600, "Invalid Request: missing method")
+class Session:
+    def __init__(self, runner):
+        self.runner = runner
+        self.initialize_replied = False
+        self.ready = False
 
-    # Notifications do not receive JSON-RPC responses.
-    if is_notification:
-        return None
+    def handle_message(self, message: object) -> dict | None:
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            return _rpc_error(None, -32600, "Invalid Request: expected a JSON-RPC 2.0 object")
+        req_id = message.get("id")
+        is_notification = "id" not in message
+        method = message.get("method")
+        if not is_notification and type(req_id) not in (int, str):
+            return _rpc_error(None, -32600, "Invalid Request: id must be a string or integer")
+        if not isinstance(method, str) or not method:
+            return _rpc_error(req_id, -32600, "Invalid Request: missing method")
 
-    params = message.get("params")
-    if params is None:
-        params = {}
-    elif not isinstance(params, dict):
-        return _rpc_error(req_id, -32602, "Invalid params: expected object")
+        params = message.get("params", {})
+        if is_notification:
+            if method == "notifications/initialized" and self.initialize_replied and isinstance(params, dict):
+                self.ready = True
+            return None
+        if not isinstance(params, dict):
+            return _rpc_error(req_id, -32602, "Invalid params: expected object")
 
-    if method == "initialize":
-        return _rpc_result(
-            req_id,
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": SERVER_INFO,
-            },
-        )
-    if method == "ping":
-        return _rpc_result(req_id, {})
+        if method == "initialize":
+            if self.initialize_replied:
+                return _rpc_error(req_id, -32600, "MCP session has already initialized")
+            client_info = params.get("clientInfo")
+            if (
+                not isinstance(params.get("protocolVersion"), str)
+                or not params["protocolVersion"]
+                or not isinstance(params.get("capabilities"), dict)
+                or not isinstance(client_info, dict)
+                or not all(isinstance(client_info.get(key), str) and client_info[key] for key in ("name", "version"))
+            ):
+                return _rpc_error(req_id, -32602, "Initialize requires protocolVersion, capabilities and clientInfo")
+            self.initialize_replied = True
+            return _rpc_result(
+                req_id,
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": SERVER_INFO,
+                },
+            )
+        if method == "ping":
+            return _rpc_result(req_id, {})
+        if not self.ready:
+            return _rpc_error(req_id, -32002, "MCP session is not initialized")
+        return _handle_tool_request(req_id, method, params, self.runner)
+
+
+def _handle_tool_request(req_id, method: str, params: dict, runner) -> dict:
     if method == "tools/list":
         tools_payload = [
             {"name": name, "description": desc, "inputSchema": schema}
@@ -288,31 +313,41 @@ def handle_message(message: object, runner=invoke_cli) -> dict | None:
             {"content": [{"type": "text", "text": text}], "isError": is_error},
         )
 
-    return _rpc_error(req_id, -32601, f"Method not found: {method}")
+    return _rpc_error(req_id, -32601, "Method not found")
+
+
+def _invalid_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
 
 
 def serve(stdin=None, stdout=None, runner=invoke_cli) -> int:
-    in_stream = stdin if stdin is not None else sys.stdin
+    in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout
-    for raw_line in in_stream:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except json.JSONDecodeError as exc:
-            reply = _rpc_error(None, -32700, f"Parse error: {exc.msg}")
+    session = Session(runner)
+    while raw_line := in_stream.readline(MAX_FRAME_BYTES + 1):
+        newline = b"\n" if isinstance(raw_line, bytes) else "\n"
+        if len(raw_line) > MAX_FRAME_BYTES:
+            # Discard a rejected frame in bounded chunks before reading another request.
+            while raw_line and not raw_line.endswith(newline):
+                raw_line = in_stream.readline(MAX_FRAME_BYTES + 1)
+            reply = _rpc_error(None, -32700, "MCP frame exceeds 64 KiB")
         else:
-            reply = handle_message(message, runner=runner)
+            try:
+                line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else raw_line
+                if not line.strip():
+                    continue
+                message = json.loads(line, parse_constant=_invalid_json_constant)
+            except (ValueError, RecursionError):
+                reply = _rpc_error(None, -32700, "Parse error: invalid UTF-8 JSON frame")
+            else:
+                reply = session.handle_message(message)
         if reply is not None:
-            out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
+            out_stream.write(json.dumps(reply) + "\n")
             out_stream.flush()
     return 0
 
 
 def main() -> int:
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if hasattr(sys.stderr, "reconfigure"):
