@@ -37,4 +37,4 @@ The first release remains C++ Studio + compiled first-party backend +
 adaptive external Python/PyTorch. Native C++ inference and experimental
 accelerators remain post-release work.
 
-The bootstrap currently pins uv 0.9.18 from official PyPI hashes; review current security advisories and the supported standalone CPython catalog before freezing that dependency. The 200 MiB size limit must be re-measured with the bootstrap included. Windows process-tree cancellation remains a qualification/implementation gap.
+The bootstrap currently pins uv 0.9.18 from official PyPI hashes; review current security advisories and the supported standalone CPython catalog before freezing that dependency. The 200 MiB size limit must be re-measured with the bootstrap included. Windows process-tree cancellation remains a qualification/implementation gap. CI #245 at 8a8afa42 passed Linux (7 native, 161 Python, 49 compiled tests); macOS and Windows failed at GnuPG test-key generation (160 passed, 4 skipped each). Real signing is qualified on the Ubuntu signing host; other OSes retain portable integrity and authorization tests. ABI3 handshake matrix now also covers 3.11 and 3.13.

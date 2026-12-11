@@ -49,7 +49,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Linux Qt dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev gnupg
       - name: Install macOS Qt dependencies
         if: runner.os == 'macOS'
         shell: bash
@@ -89,4 +89,14 @@ jobs:
         with:
           python-version: '3.14'
       - name: Verify same ABI3 payload with CPython 3.14
+        run: python scripts/compile_backend.py --output build/compiled-backend --verify-only
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Verify same ABI3 payload with CPython 3.11
+        run: python scripts/compile_backend.py --output build/compiled-backend --verify-only
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify same ABI3 payload with CPython 3.13
         run: python scripts/compile_backend.py --output build/compiled-backend --verify-only

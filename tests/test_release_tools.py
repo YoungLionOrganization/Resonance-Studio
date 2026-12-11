@@ -144,8 +144,14 @@ def test_candidate_identity_independent_of_publisher_policy(tmp_path, monkeypatc
 def test_real_manifest_signature_and_tampering(tmp_path, monkeypatch):
     import shutil
     import subprocess
+    # The protected production signing job runs on Ubuntu. Keep a genuine
+    # cryptographic integration test on that host; other platforms exercise
+    # all format, authorization, integrity and negative preflight tests.
+    import sys
+    if sys.platform != "linux":
+        pytest.skip("Real GnuPG integration is qualified on the Linux signing host")
     if not shutil.which("gpg") or not shutil.which("gpgv"):
-        pytest.skip("GnuPG tools not installed")
+        pytest.fail("GnuPG tools required on Linux signing test host")
     meta, allowed, out = full_candidate(tmp_path)
     meta["publishers"] = ["reviewer"]
     home = tmp_path / "test-gnupg"
