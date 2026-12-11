@@ -1,0 +1,132 @@
+name: Prepare Release Candidate
+
+# Builds and verifies an immutable unsigned release candidate (source archive,
+# lightweight native installers, SHA256SUMS.txt, manifest.json, sbom.json).
+# Never creates tags or GitHub Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run validation only (keeps workflow read-only; no tags or releases)
+        type: boolean
+        default: true
+      ace_revision:
+        description: Pinned ACE-Step commit hash
+        type: string
+        default: f36ff660abc7b03aba2d88524f42638e2826793b
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    outputs:
+      prefix: ${{ steps.release.outputs.prefix }}
+    env:
+      ACE_REVISION: ${{ inputs.ace_revision }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Validate release inputs
+        shell: bash
+        run: |
+          [[ "$ACE_REVISION" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || exit 1
+          echo "dry_run=$DRY_RUN"
+      - name: Fetch exact event commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
+          fi
+          unset auth GH_TOKEN
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate release metadata
+        id: release
+        run: python3 releases/release.py metadata --check-branch >> "$GITHUB_OUTPUT"
+      - name: Package immutable source archive
+        env:
+          PREFIX: ${{ steps.release.outputs.prefix }}
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix="$PREFIX/" --output="dist/$PREFIX-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-source
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  installers:
+    needs: candidate
+    uses: ./.github/workflows/installer.yml
+    with:
+      ace_revision: ${{ inputs.ace_revision }}
+      flavor: setup
+
+  collect:
+    needs: [candidate, installers]
+    runs-on: ubuntu-24.04
+    env:
+      ACE_REVISION: ${{ inputs.ace_revision }}
+    steps:
+      - name: Fetch exact event commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
+          fi
+          unset auth GH_TOKEN
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-source
+          path: incoming/source
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: resonance-studio-installer-*
+          path: incoming/installers
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Collect release candidate manifest, checksums and SBOM
+        run: |
+          python3 releases/release.py collect incoming candidate \
+            --commit "$GITHUB_SHA" --ace-revision "$ACE_REVISION" --require-all
+          python3 releases/release.py preflight candidate --mode validate --commit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14

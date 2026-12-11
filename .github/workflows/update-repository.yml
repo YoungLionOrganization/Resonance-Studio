@@ -1,0 +1,106 @@
+name: Qt IFW Update Repository
+
+# Manual validation build for Qt IFW online update repository metadata.
+# Uploads an unsigned development update-repository artifact; never activates
+# or overwrites a production update feed.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run validation only (artifact upload, no live channel mutation)
+        type: boolean
+        default: true
+      ace_revision:
+        description: Pinned ACE-Step commit hash
+        type: string
+        default: f36ff660abc7b03aba2d88524f42638e2826793b
+
+permissions:
+  contents: read
+
+jobs:
+  update-repo:
+    runs-on: ubuntu-24.04
+    env:
+      QT_VERSION: '6.8.3'
+      ACE_REVISION: ${{ inputs.ace_revision }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          [[ "$ACE_REVISION" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || exit 1
+          echo "dry_run=$DRY_RUN"
+      - name: Fetch exact event commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${#GITHUB_SHA}" in
+            40) format=sha1 ;;
+            64) format=sha256 ;;
+            *) exit 1 ;;
+          esac
+          git init --object-format="$format" .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "+${GITHUB_REF}:refs/resonance/event"
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}"; then
+            git -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "$GITHUB_SHA"
+          fi
+          unset auth GH_TOKEN
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build patchelf libxkbcommon-dev libgl1-mesa-dev libxcb-cursor0
+      - name: Install Qt and Qt IFW
+        shell: bash
+        run: |
+          python -m pip install -q aqtinstall setuptools Cython==3.2.4
+          python -m aqt install-qt linux desktop "$QT_VERSION" gcc_64 -m qtmultimedia -O "$RUNNER_TEMP/qt"
+          python -m aqt install-tool linux desktop tools_ifw "qt.tools.ifw.47" -O "$RUNNER_TEMP/ifw"
+          qt_dir="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64"
+          echo "CMAKE_PREFIX_PATH=$qt_dir" >> "$GITHUB_ENV"
+          echo "$qt_dir/bin" >> "$GITHUB_PATH"
+          ifw_bin="$(echo "$RUNNER_TEMP/ifw/Tools/QtInstallerFramework/"*/bin)"
+          echo "IFW_ROOT=$(dirname "$ifw_bin")" >> "$GITHUB_ENV"
+          echo "$ifw_bin" >> "$GITHUB_PATH"
+      - name: Generate and verify Qt IFW update repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init build-installer/ace-repo
+          git -C build-installer/ace-repo fetch --depth 1 https://github.com/ace-step/ACE-Step-1.5.git "$ACE_REVISION"
+          git -C build-installer/ace-repo checkout FETCH_HEAD
+          python scripts/build_installer.py \
+            --ace-repo build-installer/ace-repo \
+            --ace-revision "$ACE_REVISION" \
+            --ifw-root "$IFW_ROOT" \
+            --build-dir build-installer/ifw \
+            --update-repo build-installer/update-repo \
+            --parallel 2
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("build-installer/update-repo")
+          assert (root / "Updates.xml").is_file()
+          manifest = json.loads((root / "repository-manifest.json").read_text(encoding="utf-8"))
+          for rel, meta in manifest["files"].items():
+              p = root / rel
+              assert p.is_file() and p.stat().st_size == meta["size_bytes"]
+              assert hashlib.sha256(p.read_bytes()).hexdigest() == meta["sha256"]
+          print("Verified IFW update repository files:", len(manifest["files"]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resonance-studio-ifw-update-repo-dev
+          path: build-installer/update-repo/
+          if-no-files-found: error
+          retention-days: 7
