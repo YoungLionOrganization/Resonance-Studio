@@ -11,6 +11,19 @@ platform-specific runtime locks are still release gates.
 
 ## Default: lightweight setup installer
 
+The normal installer builder compiles the first-party `backends/ace_step`
+modules and MCP bridge using Cython 3.2.4 and the CPython 3.10 Limited API.
+Install `Cython==3.2.4` and `setuptools` in the **build** Python environment.
+Windows ships `.pyd`, Linux/macOS `.abi3.so`; only tiny entrypoint/package
+launchers remain as `.py`. ACE-Step upstream source and third-party packages
+are not rewritten or hidden. The installed interpreter must be standard
+CPython and compatible with the extension; ABI3 forward compatibility and
+real inference must be verified on supported Python versions. No Cython or
+compiler installation is required on end-user devices. A developer can use
+`--source-backend` for debugging, but this is not the default installer.
+Compilation raises the bar for casual source inspection, not a security or
+anti-tampering guarantee. Signed installers and update manifests remain gates.
+
 The normal IFW installer includes the native application, Qt deployment,
 worker scripts, pinned ACE source and optional MCP, but **no Python interpreter,
 PyTorch wheels, CUDA wheel payload or model weights**. Build on the target OS:

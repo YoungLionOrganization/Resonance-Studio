@@ -26,6 +26,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-prefix", type=Path, help="Portable runtime for explicit --offline builds")
     parser.add_argument("--offline", action="store_true", help="Include Python and all inference dependencies")
+    parser.add_argument("--source-backend", action="store_true", help="Developer-only source installer; not for normal distribution")
     parser.add_argument("--max-setup-mib", type=int, default=200, help="Reject a thin installer above this size")
     parser.add_argument("--ace-repo", required=True, type=Path)
     parser.add_argument("--ace-revision", default="f36ff660abc7b03aba2d88524f42638e2826793b")
@@ -62,9 +63,15 @@ def main():
         with zipfile.ZipFile(archive) as zipped:
             zipped.extractall(seed)
         (seed / ".resonance-ace-revision").write_text(args.ace_revision + "\n", encoding="utf-8")
+        compiled = temporary / "compiled-backend"
+        if not args.source_backend:
+            run(sys.executable, ROOT / "scripts/compile_backend.py", "--output", compiled,
+                "--parallel", args.parallel)
         run("cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON", "-DRESONANCE_INSTALLER=ON",
             f"-DRESONANCE_OFFLINE_RUNTIME={'ON' if args.offline else 'OFF'}",
+            f"-DRESONANCE_SOURCE_BACKEND={'ON' if args.source_backend else 'OFF'}",
+            f"-DRESONANCE_COMPILED_BACKEND={compiled if not args.source_backend else ''}",
             f"-DRESONANCE_PYTHON_PREFIX={prefix or ''}", f"-DRESONANCE_ACE_SOURCE={seed}",
             f"-DCPACK_IFW_ROOT={ifw}")
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)
@@ -74,6 +81,14 @@ def main():
         run("cmake", "--install", build, "--config", "Release", "--prefix", stage)
         data = (stage / "resonance-studio.app/Contents/Resources" if sys.platform == "darwin"
                 else stage / "share/resonance-studio")
+        if not args.source_backend:
+            # Verify the installed payload, not the build source tree.
+            run(sys.executable, ROOT / "scripts/compile_backend.py", "--output", data, "--verify-only")
+            expected = {"__init__.py", "local_worker.py", "runtime_setup.py", "model_download.py"}
+            if {p.name for p in (data / "backends/ace_step").glob("*.py")} != expected:
+                raise RuntimeError("Unexpected first-party Python source in staged installation")
+            if sys.platform == "darwin" and (stage / "resonance-studio.app/Contents/MacOS/backends").exists():
+                raise RuntimeError("Unexpected developer backend in macOS bundle")
         installed_prefix = data / "runtime/python"
         if args.offline:
             run(installed_prefix / python_rel, "-E", "-s", data / "runtime/check_runtime.py",
@@ -94,7 +109,8 @@ def main():
         # The installer itself contains no test-only command-line hooks.
         run("cmake", "-S", ROOT, "-B", build, "-DBUILD_TESTING=OFF")
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)
-        out = build / "installers" / ("offline" if args.offline else "setup")
+        flavor = "offline" if args.offline else "setup"
+        out = build / "installers" / (flavor + "-source" if args.source_backend else flavor)
         out.mkdir(exist_ok=True)
         run("cpack", "--config", build / "CPackConfig.cmake", "-C", "Release", "-G", "IFW", "-B", out)
         packages = [p for p in out.iterdir() if p.is_file() and p.suffix.lower() in (".run",".exe",".dmg")]

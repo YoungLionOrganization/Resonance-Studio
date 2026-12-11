@@ -572,6 +572,17 @@ cross-platform security qualification remains open. See [local API](local-api.md
 - Suppress worker/download bytecode writes in installed prefixes.
 - No public release or update feed.
 
+## Compiled first-party backend — development
+
+- Normal installer build compiles first-party Python backend and MCP with
+  Cython 3.2.4, CPython 3.10 Limited API. Source development remains unchanged;
+  explicit --source-backend is a debug escape hatch, not a release default.
+- C++/Python IPC, runtime discovery, and separate process isolation preserved.
+  ACE-Step upstream and third-party libraries stay in their supported format.
+- Build verifies native worker/MCP startup and staged source exclusion;
+  cross-version ABI and real GPU parity remain release gates. No security
+  guarantee from compilation alone; signed distribution still required.
+
 ## Open work (priority order)
 
 - [ ] P0: Local integration API, shared session controller and live CLI

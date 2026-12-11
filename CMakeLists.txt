@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(RESONANCE_INSTALLER "Enable native Qt Installer Framework packaging" OFF)
 option(RESONANCE_OFFLINE_RUNTIME "Include a complete portable Python runtime (large offline installer)" OFF)
+option(RESONANCE_SOURCE_BACKEND "Developer-only installer with Python source backend" OFF)
+set(RESONANCE_COMPILED_BACKEND "" CACHE PATH "Compiled first-party ABI3 payload from scripts/compile_backend.py")
 if(RESONANCE_INSTALLER AND UNIX AND NOT APPLE)
   find_program(_resonance_patchelf patchelf)
   if(_resonance_patchelf)
@@ -24,12 +26,15 @@ set_target_properties(resonance-studio PROPERTIES AUTORCC ON)
 target_link_libraries(resonance-studio PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia Qt6::Network)
 add_executable(resonance-cli src/cli.cpp src/local_session.h)
 target_link_libraries(resonance-cli PRIVATE Qt6::Core Qt6::Network)
-# Keep development and installed builds relocatable, including multi-config generators.
-add_custom_target(resonance_worker ALL
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step"
-    "$<TARGET_FILE_DIR:resonance-studio>/backends/ace_step"
-  VERBATIM)
+# Developer builds retain source files. Never copy the source backend into an
+# installer app bundle (macOS installs the entire bundle).
+if(NOT RESONANCE_INSTALLER)
+  add_custom_target(resonance_worker ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step"
+      "$<TARGET_FILE_DIR:resonance-studio>/backends/ace_step"
+    VERBATIM)
+endif()
 if(RESONANCE_INSTALLER AND APPLE)
   set_target_properties(resonance-studio PROPERTIES MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_GUI_IDENTIFIER "xyz.younglion.resonance-studio"
@@ -43,9 +48,18 @@ else()
   install(TARGETS resonance-studio resonance-cli RUNTIME DESTINATION bin COMPONENT studio)
   set(RESONANCE_DATA_DIR share/resonance-studio)
 endif()
-install(DIRECTORY backends/ace_step DESTINATION ${RESONANCE_DATA_DIR}/backends
-  COMPONENT studio FILES_MATCHING PATTERN "*.py")
-install(FILES mcp/resonance_mcp.py DESTINATION ${RESONANCE_DATA_DIR}/mcp COMPONENT mcp)
+if(RESONANCE_INSTALLER AND NOT RESONANCE_SOURCE_BACKEND)
+  if(NOT EXISTS "${RESONANCE_COMPILED_BACKEND}/compiled-backend.json")
+    message(FATAL_ERROR "Compiled installer payload required. Use scripts/build_installer.py.")
+  endif()
+  install(DIRECTORY "${RESONANCE_COMPILED_BACKEND}/backends/" DESTINATION ${RESONANCE_DATA_DIR}/backends COMPONENT studio)
+  install(DIRECTORY "${RESONANCE_COMPILED_BACKEND}/mcp/" DESTINATION ${RESONANCE_DATA_DIR}/mcp COMPONENT mcp)
+  install(FILES "${RESONANCE_COMPILED_BACKEND}/compiled-backend.json" DESTINATION ${RESONANCE_DATA_DIR} COMPONENT studio)
+else()
+  install(DIRECTORY backends/ace_step DESTINATION ${RESONANCE_DATA_DIR}/backends
+    COMPONENT studio FILES_MATCHING PATTERN "*.py")
+  install(FILES mcp/resonance_mcp.py DESTINATION ${RESONANCE_DATA_DIR}/mcp COMPONENT mcp)
+endif()
 install(FILES LICENSE DESTINATION ${RESONANCE_DATA_DIR} COMPONENT studio)
 if(RESONANCE_INSTALLER)
   if(NOT IS_DIRECTORY "${RESONANCE_ACE_SOURCE}/acestep")
