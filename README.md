@@ -29,10 +29,10 @@ Staged installation (copies binaries, worker scripts, `mcp/resonance_mcp.py` and
 cmake --install build --config Release --prefix stage
 ```
 
-## Installer development
+## Installer & distribution
 
-See [native installer, Python runtime preparation and model downloads](docs/installer.md).
-The default IFW setup is lightweight and reuses compatible installed Python environments; a complete offline Python runtime is an explicit optional build.
+See [native installer, Python runtime preparation and model downloads](docs/installer.md) and [distribution channels and release architecture](docs/distribution.md).
+The default Qt IFW setup is lightweight (`145.84 MiB` measured locally on Linux x86-64 with Cython `cp310-abi3` compiled backend/MCP and no bundled Python/PyTorch), reusing compatible installed Python environments; a complete offline Python runtime remains an explicit optional build.
 
 ## Platform and qualification limits
 

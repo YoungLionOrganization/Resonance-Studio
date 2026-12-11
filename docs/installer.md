@@ -142,6 +142,37 @@ checkpoints directory, outside the default installation prefix.
   `purge`, preserving generated WAV outputs and existing checkpoints (note: Python
   execution against the install prefix left untracked `__pycache__/*.pyc` files).
 
+## Verified Linux lightweight installer & RTX 5060 parity — 2026-12-11
+
+- Built unsigned lightweight Linux x86-64 Qt IFW 4.7 installer
+  `YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run` (`152,922,223` bytes =
+  `145.84 MiB` on CachyOS Qt 6.12.1; excludes Python, PyTorch, CUDA wheels, and models)
+  plus sidecar `.sha256`, `.manifest.json`, and local `repogen` update repository
+  (`build-installer/ifw-thin/update-repo/Updates.xml` + `repository-manifest.json`).
+- Compiled ABI3 verification (`cp310-abi3`, Cython `3.2.4`): 17 `backends/ace_step/*.abi3.so`
+  modules + `mcp/resonance_mcp.abi3.so` passed `31/31` isolated contract tests and
+  `--verify-only` handshakes across local CPython `3.10.22`, `3.11.18`, `3.12.16`,
+  `~/AI/.envs/ace` (`3.11.18`), and `3.14.10`.
+- Qualified isolated installation under `gpu-validation/thin-installer-20261211T015331Z/Resonance Studio ə`
+  with isolated `HOME`/`XDG_*` and unset `LD_LIBRARY_PATH`/`QT_PLUGIN_PATH`:
+  - Confirmed zero `runtime/python`, zero forbidden implementation `.py` sources, existing env reuse
+    (`~/AI/.envs/ace` passed CUDA check after making `torchcodec` optional with `soundfile` fallback
+    for FFmpeg 9 hosts and dropping unused `sentencepiece`), partial `--plan` JSON on `/usr/bin/python3`,
+    and clean no-Python `resonance-cli --help`.
+  - Real RTX 5060 inference (`acestep-v15-turbo` + `1.7B LM`, `seed=42`, `unloading_lazy`,
+    checkpoint-backed): compiled 15 s via MCP (`21.261 s` wall, CUDA peak `2205.36 MiB`,
+    `2,880,044` B WAV) produced a **bit-for-bit identical SHA-256 WAV**
+    (`22035f6ed398906aada575decff79cb472acb79200ca15318139ca228696d9b6`) compared to the
+    source 15 s CLI run (`11.694 s` warm cache, CUDA peak `2205.67 MiB`); compiled 60 s CLI
+    (`26.711 s`, `11,520,044` B WAV, CUDA peak `2229.31 MiB`) and 180 s CLI (`20.232 s`,
+    `34,560,044` B WAV, CUDA peak `2314.53 MiB`) also passed (`24/24` CUDA blocks, 8 forwards,
+    `22.51 GiB` H2D).
+  - `ResonanceMaintenanceTool` verified `--ar "file://.../update-repo" check-updates` (`rc=0`),
+    optional `mcp` component removal, and `purge` leaving zero leftover files (`[]`, no `.pyc`
+    residue) while preserving all generated WAVs and external `~/AI/music/ACE-Step-1.5` / `~/AI/.envs/ace`
+    (note: Qt IFW 4.7 itself requires an ASCII `--cp` cache path on Linux if `XDG_CACHE_HOME`
+    contains non-ASCII characters).
+
 ## Remaining acceptance gates
 
 - Produce and test actual installers for Windows (`.exe`) and macOS (`.dmg`)

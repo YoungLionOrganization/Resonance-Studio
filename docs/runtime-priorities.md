@@ -556,32 +556,35 @@ cross-platform security qualification remains open. See [local API](local-api.md
 
 ## Lightweight distribution — 2026-12-11
 
-- Default IFW setup excludes Python/PyTorch; 200 MiB size gate (target,
-  not a measured artifact). Explicit --offline retains the qualified large
-  distribution path. Manual native installer CI builds the thin flavor.
-- Runtime setup discovers existing Python/venv/Conda/PATH candidates and
-  probes actual imports, matching Torch/TorchAudio and CUDA availability.
-  Reuse newer compatible runtime without downloads; explicit CPU/CUDA
-  provisioning installs missing dependencies into an isolated environment,
-  constraining already healthy top-level versions. No system pip changes.
-- Missing Python still requires user installation or selection; no native
-  signed bootstrap download yet. Flexible-version dependency resolution,
-  cancellation of subprocess trees, driver recommendations and physical
-  thin installer tests remain open. Existing offline qualification is
-  historical evidence, not evidence for the new setup.
-- Suppress worker/download bytecode writes in installed prefixes.
-- No public release or update feed.
+- Default IFW setup excludes Python/PyTorch; `YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run`
+  measured `152,922,223` bytes (`145.84 MiB`, under the 200 MiB guard) on CachyOS Qt 6.12.1.
+  Explicit `--offline` retains the large distribution path. Manual workflows
+  (`.github/workflows/installer.yml`, `release.yml`, `publish.yml`, `update-repository.yml`)
+  support dry-run validation and SHA-256 Git commits without auto-publishing `v0.1.0`.
+- `runtime_setup.py` discovers existing Python (`PATH`, `VIRTUAL_ENV`, `CONDA_PREFIX`, managed
+  `runtime/environments/*`, `uv`, `pyenv`, Conda bases, Windows `py`/AppData, macOS
+  Homebrew/Frameworks), exposes `--plan`, treats `torchcodec` as optional (`soundfile`
+  fallback for FFmpeg 9 hosts) and drops unused `sentencepiece` so `~/AI/.envs/ace` passes
+  reuse cleanly; UI adds Refresh + user-confirmed `uv python install 3.12`. Flexible-version
+  resolution and driver-aware CUDA wheel recommendations remain open.
+- `model_download.py` `prepare_source()` now keeps `checkpoints/` stationary on disk during
+  bundled ACE updates via `.resonance-ace-migration.json` recovery journal, skips retrying
+  permanent filesystem/permission errors (`PermissionError`, `ENOSPC`), and caps `.incomplete`
+  progress against missing bytes to prevent double-counting.
+- Verified local Qt IFW update repo (`repogen`, `--ar check-updates`), MCP component removal,
+  and zero-leftover `purge` with `PYTHONDONTWRITEBYTECODE=1` / `-B`.
 
 ## Compiled first-party backend — development
 
-- Normal installer build compiles first-party Python backend and MCP with
-  Cython 3.2.4, CPython 3.10 Limited API. Source development remains unchanged;
-  explicit --source-backend is a debug escape hatch, not a release default.
-- C++/Python IPC, runtime discovery, and separate process isolation preserved.
-  ACE-Step upstream and third-party libraries stay in their supported format.
-- Build verifies native worker/MCP startup and staged source exclusion;
-  cross-version ABI and real GPU parity remain release gates. No security
-  guarantee from compilation alone; signed distribution still required.
+- Compiled all 17 `backends/ace_step` modules + `mcp/resonance_mcp` with Cython `3.2.4`
+  (`cp310-abi3`); passed 31 isolated contract tests and `--verify-only` across local CPython
+  `3.10.22`, `3.11.18`, `3.12.16`, `~/AI/.envs/ace` (`3.11.18`), and `3.14.10`.
+- Physical RTX 5060 parity (`gpu-validation/thin-installer-20261211T015331Z/`, `acestep-v15-turbo`
+  + `1.7B LM`, `seed=42`, `unloading_lazy`): compiled 15 s MCP (`21.261 s`, CUDA peak `2205.36 MiB`,
+  `2,880,044` B WAV) produced a **bit-for-bit identical WAV** (`sha256: 22035f6e...`) to the source
+  15 s CLI run (`11.694 s`, CUDA peak `2205.67 MiB`); compiled 60 s (`26.711 s`, `11,520,044` B) and
+  180 s (`20.232 s`, `34,560,044` B) CLI runs also passed (`24/24` CUDA blocks, 8 forwards).
+- Windows/macOS `.exe`/`.dmg` runtime + physical GPU qualification and signing/notarization remain release gates.
 
 ## Open work (priority order)
 

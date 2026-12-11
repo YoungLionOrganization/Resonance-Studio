@@ -1,0 +1,49 @@
+# Package Distribution, Channels & Release Architecture
+
+**Status:** Development infrastructure ready; `v0.1.0` is **unreleased**. No public tags, GitHub Releases, or package uploads are authorized without explicit maintainer approval.
+
+## Architecture Overview
+
+YoungLion Resonance Studio uses a **lightweight adaptive installer** (`setup` flavor, `< 200 MiB` budget) by default rather than bundling multi-gigabyte Python/PyTorch wheelhouses:
+
+1. **Separated storage boundaries:**
+   - **Application install prefix** (`Resonance Studio`): native `resonance-studio` and `resonance-cli` C++23 binaries, Qt runtime deployment libs/plugins, Cython ABI3 compiled backend modules (`backends/ace_step/*.abi3.so`/`.pyd`, `mcp/resonance_mcp.abi3.so`), minimal launcher `.py` shims, pinned ACE-Step source snapshot, and `ResonanceMaintenanceTool`.
+   - **External or managed Python runtime:** reuses compatible CPython 3.10–3.14 environments (`PATH`, `VIRTUAL_ENV`, `CONDA_PREFIX`, `uv`, `pyenv`, managed `AppLocalDataLocation/runtime/environments/*`, Windows `py`/AppData, macOS Homebrew/Frameworks) before offering isolated private venv provisioning or `uv python install 3.12`.
+   - **Download cache & staging:** Hugging Face `.resonance-downloads/` staging and OS pip wheel caches remain separate from application binaries.
+   - **Checkpoints & ACE source revisions:** `prepare_source()` updates bundled ACE source in-place via `.resonance-ace-migration.json` journal while leaving `checkpoints/` stationary on disk; uninstallation (`purge`) never deletes user checkpoints, generated audio, external Python environments, or `AppConfigLocation` settings.
+
+## Package Channel Support Matrix
+
+| Platform | Channel | Format / Mechanism | Runtime Reuse & GPU Compatibility | Status |
+|---|---|---|---|---|
+| **Linux x86-64** | Qt IFW Smart Setup | `.run` (`145.84 MiB` local build) | Full host Python, CUDA/GPU & custom dir support | **Locally built & RTX 5060 qualified** |
+| **Linux x86-64** | Qt IFW Offline | `.run` (`~2.74 GiB`) | Bundled portable Python 3.11 + `cu128` wheels | Opt-in only (`--offline`) |
+| **Linux x86-64** | Portable Archive | `.tar.zst` | Full host Python & GPU access | Candidate format (workflow/script ready) |
+| **Linux (Arch/CachyOS)** | AUR (`PKGBUILD`) | Native package / relocatable install | Full host Python & NVIDIA CUDA access | Recipe planned; unverified PKGBUILD |
+| **Linux (Debian/Ubuntu)** | YoungLion APT (`.deb`) | Native APT repo (`packages.younglion.xyz`) | Full host Python & GPU access | Deferred until APT signing/repo keys configured |
+| **Linux (Fedora)** | COPR / RPM (`.rpm`) | Native RPM | Full host Python & GPU access | Deferred pending clean VM verification |
+| **Linux** | AppImage | `.AppImage` | Host Python possible via FUSE/mount paths | Candidate; needs clean-distro FUSE check |
+| **Linux** | **Flatpak / Snap** | Sandboxed container | **Restricted:** container isolation blocks arbitrary host Python/venv/pyenv discovery and complicates pip wheel builds & CUDA driver binding | **Deferred / Architecturally restricted** |
+| **Windows x86-64** | Qt IFW Smart Setup | `.exe` | Full host Python (`py`, AppData, `uv`, Conda) & CUDA access | CI workflow ready (`.github/workflows/installer.yml`); unverified on physical GPU |
+| **Windows x86-64** | Portable ZIP / WinGet / Scoop | `.zip` + manifest | Full host Python & GPU access | Downstream manifests depend on published release URL/SHA-256 |
+| **macOS ARM64** | Qt IFW Smart Setup | `.dmg` | Host Python (`/opt/homebrew`, venv, `uv`); CPU/MPS qualification separate | CI workflow ready; signing/notarization & MPS inference open |
+| **macOS ARM64** | Homebrew Cask | Cask formula | Depends on signed/notarized `.dmg` | Deferred until Apple notarization configured |
+
+> [!IMPORTANT]
+> Sandboxed Linux formats (**Flatpak** and strict-confinement **Snap**) conflict with lightweight host-Python reuse because container namespaces obscure system/user Python interpreters and toolchains. Native Qt IFW (`.run`), portable archives, and native distro packages (`.pkg.tar.zst`/`.deb`/`.rpm`) are the prioritized Linux distribution channels.
+
+## Release, Signing & Update Repository Workflows
+
+All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commits and require explicit opt-in dispatch:
+
+- `.github/workflows/ci.yml`: Continuous native + CTest + pytest + multi-CPython ABI3 verification across Ubuntu, Windows, and macOS.
+- `.github/workflows/installer.yml`: Manual `workflow_dispatch` (or `workflow_call`) building the lightweight compiled `setup` installer across Linux/Windows/macOS (`< 200 MiB` guard), emitting `.sha256` and `.manifest.json`.
+- `.github/workflows/release.yml`: Manual `workflow_dispatch` (`dry_run: true` default) producing immutable `source.zip`, platform installers, `manifest.json`, `SHA256SUMS.txt`, and CycloneDX `sbom.json` in `release-candidate` without tagging or publishing.
+- `.github/workflows/publish.yml`: Consumes a verified immutable `release-candidate` artifact by `build_run_id`, defaulting to `validate` mode. Actual publication requires `mode=publish`, protected `environment: release`, and a non-empty authorized `publishers` list in `releases/release.json`.
+- `.github/workflows/update-repository.yml`: Generates a Qt IFW update repository (`Updates.xml`, component `.7z` archives, `repository-manifest.json`) as a development artifact. Production update feeds remain disabled for `v0.1.0`.
+
+### Code Signing & Integrity Interfaces
+
+- **Linux:** Unsigned development installers include `.sha256` and `.manifest.json` (`qualification: "development-unsigned"`). Release qualification adds GPG/Cosign detached signatures on `SHA256SUMS.txt` and `Updates.xml`.
+- **Windows:** Requires EV/OV Authenticode code signing (`signtool.exe`) for `resonance-studio.exe`, `resonance-cli.exe`, `ResonanceMaintenanceTool.exe`, and the `.exe` setup binary in a protected signing environment.
+- **macOS:** Requires Developer ID Application + Installer signing (`codesign --options runtime`), `xcrun notarytool`, and `xcrun stapler` before DMG/Homebrew Cask distribution.
