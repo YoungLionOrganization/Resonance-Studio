@@ -1,0 +1,59 @@
+import hashlib
+import json
+from pathlib import Path
+
+from scripts import build_installer as bi
+
+
+def test_write_installer_metadata_creates_sha256_and_sanitized_manifest(tmp_path):
+    package = tmp_path / "YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run"
+    package.write_bytes(b"installer-binary-payload")
+    compiled_info = {"compiler": "Cython", "version": "3.2.4", "abi": "cp310-abi3", "modules": ["local_worker"]}
+
+    manifest_path = bi.write_installer_metadata(
+        package,
+        version="0.1.0",
+        commit="a" * 64,
+        ace_revision="f36ff660abc7b03aba2d88524f42638e2826793b",
+        flavor="setup",
+        backend_mode="compiled",
+        compiled_info=compiled_info,
+    )
+
+    expected_sha = hashlib.sha256(b"installer-binary-payload").hexdigest()
+    sha_text = (tmp_path / (package.name + ".sha256")).read_text(encoding="utf-8")
+    assert sha_text == f"{expected_sha}  {package.name}\n"
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["version"] == "0.1.0"
+    assert manifest["flavor"] == "setup"
+    assert manifest["backend_mode"] == "compiled"
+    assert manifest["sha256"] == expected_sha
+    assert manifest["size_bytes"] == len(b"installer-binary-payload")
+    assert manifest["qualification"] == "development-unsigned"
+    assert str(tmp_path) not in json.dumps(manifest)
+
+
+def test_find_ifw_packages_dir_and_generate_update_repo_manifest(tmp_path, monkeypatch):
+    ifw_root = tmp_path / "ifw"
+    repogen = ifw_root / "bin" / ("repogen.exe" if bi.os.name == "nt" else "repogen")
+    repogen.parent.mkdir(parents=True)
+    repogen.write_text("stub", encoding="utf-8")
+
+    packages = tmp_path / "out" / "_CPack_Packages" / "Linux" / "IFW" / "pkg" / "packages"
+    (packages / "xyz.younglion.resonancestudio.studio").mkdir(parents=True)
+    found = bi.find_ifw_packages_dir(tmp_path / "out")
+    assert found == packages
+
+    repo_dir = tmp_path / "repo"
+
+    def fake_run(*command, **kwargs):
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / "Updates.xml").write_text("<Updates/>", encoding="utf-8")
+        (repo_dir / "component.7z").write_bytes(b"archive")
+
+    monkeypatch.setattr(bi, "run", fake_run)
+    bi.generate_update_repo(ifw_root, found, repo_dir, version="0.1.0", commit="b" * 64)
+    repo_manifest = json.loads((repo_dir / "repository-manifest.json").read_text(encoding="utf-8"))
+    assert "Updates.xml" in repo_manifest["files"]
+    assert "component.7z" in repo_manifest["files"]

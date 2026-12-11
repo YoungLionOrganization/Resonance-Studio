@@ -3,9 +3,11 @@
 Requires Qt >= 6.7, Qt IFW, a C++23 toolchain, an existing ACE-Step Git checkout; a portable Python prefix only for --offline. No upload or tag.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -22,6 +24,91 @@ def run(*command, **kwargs):
     return subprocess.run(command, check=True, **kwargs)
 
 
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def git_commit(repo_root):
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value) else "unknown"
+
+
+def project_version(repo_root):
+    cmake = (Path(repo_root) / "CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r"project\(\s*YoungLionResonanceStudio\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", cmake)
+    return match.group(1) if match else "0.1.0"
+
+
+def write_installer_metadata(package, *, version, commit, ace_revision, flavor, backend_mode, compiled_info):
+    package = Path(package)
+    digest = sha256_file(package)
+    (package.parent / (package.name + ".sha256")).write_text(f"{digest}  {package.name}\n", encoding="utf-8")
+    manifest = {
+        "product": "YoungLion Resonance Studio",
+        "version": version,
+        "commit": commit,
+        "ace_revision": ace_revision,
+        "flavor": flavor,
+        "backend_mode": backend_mode,
+        "platform": sys.platform,
+        "arch": platform.machine(),
+        "filename": package.name,
+        "size_bytes": package.stat().st_size,
+        "sha256": digest,
+        "compiled_backend": compiled_info,
+        "qualification": "development-unsigned",
+    }
+    manifest_path = package.parent / (package.name + ".manifest.json")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest_path
+
+
+def find_ifw_packages_dir(*roots):
+    for root in roots:
+        cpack_dir = Path(root) / "_CPack_Packages"
+        if not cpack_dir.is_dir():
+            continue
+        for candidate in cpack_dir.rglob("packages"):
+            if candidate.is_dir() and (candidate / "xyz.younglion.resonancestudio.studio").is_dir():
+                return candidate
+    return None
+
+
+def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
+    repogen_name = "repogen.exe" if os.name == "nt" else "repogen"
+    repogen = Path(ifw_root) / "bin" / repogen_name
+    if not repogen.is_file():
+        raise RuntimeError(f"Qt IFW repogen not found: {repogen}")
+    repo_dir = Path(repo_dir).resolve()
+    repo_dir.parent.mkdir(parents=True, exist_ok=True)
+    run(repogen, "-p", packages_dir, "--remove", repo_dir)
+    if not (repo_dir / "Updates.xml").is_file():
+        raise RuntimeError("repogen did not generate Updates.xml")
+    files = {}
+    for entry in sorted(repo_dir.rglob("*")):
+        if not entry.is_file() or entry.name == "repository-manifest.json":
+            continue
+        rel = entry.relative_to(repo_dir).as_posix()
+        files[rel] = {"size_bytes": entry.stat().st_size, "sha256": sha256_file(entry)}
+    manifest = {
+        "product": "YoungLion Resonance Studio",
+        "version": version,
+        "commit": commit,
+        "qualification": "development-unsigned",
+        "files": files,
+    }
+    (repo_dir / "repository-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return repo_dir
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-prefix", type=Path, help="Portable runtime for explicit --offline builds")
@@ -32,6 +119,7 @@ def main():
     parser.add_argument("--ace-revision", default="f36ff660abc7b03aba2d88524f42638e2826793b")
     parser.add_argument("--ifw-root", required=True, type=Path)
     parser.add_argument("--build-dir", type=Path, default=Path("build-installer"))
+    parser.add_argument("--update-repo", type=Path, help="Optional Qt IFW update repository output directory")
     parser.add_argument("--parallel", type=int, default=2)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", args.ace_revision):
@@ -118,11 +206,36 @@ def main():
         packages = [p for p in out.iterdir() if p.is_file() and p.suffix.lower() in (".run",".exe",".dmg")]
         if not packages:
             raise RuntimeError("IFW did not produce a native installer")
+        version = project_version(ROOT)
+        commit = git_commit(ROOT)
+        compiled_info = (
+            json.loads((compiled / "compiled-backend.json").read_text(encoding="utf-8"))
+            if not args.source_backend and (compiled / "compiled-backend.json").is_file()
+            else None
+        )
+        backend_mode = "source" if args.source_backend else "compiled"
         for package in packages:
             size = package.stat().st_size
             print(f"{package.name}: {size / 1048576:.2f} MiB")
             if not args.offline and size > args.max_setup_mib * 1048576:
                 raise RuntimeError("Thin installer exceeds size budget")
+            write_installer_metadata(
+                package,
+                version=version,
+                commit=commit,
+                ace_revision=args.ace_revision,
+                flavor=flavor,
+                backend_mode=backend_mode,
+                compiled_info=compiled_info,
+            )
+        if args.update_repo:
+            pkg_dir = find_ifw_packages_dir(out, build)
+            if pkg_dir is None:
+                raise RuntimeError("CPack IFW packages directory not found for update repository generation")
+            repo_out = generate_update_repo(
+                ifw, pkg_dir, args.update_repo, version=version, commit=commit,
+            )
+            print("IFW update repository:", repo_out)
         print("Installer output:", out)
         print("Verify installation, repair and uninstall on a clean target machine before distribution.")
     return 0
