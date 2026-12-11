@@ -16,6 +16,9 @@ import sys
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_INFO = {"name": "resonance-studio-mcp", "version": "0.1.0"}
 MAX_FRAME_BYTES = 64 * 1024
+MAX_WINDOWS_COMMAND_UNITS = 32_767  # Windows CreateProcessW limit includes the terminator.
+CLI_TIMEOUT_SECONDS = 15
+MAX_NATIVE_INTEGER = 2_147_483_647
 
 
 def _obj_schema(properties: dict, required: list[str] | None = None) -> dict:
@@ -67,7 +70,7 @@ TOOLS: tuple[tuple[str, str, str, dict], ...] = (
         "studio_queue_list",
         "queue.list",
         "List session jobs with optional pagination offset.",
-        _obj_schema({"offset": {"type": "integer", "minimum": 0}}),
+        _obj_schema({"offset": {"type": "integer", "minimum": 0, "maximum": MAX_NATIVE_INTEGER}}),
     ),
     (
         "studio_job_status",
@@ -132,7 +135,7 @@ TOOLS: tuple[tuple[str, str, str, dict], ...] = (
         "List audio library entries with optional query, offset and limit (requires --automation-results).",
         _obj_schema(
             {
-                "offset": {"type": "integer", "minimum": 0},
+                "offset": {"type": "integer", "minimum": 0, "maximum": MAX_NATIVE_INTEGER},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "query": {"type": "string", "maxLength": 128},
             }
@@ -150,7 +153,7 @@ TOOLS: tuple[tuple[str, str, str, dict], ...] = (
                 "instrumental": {"type": "boolean"},
                 "lyrics": {"type": "string"},
                 "title": {"type": "string"},
-                "seed": {"type": "integer"},
+                "seed": {"type": "integer", "minimum": 0, "maximum": MAX_NATIVE_INTEGER},
                 "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128},
             },
             required=["prompt", "duration"],
@@ -158,7 +161,7 @@ TOOLS: tuple[tuple[str, str, str, dict], ...] = (
     ),
 )
 
-TOOL_MAP: dict[str, str] = {name: method for name, method, _, _ in TOOLS}
+TOOL_MAP = {name: (method, schema) for name, method, _, schema in TOOLS}
 
 
 def resolve_cli() -> str | None:
@@ -177,25 +180,30 @@ def resolve_cli() -> str | None:
     for path in candidates:
         if path.is_file():
             return str(path)
-    return shutil.which(exe) or shutil.which("resonance-cli")
+    return shutil.which(exe)
 
 
-def invoke_cli(method: str, arguments: dict) -> tuple[int, str, str]:
+def invoke_cli(method: str, arguments: dict, *, timeout: float = CLI_TIMEOUT_SECONDS) -> tuple[int, str, str]:
     cli = resolve_cli()
     if not cli:
         raise FileNotFoundError(
             "resonance-cli executable not found; set RESONANCE_CLI or add resonance-cli to PATH"
         )
+    windows = sys.platform.startswith("win")
+    if windows and Path(cli).suffix.lower() != ".exe":
+        raise OSError("RESONANCE_CLI must select a native .exe on Windows")
     cmd = [cli]
     smoke_dir = os.environ.get("RESONANCE_SMOKE_SESSION_DIR", "").strip()
     if smoke_dir:
         cmd.extend(["--smoke-session-directory", smoke_dir])
-    cmd.extend(["call", method, json.dumps(arguments, ensure_ascii=False)])
+    cmd.extend(["call", method, json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))])
+    if windows and len(subprocess.list2cmdline(cmd).encode("utf-16-le")) // 2 >= MAX_WINDOWS_COMMAND_UNITS:
+        raise OSError("Tool arguments exceed the Windows command-line limit")
     proc = subprocess.run(
         cmd,
         capture_output=True,
         shell=False,
-        timeout=30,
+        timeout=timeout,
     )
     return (
         proc.returncode,
@@ -210,6 +218,35 @@ def _rpc_result(req_id, result: dict) -> dict:
 
 def _rpc_error(req_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _validate_arguments(arguments: dict, schema: dict) -> str | None:
+    properties = schema["properties"]
+    if arguments.keys() - properties.keys():
+        return "Unexpected tool argument"
+    for key in schema.get("required", ()):
+        if key not in arguments:
+            return f"Missing required tool argument: {key}"
+    for key, value in arguments.items():
+        rule = properties[key]
+        value_type = rule["type"]
+        if value_type == "string":
+            if not isinstance(value, str):
+                return f"{key} must be a string"
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                return f"{key} must contain valid Unicode"
+            if len(value) < rule.get("minLength", 0) or len(value) > rule.get("maxLength", MAX_FRAME_BYTES):
+                return f"Invalid length for {key}"
+        elif value_type == "integer":
+            if type(value) is not int and not (type(value) is float and value.is_integer()):
+                return f"{key} must be an integer"
+            if value < rule["minimum"] or value > rule["maximum"]:
+                return f"{key} is out of range"
+        elif value_type == "boolean" and type(value) is not bool:
+            return f"{key} must be a boolean"
+    return None
 
 
 class Session:
@@ -275,13 +312,13 @@ def _handle_tool_request(req_id, method: str, params: dict, runner) -> dict:
     if method == "tools/call":
         tool_name = params.get("name")
         if not isinstance(tool_name, str) or tool_name not in TOOL_MAP:
-            return _rpc_error(req_id, -32602, f"Unknown tool: {tool_name}")
-        arguments = params.get("arguments")
-        if arguments is None:
-            arguments = {}
+            return _rpc_error(req_id, -32602, "Unknown tool")
+        arguments = params.get("arguments", {})
         if not isinstance(arguments, dict):
             return _rpc_error(req_id, -32602, "Tool arguments must be an object")
-        api_method = TOOL_MAP[tool_name]
+        api_method, schema = TOOL_MAP[tool_name]
+        if error := _validate_arguments(arguments, schema):
+            return _rpc_error(req_id, -32602, error)
         try:
             code, stdout, stderr = runner(api_method, arguments)
         except subprocess.TimeoutExpired:
@@ -299,14 +336,14 @@ def _handle_tool_request(req_id, method: str, params: dict, runner) -> dict:
         is_error = code != 0
         if stdout.strip():
             try:
-                parsed = json.loads(stdout)
+                parsed = json.loads(stdout, parse_constant=_invalid_json_constant)
                 if isinstance(parsed, dict):
                     if "error" in parsed:
                         is_error = True
                         text = json.dumps(parsed["error"], ensure_ascii=False)
                     elif "result" in parsed:
                         text = json.dumps(parsed["result"], ensure_ascii=False)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 pass
         return _rpc_result(
             req_id,

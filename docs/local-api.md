@@ -149,9 +149,13 @@ Example MCP host entry:
 }
 ```
 
-Set `RESONANCE_CLI` if `resonance-cli` is not on `PATH` or next to the
-installed prefix. Stdout emits JSON-RPC 2.0 lines only; Studio must be started
-explicitly with the desired `--automation*` flags (and optionally `--headless`).
+Set `RESONANCE_CLI` to the executable path if `resonance-cli` is outside
+`PATH` and the installed prefix. On Windows this must be a native `.exe`.
+Stdout emits JSON-RPC 2.0 lines only. The bridge accepts UTF-8 messages up to
+64 KiB per line and requires `initialize` followed by `notifications/initialized`
+before it lists or invokes tools. A CLI call has a 15-second timeout. Studio
+enforces the permissions selected by the `--automation*` flags, including in
+`--headless` mode.
 
 ## Endpoint
 

@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 from mcp import resonance_mcp as mcp
 
@@ -142,24 +145,45 @@ def test_stdin_bounds_utf8_frames_and_recovers_to_next_request():
     assert replies[0] == replies[-1] == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
+def test_tools_validate_schema_before_starting_cli():
+    invalid_calls = [
+        ("studio_status", {"offset": 0}),
+        ("studio_status", None),
+        ("studio_models_info", {}),
+        ("studio_models_info", {"model_id": ""}),
+        ("studio_queue_list", {"offset": True}),
+        ("studio_library_list", {"offset": -1}),
+        ("studio_library_list", {"query": "x" * 129}),
+        ("studio_generate", {"prompt": "music", "duration": 15.5}),
+        ("studio_generate", {"prompt": "music", "duration": 601}),
+        ("studio_generate", {"prompt": "music", "duration": 15, "instrumental": 1}),
+        ("studio_generate", {"prompt": "music", "duration": 15, "seed": 2**31}),
+    ]
+    calls = [
+        {"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        for index, (name, arguments) in enumerate(invalid_calls, 2)
+    ]
+
+    def unexpected_cli(*args):
+        raise AssertionError(f"Invalid tool calls must not invoke the CLI: {args}")
+
+    replies = _roundtrip([INITIALIZE, INITIALIZED, *calls], unexpected_cli)
+    assert [reply["error"]["code"] for reply in replies[1:]] == [-32602] * len(invalid_calls)
+
+
 def test_stdio_subprocess_with_fake_cli(tmp_path):
-    fake_py = tmp_path / "fake_cli.py"
+    # invoke_cli's first argument names this Python script. Use a real executable
+    # on every platform so the fixture exercises the same shell-free process path.
+    fake_py = tmp_path / "call"
     fake_py.write_text(
         "import json, sys\n"
-        "method, raw = sys.argv[2], sys.argv[3]\n"
+        "method, raw = sys.argv[1], sys.argv[2]\n"
         "args = json.loads(raw)\n"
-        "print(json.dumps({'version': 1, 'id': '1', 'result': {'method': method, 'args': args}}, ensure_ascii=False))\n",
+        "print(json.dumps({'version': 1, 'id': '1', 'result': {'method': method, 'args': args}}))\n",
         encoding="utf-8",
     )
-    if os.name == "nt":
-        wrapper = tmp_path / "fake_cli.cmd"
-        wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
-    else:
-        wrapper = tmp_path / "fake_cli.sh"
-        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_py}" "$@"\n', encoding="utf-8")
-        wrapper.chmod(0o755)
-
-    env = dict(os.environ, RESONANCE_CLI=str(wrapper), PYTHONIOENCODING="latin-1", PYTHONUTF8="0")
+    env = dict(os.environ, RESONANCE_CLI=sys.executable, PYTHONIOENCODING="latin-1", PYTHONUTF8="0")
+    env.pop("RESONANCE_SMOKE_SESSION_DIR", None)
     payload = "".join(
         json.dumps(m, ensure_ascii=False) + "\n"
         for m in (
@@ -168,7 +192,7 @@ def test_stdio_subprocess_with_fake_cli(tmp_path):
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "studio_status", "arguments": {}}},
         )
     ).encode("utf-8")
-    run = subprocess.run([sys.executable, str(BRIDGE)], input=payload, capture_output=True, env=env, timeout=20)
+    run = subprocess.run([sys.executable, str(BRIDGE)], input=payload, capture_output=True, env=env, cwd=tmp_path, timeout=20)
     assert run.returncode == 0, run.stderr.decode("utf-8", "replace")
     out = run.stdout.decode("utf-8")
     assert "\r" not in out
@@ -176,3 +200,35 @@ def test_stdio_subprocess_with_fake_cli(tmp_path):
     assert len(replies) == 2
     inner = json.loads(replies[1]["result"]["content"][0]["text"])
     assert inner == {"method": "status", "args": {}}
+
+
+def test_cli_timeout_returns_tool_error_and_session_stays_live(tmp_path, monkeypatch):
+    (tmp_path / "call").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RESONANCE_CLI", sys.executable)
+    monkeypatch.delenv("RESONANCE_SMOKE_SESSION_DIR", raising=False)
+    replies = _roundtrip(
+        [
+            INITIALIZE,
+            INITIALIZED,
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "studio_status"}},
+            {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+        ],
+        runner=lambda method, arguments: mcp.invoke_cli(method, arguments, timeout=0.2),
+    )
+    assert replies[1]["result"] == {
+        "isError": True,
+        "content": [{"type": "text", "text": "resonance-cli timed out"}],
+    }
+    assert replies[2] == {"jsonrpc": "2.0", "id": 3, "result": {}}
+
+
+def test_windows_cli_requires_executable_and_fits_command_line(monkeypatch):
+    monkeypatch.setattr(mcp, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.delenv("RESONANCE_SMOKE_SESSION_DIR", raising=False)
+    monkeypatch.setenv("RESONANCE_CLI", "resonance-cli.cmd")
+    with pytest.raises(OSError, match="must select a native .exe"):
+        mcp.invoke_cli("status", {})
+    monkeypatch.setenv("RESONANCE_CLI", "resonance-cli.exe")
+    with pytest.raises(OSError, match="Windows command-line limit"):
+        mcp.invoke_cli("generate", {"prompt": "🎵" * 17_000, "duration": 15})
