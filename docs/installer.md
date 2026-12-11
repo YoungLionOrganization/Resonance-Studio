@@ -214,3 +214,7 @@ all target OSes. Run in a disposable account on Windows/macOS because
 environment variables alone do not isolate every OS registration mechanism.
 
 Runtime Setup displays the detected NVIDIA driver and a conservative CUDA 12.8 recommendation based on the [NVIDIA CUDA 12.8 GA toolkit driver table](https://docs.nvidia.com/cuda/archive/12.8.0/cuda-toolkit-release-notes/index.html). This is advisory, not a compatibility boundary or a claim that PyTorch inference works. Actual import/device probes remain required; no automatic CPU fallback or GPU download is triggered.
+
+### Public ACE pin for hosted candidate
+
+The historical local revision `f36ff660abc7b03aba2d88524f42638e2826793b` could not be fetched from public upstream (Actions `not our ref`, canonical GitHub API 422). Hosted builds now explicitly select `ACE-Music/ACE-Step-1.5` tag `v0.1.8`, immutable commit `dce621408bee8c31b4fcf4811682eb9359e1bc94`, and verify that the fetched tag resolves to exactly that SHA. Historical GPU measurements are not evidence for this new inference target. Its upstream project declares Python >=3.11,<3.13; ABI3 import checks on newer Python do not prove inference support. Local builds may keep the historically qualified source with an explicit revision. Physical inference and dependency qualification on the hosted pin remain required.
