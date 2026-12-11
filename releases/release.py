@@ -306,12 +306,6 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
         require(checksum_map.get(name) == actual, f"SHA256SUMS mismatch for {name}")
 
     require(set(checksum_map) == names, "Checksum inventory differs from manifest")
-    if require_all or mode == "publish":
-        expected_files = names | {MANIFEST, CHECKSUMS, SBOM}
-        if (candidate_dir / SIGNATURE).exists():
-            expected_files.add(SIGNATURE)
-        require({p.name for p in candidate_dir.iterdir()} == expected_files,
-                "Unexpected candidate directory contents")
     if mode == "publish":
         publishers = meta.get("publishers", [])
         require(bool(publishers), "Publication blocked: publishers list in release.json is empty (v0.1.0 is unreleased)")
@@ -319,6 +313,13 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
         require(expected_commit is not None, "Publication blocked: expected commit required")
     if require_all or mode == "publish":
         require(names == allowed, f"Missing required release assets: {sorted(allowed - names)}")
+        expected_files = names | {MANIFEST, CHECKSUMS, SBOM}
+        signature = candidate_dir / SIGNATURE
+        if signature.exists() or signature.is_symlink():
+            require(signature.is_file() and not signature.is_symlink(), "Unsafe signature file")
+            expected_files.add(SIGNATURE)
+        require({p.name for p in candidate_dir.iterdir()} == expected_files,
+                "Unexpected candidate directory contents")
         for item in assets:
             if item["name"].endswith((".run", ".exe", ".dmg")):
                 evidence = item.get("installer", {})
