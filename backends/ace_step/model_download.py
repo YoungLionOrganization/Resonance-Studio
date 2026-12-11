@@ -278,57 +278,89 @@ def _remove_path(path):
 
 def _write_journal(journal_path, payload):
     tmp = journal_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    # Exclusive creation avoids following an unexpected symlink.
+    if tmp.exists() or tmp.is_symlink():
+        tmp.unlink()
+    with tmp.open("x", encoding="utf-8") as stream:
+        json.dump(payload, stream, indent=2)
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(tmp, journal_path)
 
 
-def _restore_from_backup(target, backup, staged_names=()):
-    target.mkdir(parents=True, exist_ok=True)
-    for name in staged_names:
-        if name == "checkpoints":
-            continue
-        dest = target / name
-        if dest.exists() or dest.is_symlink():
-            _remove_path(dest)
+def _entry_names(values):
+    if not isinstance(values, list) or any(
+        not isinstance(name, str) or not name or name in (".", "..", "checkpoints")
+        or "/" in name or "\\" in name or ":" in name for name in values
+    ) or len(set(values)) != len(values):
+        raise RuntimeError("Invalid ACE migration journal entry names")
+    return set(values)
+
+
+def _restore_from_backup(target, backup, new_only=()):
+    # Remove only files known not to have existed in the old revision.
+    # Never remove an old entry merely because it exists in the new source.
+    for name in new_only:
+        _remove_path(target / name)
     if backup.is_dir():
         for entry in list(backup.iterdir()):
-            if entry.name == "checkpoints":
-                continue
             dest = target / entry.name
-            if dest.exists() or dest.is_symlink():
-                _remove_path(dest)
+            _remove_path(dest)
             entry.rename(dest)
+    # If recovery itself is interrupted, already restored entries are absent
+    # from backup and will not be touched on the next recovery attempt.
 
 
 def _recover_source_migration(target):
     journal_path = target.parent / ".resonance-ace-migration.json"
-    if not journal_path.is_file() or journal_path.is_symlink():
+    stage = target.parent / ".resonance-ace-stage"
+    backup = target.parent / ".resonance-ace-backup"
+    if journal_path.is_symlink() or stage.is_symlink() or backup.is_symlink():
+        raise RuntimeError("Unsafe ACE migration paths; manual recovery required")
+    if not journal_path.is_file():
+        if journal_path.exists() or stage.exists() or backup.exists():
+            raise RuntimeError("Unjournaled ACE migration data; manual recovery required")
         return
-    try:
-        record = json.loads(journal_path.read_text(encoding="utf-8"))
-    except Exception:
-        journal_path.unlink(missing_ok=True)
-        return
-    if os.path.abspath(record.get("target", "")) != os.path.abspath(target):
-        return
-    stage = Path(record.get("stage", str(target.parent / ".resonance-ace-stage")))
-    backup = Path(record.get("backup", str(target.parent / ".resonance-ace-backup")))
-    state = record.get("state", "")
-    staged_names = record.get("staged_names", [])
+    # Never discard an unreadable or foreign journal or its backup.
+    record = json.loads(journal_path.read_text(encoding="utf-8"))
+    if (os.path.abspath(record.get("target", "")) != str(target)
+            or Path(record.get("stage", "")) != stage
+            or Path(record.get("backup", "")) != backup):
+        raise RuntimeError("ACE migration journal belongs to another target")
+    if target.is_symlink() or not target.is_dir():
+        raise RuntimeError("Unsafe ACE migration target")
+    state = record.get("state")
     if state == "swapping":
-        _restore_from_backup(target, backup, staged_names)
-    if backup.exists():
-        shutil.rmtree(backup, ignore_errors=True)
-    if stage.exists():
-        shutil.rmtree(stage, ignore_errors=True)
-    journal_path.unlink(missing_ok=True)
+        # Legacy journal did not distinguish backup/install phases. Do not
+        # guess which unbacked entries were old data. Preserve all evidence.
+        raise RuntimeError("Legacy ACE migration interrupted; manual recovery required")
+    if state in ("backing_up", "installing"):
+        old = _entry_names(record.get("old_names"))
+        new = _entry_names(record.get("staged_names"))
+        if backup.is_dir() and not {entry.name for entry in backup.iterdir()} <= old:
+            raise RuntimeError("Unexpected ACE backup contents")
+        if state == "installing":
+            _restore_from_backup(target, backup, new - old)
+        else:
+            _restore_from_backup(target, backup)
+    elif state not in ("staging", "committed"):
+        raise RuntimeError("Unknown ACE migration state")
+    for path in (stage, backup):
+        if path.exists():
+            shutil.rmtree(path)
+    journal_path.unlink()
 
 
 def prepare_source(seed, target):
-    seed, target = Path(seed).resolve(), Path(target)
+    seed, target = Path(seed).resolve(), Path(os.path.abspath(target))
     if not (seed / "acestep").is_dir():
         raise RuntimeError("Bundled ACE source missing")
     target.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file(target.parent / ".resonance-ace-migration.lock"):
+        return _prepare_source_locked(seed, target)
+
+
+def _prepare_source_locked(seed, target):
     _recover_source_migration(target)
     seed_rev = read_ace_revision(seed)
     target_rev = read_ace_revision(target) if target.is_dir() else None
@@ -356,58 +388,38 @@ def prepare_source(seed, target):
         print(f"Prepared: {target}", flush=True)
         return target
 
-    # Transactional in-place swap keeping target/checkpoints stationary on disk.
+    # Record both sets before any move, then distinguish backup from install.
+    # Checkpoints are never part of the transaction.
     stage = target.parent / ".resonance-ace-stage"
     backup = target.parent / ".resonance-ace-backup"
     journal_path = target.parent / ".resonance-ace-migration.json"
-    if stage.exists() or stage.is_symlink():
-        _remove_path(stage)
-    if backup.exists() or backup.is_symlink():
-        _remove_path(backup)
-    _write_journal(journal_path, {
-        "state": "staging",
-        "target": str(os.path.abspath(target)),
-        "stage": str(stage),
-        "backup": str(backup),
-        "from_rev": target_rev,
-        "to_rev": seed_rev,
-    })
-    shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
-    staged_names = [entry.name for entry in stage.iterdir() if entry.name != "checkpoints"]
-    backup.mkdir(parents=True, exist_ok=True)
-    _write_journal(journal_path, {
-        "state": "swapping",
-        "target": str(os.path.abspath(target)),
-        "stage": str(stage),
-        "backup": str(backup),
-        "from_rev": target_rev,
-        "to_rev": seed_rev,
-        "staged_names": staged_names,
-    })
+    record = {
+        "state": "staging", "target": str(target),
+        "stage": str(stage), "backup": str(backup),
+        "from_rev": target_rev, "to_rev": seed_rev,
+    }
+    _write_journal(journal_path, record)
     try:
-        for entry in list(target.iterdir()):
-            if entry.name == "checkpoints":
-                continue
-            entry.rename(backup / entry.name)
+        shutil.copytree(seed, stage, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "checkpoints"))
+        old_names = sorted(entry.name for entry in target.iterdir() if entry.name != "checkpoints")
+        staged_names = sorted(entry.name for entry in stage.iterdir() if entry.name != "checkpoints")
+        _entry_names(old_names)
+        _entry_names(staged_names)
+        backup.mkdir()
+        record.update(state="backing_up", old_names=old_names, staged_names=staged_names)
+        _write_journal(journal_path, record)
+        for name in old_names:
+            (target / name).rename(backup / name)
+        record["state"] = "installing"
+        _write_journal(journal_path, record)
         for name in staged_names:
             (stage / name).rename(target / name)
+        record["state"] = "committed"
+        _write_journal(journal_path, record)
     except Exception:
-        _restore_from_backup(target, backup, staged_names)
-        shutil.rmtree(backup, ignore_errors=True)
-        shutil.rmtree(stage, ignore_errors=True)
-        journal_path.unlink(missing_ok=True)
+        _recover_source_migration(target)
         raise
-    _write_journal(journal_path, {
-        "state": "committed",
-        "target": str(os.path.abspath(target)),
-        "stage": str(stage),
-        "backup": str(backup),
-        "from_rev": target_rev,
-        "to_rev": seed_rev,
-    })
-    shutil.rmtree(backup, ignore_errors=True)
-    shutil.rmtree(stage, ignore_errors=True)
-    journal_path.unlink(missing_ok=True)
+    _recover_source_migration(target)
     print(f"Updated bundled ACE source ({target_rev[:8]} -> {seed_rev[:8]}): {target}", flush=True)
     return target
 

@@ -135,7 +135,8 @@ def test_prepare_source_keeps_checkpoints_stationary_and_recovers_from_interrupt
     (target/".resonance-ace-revision").rename(backup/".resonance-ace-revision")
     (target/"partial_new.txt").write_text("partial")
     (target.parent/".resonance-ace-migration.json").write_text(json.dumps({
-        "state":"swapping",
+        "state":"installing",
+        "old_names":["acestep",".resonance-ace-revision"],
         "target":str(target),
         "stage":str(stage),
         "backup":str(backup),
@@ -181,3 +182,62 @@ def test_staged_bytes_does_not_double_count_completed_and_incomplete_blobs(tmp_p
     assert md._staged_bytes(tmp_path,entries)==150
     (tmp_path/"b.safetensors").write_bytes(b"y"*50)
     assert md._staged_bytes(tmp_path,entries)==150
+
+
+@pytest.mark.parametrize("failure_at", range(1, 7))
+def test_migration_interrupted_at_each_rename(tmp_path, monkeypatch, failure_at):
+    seed = tmp_path / "seed"
+    (seed / "acestep").mkdir(parents=True)
+    (seed / "acestep" / "handler.py").write_text("old")
+    (seed / ".resonance-ace-revision").write_text("1" * 40)
+    (seed / "old.txt").write_text("old-only")
+    target = tmp_path / "user" / "ace"
+    prepare_source(seed, target)
+    (target / "checkpoints").mkdir()
+    (target / "checkpoints" / "weights").write_bytes(b"keep")
+    inode = (target / "checkpoints").stat().st_ino
+    (seed / "acestep" / "handler.py").write_text("new")
+    (seed / ".resonance-ace-revision").write_text("2" * 40)
+    (seed / "old.txt").unlink()
+    (seed / "new.txt").write_text("new-only")
+    original = Path.rename
+    moves = 0
+
+    class Interrupted(BaseException):
+        pass
+
+    def interrupted(path, dest):
+        nonlocal moves
+        moves += 1
+        result = original(path, dest)
+        if moves == failure_at:
+            raise Interrupted()
+        return result
+
+    monkeypatch.setattr(Path, "rename", interrupted)
+    with pytest.raises(Interrupted):
+        prepare_source(seed, target)
+    monkeypatch.setattr(Path, "rename", original)
+    md._recover_source_migration(target)
+    md._recover_source_migration(target)
+    assert (target / "acestep" / "handler.py").read_text() == "old"
+    assert (target / "old.txt").read_text() == "old-only"
+    assert (target / ".resonance-ace-revision").read_text() == "1" * 40
+    assert not (target / "new.txt").exists()
+    assert (target / "checkpoints").stat().st_ino == inode
+    assert (target / "checkpoints" / "weights").read_bytes() == b"keep"
+    prepare_source(seed, target)
+    assert (target / "new.txt").read_text() == "new-only"
+
+
+def test_corrupt_migration_journal_preserves_backup(tmp_path):
+    target = tmp_path / "ace"
+    target.mkdir()
+    backup = tmp_path / ".resonance-ace-backup"
+    backup.mkdir()
+    (backup / "old").write_text("keep")
+    journal = tmp_path / ".resonance-ace-migration.json"
+    journal.write_text("{")
+    with pytest.raises(ValueError):
+        md._recover_source_migration(target)
+    assert journal.exists() and (backup / "old").read_text() == "keep"
