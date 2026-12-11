@@ -379,3 +379,52 @@ def test_recovery_keeps_unexpected_backup_contents(pending_source_update, state)
         md._recover_source_migration(target)
     assert journal.exists()
     assert (backup / "unknown.txt").read_text() == "keep"
+
+
+def test_prepare_source_preserves_dangling_git_link(pending_source_update):
+    seed, target = pending_source_update
+    git_marker = target / ".git"
+    try:
+        git_marker.symlink_to(target.parent / "unavailable-worktree-metadata")
+    except OSError as error:
+        pytest.skip(f"File links unavailable: {error}")
+
+    with pytest.raises(FileExistsError, match="Existing ACE repository"):
+        prepare_source(seed, target)
+    assert git_marker.is_symlink()
+    assert (target / "acestep" / "handler.py").read_text() == "old source"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="NTFS directory junctions require Windows")
+def test_prepare_source_preserves_linked_windows_runtime(pending_source_update):
+    import subprocess
+
+    seed, target = pending_source_update
+    junction = target.parent / "runtime-junction"
+    subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(junction), str(target)], check=True)
+    try:
+        with pytest.raises(RuntimeError, match="Unsafe ACE migration target"):
+            prepare_source(seed, junction)
+        assert (target / "acestep" / "handler.py").read_text() == "old source"
+    finally:
+        if junction.is_dir():
+            junction.rmdir()
+
+
+def test_recovery_rejects_non_directory_transaction_workspace(pending_source_update):
+    _, target = pending_source_update
+    backup = target.parent / ".resonance-ace-backup"
+    stage = target.parent / ".resonance-ace-stage"
+    stage.write_text("unknown data")
+    journal = target.parent / ".resonance-ace-migration.json"
+    journal.write_text(json.dumps({
+        "state": "staging",
+        "target": str(target),
+        "stage": str(stage),
+        "backup": str(backup),
+    }))
+
+    with pytest.raises(RuntimeError, match="Unsafe ACE migration paths"):
+        md._recover_source_migration(target)
+    assert journal.exists()
+    assert stage.read_text() == "unknown data"

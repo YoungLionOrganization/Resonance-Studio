@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -316,14 +317,27 @@ def _restore_from_backup(target, backup, new_only=()):
     # from backup and will not be touched on the next recovery attempt.
 
 
+def _ordinary_migration_path(path, expected_type, error):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (not expected_type(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise RuntimeError(error)
+    return True
+
+
 def _recover_source_migration(target):
     journal_path = target.parent / ".resonance-ace-migration.json"
     stage = target.parent / ".resonance-ace-stage"
     backup = target.parent / ".resonance-ace-backup"
-    if journal_path.is_symlink() or stage.is_symlink() or backup.is_symlink():
-        raise RuntimeError("Unsafe ACE migration paths; manual recovery required")
-    if not journal_path.is_file():
-        if journal_path.exists() or stage.exists() or backup.exists():
+    unsafe = "Unsafe ACE migration paths; manual recovery required"
+    has_target = _ordinary_migration_path(target, stat.S_ISDIR, "Unsafe ACE migration target")
+    has_stage = _ordinary_migration_path(stage, stat.S_ISDIR, unsafe)
+    has_backup = _ordinary_migration_path(backup, stat.S_ISDIR, unsafe)
+    if not _ordinary_migration_path(journal_path, stat.S_ISREG, unsafe):
+        if has_stage or has_backup:
             raise RuntimeError("Unjournaled ACE migration data; manual recovery required")
         return
     # Never discard an unreadable or foreign journal or its backup.
@@ -332,14 +346,14 @@ def _recover_source_migration(target):
             or Path(record.get("stage", "")) != stage
             or Path(record.get("backup", "")) != backup):
         raise RuntimeError("ACE migration journal belongs to another target")
-    if target.is_symlink() or not target.is_dir():
+    if not has_target:
         raise RuntimeError("Unsafe ACE migration target")
     state = record.get("state")
     if state == "swapping":
         # Legacy journal did not distinguish backup/install phases. Do not
         # guess which unbacked entries were old data. Preserve all evidence.
         raise RuntimeError("Legacy ACE migration interrupted; manual recovery required")
-    backup_names = {entry.name for entry in backup.iterdir()} if backup.is_dir() else set()
+    backup_names = {entry.name for entry in backup.iterdir()} if has_backup else set()
     if state in ("staging", "rolled_back"):
         if backup_names:
             raise RuntimeError("Unexpected ACE backup contents")
@@ -373,7 +387,9 @@ def prepare_source(seed, target):
     if not (seed / "acestep").is_dir():
         raise RuntimeError("Bundled ACE source missing")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with lock_file(target.parent / ".resonance-ace-migration.lock"):
+    lock = target.parent / ".resonance-ace-migration.lock"
+    _ordinary_migration_path(lock, stat.S_ISREG, "Unsafe ACE migration lock")
+    with lock_file(lock):
         return _prepare_source_locked(seed, target)
 
 
@@ -384,7 +400,7 @@ def _prepare_source_locked(seed, target):
     updating = (
         target.is_dir()
         and not target.is_symlink()
-        and not (target / ".git").exists()
+        and not os.path.lexists(target / ".git")
         and seed_rev is not None
         and target_rev is not None
     )
