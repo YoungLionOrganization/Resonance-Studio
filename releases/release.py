@@ -21,7 +21,9 @@ RELEASES = Path(__file__).resolve().parent
 MANIFEST = "manifest.json"
 CHECKSUMS = "SHA256SUMS.txt"
 SBOM = "sbom.json"
-SHA_RE = re.compile(r"^[0-9a-f]{40}|[0-9a-f]{64}$")
+SIGNATURE = "manifest.json.sig"
+TRUSTED_KEYRING = RELEASES / "trusted-release-keys.gpg"
+SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def require(condition: bool, message: str) -> None:
@@ -64,7 +66,7 @@ def load_metadata(releases_dir: Path = RELEASES):
     for template in filenames:
         rendered = template.format(name=meta["name"], tag=meta["tag"], version=meta["version"])
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", rendered), f"Unsafe asset filename: {rendered}")
-        require(rendered not in allowed and rendered not in (MANIFEST, CHECKSUMS, SBOM), f"Duplicate/reserved asset: {rendered}")
+        require(rendered not in allowed and rendered not in (MANIFEST, CHECKSUMS, SBOM, SIGNATURE), f"Duplicate/reserved asset: {rendered}")
         allowed.add(rendered)
     return meta, notes, allowed
 
@@ -177,23 +179,38 @@ def collect(
         "status": "release-candidate-unreleased",
         "assets": assets,
     }
-    (output / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (output / CHECKSUMS).write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
     sbom = build_sbom(meta, assets, commit, ace_revision)
     (output / SBOM).write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+    manifest["sbom_sha256"] = sha256_file(output / SBOM)
+    (output / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return output / MANIFEST
 
 
-def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, actor: str = "", expected_commit: str | None = None) -> dict:
+def verify_signature(candidate_dir: Path) -> None:
+    signature = candidate_dir / SIGNATURE
+    require(TRUSTED_KEYRING.is_file() and not TRUSTED_KEYRING.is_symlink(),
+            "Publication blocked: approved release verification keyring missing")
+    require(signature.is_file() and not signature.is_symlink(),
+            "Publication blocked: detached manifest signature missing")
+    run_command("gpgv", "--keyring", str(TRUSTED_KEYRING.resolve()),
+                str(signature), str(candidate_dir / MANIFEST))
+
+
+def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, actor: str = "", expected_commit: str | None = None, require_all: bool = False) -> dict:
     require(mode in ("validate", "publish"), f"Unsupported mode: {mode}")
     manifest_path = candidate_dir / MANIFEST
     checksums_path = candidate_dir / CHECKSUMS
     sbom_path = candidate_dir / SBOM
-    require(manifest_path.is_file(), f"Missing {MANIFEST}")
-    require(checksums_path.is_file(), f"Missing {CHECKSUMS}")
-    require(sbom_path.is_file(), f"Missing {SBOM}")
+    for path in (manifest_path, checksums_path, sbom_path):
+        require(path.is_file() and not path.is_symlink(), f"Missing or unsafe {path.name}")
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    require(manifest.get("name") == meta["name"], "Manifest product mismatch")
+    require(manifest.get("prerelease") == meta["prerelease"], "Manifest prerelease mismatch")
+    require(manifest.get("status") == "release-candidate-unreleased", "Invalid candidate status")
+    require(bool(SHA_RE.fullmatch(manifest.get("ace_revision", ""))), "Manifest ACE revision invalid")
+    require(manifest.get("sbom_sha256") == sha256_file(sbom_path), "SBOM SHA-256 mismatch")
     require(manifest.get("version") == meta["version"], "Manifest version mismatch")
     require(manifest.get("tag") == meta["tag"], "Manifest tag mismatch")
     require(bool(SHA_RE.fullmatch(manifest.get("commit", ""))), "Manifest commit SHA invalid")
@@ -208,11 +225,14 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
             continue
         digest, _, filename = line.partition("  ")
         require(bool(re.fullmatch(r"[0-9a-f]{64}", digest)) and bool(filename), f"Malformed checksum line: {line!r}")
+        require(filename in allowed and filename not in checksum_map, "Unexpected or duplicate checksum entry")
         checksum_map[filename] = digest
 
+    names = set()
     for item in assets:
         name = item["name"]
-        require(name in allowed, f"Unexpected asset outside allowlist: {name}")
+        require(name in allowed and name not in names, f"Unexpected or duplicate asset: {name}")
+        names.add(name)
         path = candidate_dir / name
         require(path.is_file() and not path.is_symlink(), f"Missing candidate asset: {name}")
         require(path.stat().st_size == item["size"], f"Size mismatch for {name}")
@@ -220,10 +240,16 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
         require(actual == item["sha256"], f"SHA-256 mismatch for {name}")
         require(checksum_map.get(name) == actual, f"SHA256SUMS mismatch for {name}")
 
+    require(set(checksum_map) == names, "Checksum inventory differs from manifest")
     if mode == "publish":
         publishers = meta.get("publishers", [])
         require(bool(publishers), "Publication blocked: publishers list in release.json is empty (v0.1.0 is unreleased)")
         require(actor in publishers, f"Publication blocked: actor {actor!r} is not in authorized publishers")
+        require(expected_commit is not None, "Publication blocked: expected commit required")
+    if require_all or mode == "publish":
+        require(names == allowed, f"Missing required release assets: {sorted(allowed - names)}")
+    if mode == "publish":
+        verify_signature(candidate_dir)
     return manifest
 
 
@@ -246,6 +272,7 @@ def main() -> int:
     p_pre.add_argument("candidate", type=Path)
     p_pre.add_argument("--mode", default=os.environ.get("RELEASE_MODE", "validate"))
     p_pre.add_argument("--commit")
+    p_pre.add_argument("--require-all", action="store_true")
 
     p_pub = sub.add_parser("publish")
     p_pub.add_argument("candidate", type=Path)
@@ -289,6 +316,7 @@ def main() -> int:
         mode=args.mode,
         actor=actor,
         expected_commit=args.commit,
+        require_all=getattr(args, "require_all", False),
     )
     if args.command == "preflight":
         print(f"Preflight OK ({args.mode}) for {meta['tag']} @ {manifest['commit'][:12]}")
@@ -299,7 +327,7 @@ def main() -> int:
     if meta["prerelease"]:
         cmd.append("--prerelease")
     cmd.extend(str(args.candidate.resolve() / item["name"]) for item in manifest["assets"])
-    cmd.extend(str(args.candidate.resolve() / extra) for extra in (MANIFEST, CHECKSUMS, SBOM))
+    cmd.extend(str(args.candidate.resolve() / extra) for extra in (MANIFEST, CHECKSUMS, SBOM, SIGNATURE))
     run_command(*cmd)
     return 0
 

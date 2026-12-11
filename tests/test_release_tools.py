@@ -53,3 +53,50 @@ def test_publish_mode_blocked_when_publishers_empty(tmp_path):
 
     with pytest.raises(ValueError, match="publishers list"):
         rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="Cavanshirpro")
+
+
+def full_candidate(tmp_path):
+    meta, _, allowed = rel.load_metadata()
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    for name in allowed:
+        (incoming / name).write_bytes(name.encode())
+    out = tmp_path / "candidate"
+    rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
+    return meta, allowed, out
+
+
+def test_complete_candidate_and_unsigned_publish_rejection(tmp_path, monkeypatch):
+    meta, allowed, out = full_candidate(tmp_path)
+    rel.preflight(out, meta=meta, allowed=allowed, mode="validate", expected_commit="b"*64, require_all=True)
+    meta["publishers"] = ["reviewer"]
+    monkeypatch.setattr(rel, "TRUSTED_KEYRING", tmp_path / "absent.gpg")
+    with pytest.raises(ValueError, match="expected commit required"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="reviewer")
+    with pytest.raises(ValueError, match="keyring missing"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="publish", actor="reviewer", expected_commit="b"*64)
+
+
+def test_incomplete_candidate_and_duplicate_entries_rejected(tmp_path):
+    meta, allowed, out = full_candidate(tmp_path)
+    path = out / rel.MANIFEST
+    manifest = json.loads(path.read_text())
+    removed = manifest["assets"].pop()
+    path.write_text(json.dumps(manifest))
+    checksums = out / rel.CHECKSUMS
+    checksums.write_text("\n".join(line for line in checksums.read_text().splitlines() if not line.endswith("  "+removed["name"])))
+    with pytest.raises(ValueError, match="Missing required release assets"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate", require_all=True)
+    manifest["assets"].append(manifest["assets"][0])
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="duplicate asset"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate")
+
+
+def test_sbom_tampering_and_wrong_commit_rejected(tmp_path):
+    meta, allowed, out = full_candidate(tmp_path)
+    with pytest.raises(ValueError, match="expected commit"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate", expected_commit="c"*64)
+    (out / rel.SBOM).write_text("{}")
+    with pytest.raises(ValueError, match="SBOM SHA-256 mismatch"):
+        rel.preflight(out, meta=meta, allowed=allowed, mode="validate")

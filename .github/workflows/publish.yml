@@ -59,6 +59,15 @@ jobs:
           unset auth GH_TOKEN
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify candidate workflow provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -69,7 +78,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Preflight candidate checksums and release gate
-        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE"
+        run: python3 releases/release.py preflight candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA" --require-all
 
   publish:
     if: inputs.mode == 'publish'
@@ -105,6 +114,15 @@ jobs:
           unset auth GH_TOKEN
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify candidate workflow provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > run.json
+          python -c 'import json,os; r=json.load(open("run.json")); assert r["status"]=="completed" and r["conclusion"]=="success"; assert r["path"].split("@")[0]==".github/workflows/release.yml"; assert r["event"]=="workflow_dispatch"; assert r["head_sha"]==os.environ["GITHUB_SHA"]; assert r["head_branch"]=="main"; assert r["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]; assert os.environ["GITHUB_REF"]=="refs/heads/main"'
       - uses: actions/download-artifact@v4
         with:
           name: release-candidate
@@ -117,4 +135,4 @@ jobs:
       - name: Publish immutable release candidate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE"
+        run: python3 releases/release.py publish candidate --mode "$RELEASE_MODE" --commit "$GITHUB_SHA"
