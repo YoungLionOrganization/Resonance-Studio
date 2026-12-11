@@ -59,8 +59,14 @@ def full_candidate(tmp_path):
     meta, _, allowed = rel.load_metadata()
     incoming = tmp_path / "incoming"
     incoming.mkdir()
+    from scripts import build_installer as bi
     for name in allowed:
-        (incoming / name).write_bytes(name.encode())
+        asset = incoming / name
+        asset.write_bytes(name.encode())
+        if name.endswith((".run", ".exe", ".dmg")):
+            bi.write_installer_metadata(asset, version=meta["version"], commit="b"*64,
+                ace_revision="f36ff660abc7b03aba2d88524f42638e2826793b", flavor="setup",
+                backend_mode="compiled", compiled_info={"abi": "cp310-abi3"})
     out = tmp_path / "candidate"
     rel.collect(incoming, out, meta=meta, allowed=allowed, commit="b"*64, require_all=True)
     return meta, allowed, out
@@ -100,3 +106,15 @@ def test_sbom_tampering_and_wrong_commit_rejected(tmp_path):
     (out / rel.SBOM).write_text("{}")
     with pytest.raises(ValueError, match="SBOM SHA-256 mismatch"):
         rel.preflight(out, meta=meta, allowed=allowed, mode="validate")
+
+
+def test_collector_rejects_stale_installer_sidecar(tmp_path):
+    meta, allowed, out = full_candidate(tmp_path)
+    incoming = tmp_path / "incoming"
+    sidecar = next(incoming.glob("*.manifest.json"))
+    evidence = json.loads(sidecar.read_text())
+    evidence["commit"] = "c" * 64
+    sidecar.write_text(json.dumps(evidence))
+    with pytest.raises(ValueError, match="Installer manifest commit mismatch"):
+        rel.collect(incoming, tmp_path / "new", meta=meta, allowed=allowed,
+                    commit="b"*64, require_all=True)

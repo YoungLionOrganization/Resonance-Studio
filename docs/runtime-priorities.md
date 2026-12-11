@@ -586,6 +586,18 @@ cross-platform security qualification remains open. See [local API](local-api.md
   180 s (`20.232 s`, `34,560,044` B) CLI runs also passed (`24/24` CUDA blocks, 8 forwards).
 - Windows/macOS `.exe`/`.dmg` runtime + physical GPU qualification and signing/notarization remain release gates.
 
+## Release safety hardening — development
+
+- ACE source migration now records old/new entry inventories and separate
+  backup/install phases, with a process lock and fail-closed journal recovery.
+  Checkpoints remain stationary; legacy ambiguous journals are preserved for
+  manual recovery. Fault-injection tests cover interruption after each rename.
+- Release candidates now require complete, unique inventories, exact workflow
+  and source-commit provenance, per-installer sidecars, ABI and size checks,
+  and an integrity-bound SBOM. Publish requires a detached manifest signature
+  verified against an approved keyring (not yet configured).
+- No release or production update publication; new CI verification pending.
+
 ## Open work (priority order)
 
 - [ ] P0: Local integration API, shared session controller and live CLI

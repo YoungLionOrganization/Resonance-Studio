@@ -132,6 +132,25 @@ def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -
     }
 
 
+def installer_evidence(path, *, meta, commit, ace_revision, digest):
+    sidecar = path.with_name(path.name + ".manifest.json")
+    checksum = path.with_name(path.name + ".sha256")
+    require(sidecar.is_file() and not sidecar.is_symlink(), f"Missing installer manifest: {path.name}")
+    require(checksum.is_file() and not checksum.is_symlink(), f"Missing installer checksum: {path.name}")
+    evidence = json.loads(sidecar.read_text(encoding="utf-8"))
+    expected = {"filename": path.name, "version": meta["version"], "commit": commit,
+                "ace_revision": ace_revision, "flavor": "setup", "backend_mode": "compiled",
+                "sha256": digest, "size_bytes": path.stat().st_size}
+    for key, value in expected.items():
+        require(evidence.get(key) == value, f"Installer manifest {key} mismatch: {path.name}")
+    require(evidence.get("compiled_backend", {}).get("abi") == "cp310-abi3",
+            f"Installer ABI mismatch: {path.name}")
+    require(checksum.read_text(encoding="utf-8").strip() == f"{digest}  {path.name}",
+            f"Installer sidecar checksum mismatch: {path.name}")
+    require(path.stat().st_size <= 200 * 1048576, f"Installer size budget exceeded: {path.name}")
+    return evidence
+
+
 def collect(
     incoming: Path,
     output: Path,
@@ -143,6 +162,8 @@ def collect(
     require_all: bool = False,
 ) -> Path:
     require(incoming.is_dir(), f"Incoming artifact directory not found: {incoming}")
+    require(not output.exists() or (output.is_dir() and not output.is_symlink() and not any(output.iterdir())),
+            "Candidate output must be a new or empty directory")
     output.mkdir(parents=True, exist_ok=True)
     discovered = {}
     for candidate in sorted(incoming.rglob("*")):
@@ -163,9 +184,13 @@ def collect(
         size = src.stat().st_size
         require(size > 0, f"Empty asset: {name}")
         digest = sha256_file(src)
+        item = {"name": name, "size": size, "sha256": digest}
+        if require_all and name.endswith((".run", ".exe", ".dmg")):
+            item["installer"] = installer_evidence(src, meta=meta, commit=commit,
+                                                   ace_revision=ace_revision, digest=digest)
         dest = output / name
         shutil.copy2(src, dest)
-        assets.append({"name": name, "size": size, "sha256": digest})
+        assets.append(item)
         checksum_lines.append(f"{digest}  {name}")
 
     manifest = {
@@ -248,6 +273,17 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
         require(expected_commit is not None, "Publication blocked: expected commit required")
     if require_all or mode == "publish":
         require(names == allowed, f"Missing required release assets: {sorted(allowed - names)}")
+        for item in assets:
+            if item["name"].endswith((".run", ".exe", ".dmg")):
+                evidence = item.get("installer", {})
+                require(all(evidence.get(k) == v for k, v in {
+                    "filename": item["name"], "size_bytes": item["size"], "sha256": item["sha256"],
+                    "commit": manifest["commit"], "ace_revision": manifest["ace_revision"],
+                    "version": meta["version"], "flavor": "setup", "backend_mode": "compiled"
+                }.items()), f"Missing or inconsistent installer evidence: {item['name']}")
+                require(evidence.get("compiled_backend", {}).get("abi") == "cp310-abi3",
+                        f"Installer ABI mismatch: {item['name']}")
+                require(item["size"] <= 200 * 1048576, f"Installer size budget exceeded: {item['name']}")
     if mode == "publish":
         verify_signature(candidate_dir)
     return manifest

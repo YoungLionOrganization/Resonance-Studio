@@ -202,6 +202,11 @@ def main():
         flavor = "offline" if args.offline else "setup"
         out = build / "installers" / (flavor + "-source" if args.source_backend else flavor)
         out.mkdir(parents=True, exist_ok=True)
+        # Never re-label an installer left behind by an earlier build.
+        for old in out.iterdir():
+            if old.is_file() and (old.suffix.lower() in (".run", ".exe", ".dmg")
+                                  or old.name.endswith((".sha256", ".manifest.json"))):
+                old.unlink()
         run("cpack", "--config", build / "CPackConfig.cmake", "-C", "Release", "-G", "IFW", "-B", out)
         packages = [p for p in out.iterdir() if p.is_file() and p.suffix.lower() in (".run",".exe",".dmg")]
         if not packages:

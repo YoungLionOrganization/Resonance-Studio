@@ -48,9 +48,10 @@ inherited top-level packages are constrained at their observed versions;
 missing dependencies use tested top-level pins. Conflicts or unavailable
 wheels fail rather than silently downgrading the selected system interpreter.
 Transitive resolution is not yet a complete hash-locked flexible-version
-runtime. No Python is installed automatically when absent: obtain Python
-from the OS or python.org and select it. The no-Python native provisioning
-flow and driver/version-aware recommendation remain open.
+runtime. If Python is absent and uv is already installed, the native UI can request
+user-approved provisioning of Python 3.12 via uv. Otherwise obtain Python
+from the OS or python.org and select it. Provisioning without either Python
+or uv and driver/version-aware recommendations remain open.
 
 ## Optional offline installer: prepare Python
 

@@ -123,7 +123,7 @@ jobs:
         run: |
           python3 releases/release.py collect incoming candidate \
             --commit "$GITHUB_SHA" --ace-revision "$ACE_REVISION" --require-all
-          python3 releases/release.py preflight candidate --mode validate --commit "$GITHUB_SHA"
+          python3 releases/release.py preflight candidate --mode validate --commit "$GITHUB_SHA" --require-all
       - uses: actions/upload-artifact@v4
         with:
           name: release-candidate
