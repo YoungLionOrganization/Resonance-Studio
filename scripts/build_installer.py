@@ -201,7 +201,7 @@ def main():
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)
         flavor = "offline" if args.offline else "setup"
         out = build / "installers" / (flavor + "-source" if args.source_backend else flavor)
-        out.mkdir(exist_ok=True)
+        out.mkdir(parents=True, exist_ok=True)
         run("cpack", "--config", build / "CPackConfig.cmake", "-C", "Release", "-G", "IFW", "-B", out)
         packages = [p for p in out.iterdir() if p.is_file() and p.suffix.lower() in (".run",".exe",".dmg")]
         if not packages:
