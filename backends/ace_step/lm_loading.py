@@ -56,3 +56,102 @@ def low_memory_lm(handler, checkpoint, dtype, emit, *, module=None, device=None)
             raise RuntimeError("Low-memory LM: expected loader was not invoked")
     finally:
         module.AutoModelForCausalLM = original
+
+
+def offloaded_cache_supported():
+    """Capability check; not a claim of physical CUDA qualification."""
+    try:
+        from transformers import DynamicCache
+        return {'config','offloading','offload_only_non_sliding'} <= set(inspect.signature(DynamicCache).parameters)
+    except (ImportError,TypeError,ValueError):
+        return False
+
+
+@contextmanager
+def offloaded_lm_cache(model, geometry, emit, *, factory=None):
+    """Scoped lossless cache adapter for both ACE custom loops and HF generate.
+
+    Never retain the LM or cache across the sequential DiT phase.
+    Reject unknown cache/sequence contracts rather than truncating tokens,
+    reducing precision or silently reverting to resident KV.
+    """
+    from functools import wraps
+    if factory is None:
+        from transformers import DynamicCache
+        factory = DynamicCache
+    if __package__:
+        from .hardware import lm_cache_geometry
+    else:
+        from hardware import lm_cache_geometry
+    if lm_cache_geometry(model.config.to_dict()) != geometry:
+        raise RuntimeError("LM cache geometry differs from admitted checkpoint")
+    original_forward, original_generate = model.forward, model.generate
+    current = None
+    forwards = 0
+
+    def new_cache():
+        nonlocal current
+        current = factory(config=model.config,offloading=True,offload_only_non_sliding=False)
+        if not getattr(current,'offloading',False) or not callable(getattr(current,'get_seq_length',None)):
+            raise RuntimeError("Transformers offloaded cache contract unavailable")
+        return current
+
+    def check_ids(ids, previous=0, additional=0):
+        shape = getattr(ids,'shape',())
+        if len(shape)!=2 or not 0 < int(shape[0]) <= geometry['batch']:
+            raise RuntimeError("Offloaded LM cache requires serial generation with at most two CFG sequences")
+        if int(shape[1])+int(previous)+int(additional)>geometry['tokens']:
+            raise RuntimeError("Offloaded LM cache token budget exceeded; no tokens were truncated")
+
+    @wraps(original_forward)
+    def forward(*args,**kwargs):
+        nonlocal forwards
+        if kwargs.get('use_cache',True) is not True:
+            raise RuntimeError("Offloaded LM cache requires use_cache")
+        cache = kwargs.get('past_key_values')
+        if cache is None:
+            cache = new_cache()
+        elif cache is not current:
+            raise RuntimeError("Unexpected resident LM cache")
+        ids = kwargs.get('input_ids',args[0] if args else None)
+        check_ids(ids,cache.get_seq_length())
+        kwargs.update(past_key_values=cache,use_cache=True)
+        result = original_forward(*args,**kwargs)
+        if getattr(result,'past_key_values',None) is not cache:
+            raise RuntimeError("LM forward did not retain the offloaded cache")
+        forwards += 1
+        return result
+
+    @wraps(original_generate)
+    def generate(*args,**kwargs):
+        if kwargs.get('past_key_values') is not None or kwargs.get('cache_implementation') not in (None,'offloaded'):
+            raise RuntimeError("Conflicting LM cache options")
+        cfg = kwargs.get('generation_config') or model.generation_config
+        for name in ('num_beams','num_return_sequences'):
+            if kwargs.get(name,getattr(cfg,name,1)) != 1:
+                raise RuntimeError("Unsupported offloaded LM generation expansion")
+        ids = kwargs.get('input_ids',kwargs.get('inputs',args[0] if args else None))
+        additional = kwargs.get('max_new_tokens',getattr(cfg,'max_new_tokens',None))
+        if type(additional) is not int or additional < 0:
+            raise RuntimeError("Offloaded LM generation requires a bounded max_new_tokens")
+        check_ids(ids,additional=additional)
+        kwargs.pop('cache_implementation',None)
+        kwargs.update(past_key_values=new_cache(),use_cache=True)
+        return original_generate(*args,**kwargs)
+
+    saved = {name:model.__dict__.get(name) for name in ('forward','generate')}
+    present = {name:name in model.__dict__ for name in saved}
+    model.forward, model.generate = forward, generate
+    try:
+        yield
+        if not forwards:
+            raise RuntimeError("Offloaded LM cache was not exercised")
+        emit('lm_cache',mode='offloaded_bf16',forwards=forwards,
+             max_tokens=geometry['tokens'],max_batch=geometry['batch'])
+    finally:
+        for name in saved:
+            if present[name]:
+                setattr(model,name,saved[name])
+            else:
+                delattr(model,name)
+        current = None

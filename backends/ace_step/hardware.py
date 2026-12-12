@@ -2,6 +2,7 @@
 from pathlib import Path
 from contextlib import contextmanager
 import os
+import json
 
 if __package__:
     from .system_probe import GIB, system_memory
@@ -45,10 +46,71 @@ def workload(settings, raw, lm_required, need_dit=True):
                 task=raw.get('task_type', 'text2music'), need_dit=need_dit)
 
 
-def lm_cuda_budget(work):
-    """BF16 checkpoint bytes plus conservative activation/KV/allocator headroom."""
+def lm_cache_geometry(config):
+    """Bound ordinary full-attention Qwen BF16 caches; reject unknown layouts."""
+    if config.get('model_type') not in ('qwen2','qwen3') or config.get('use_sliding_window'):
+        return None
+    if any(t != 'full_attention' for t in (config.get('layer_types') or [])):
+        return None
+    layers, heads, kv_heads = (config.get(k) for k in
+                              ('num_hidden_layers','num_attention_heads','num_key_value_heads'))
+    hidden = config.get('hidden_size')
+    if not all(type(n) is int and 0 < n <= 256 for n in (layers,heads,kv_heads)):
+        return None
+    if type(hidden) is not int or not 0 < hidden <= 32768 or hidden % heads or heads % kv_heads:
+        return None
+    dim = config.get('head_dim',hidden//heads)
+    context = config.get('max_position_embeddings')
+    if type(dim) is not int or not 0 < dim <= 512 or type(context) is not int or context < 4096:
+        return None
+    # Two sequences cover ACE's serial CFG path. Never shorten the request.
+    tokens, batch = 4096, 2
+    layer = 2 * kv_heads * dim * 2 * tokens * batch / GIB
+    return dict(layers=layers,kv_heads=kv_heads,head_dim=dim,tokens=tokens,batch=batch,
+                host_gib=2*layers*layer+2.0,
+                gpu_gib=1.5+min(4,layers)*layer)
+
+
+def checkpoint_cache_geometry(settings):
+    try:
+        name = settings['lm']
+        if not name or Path(name).name != name or name in ('.','..'):
+            return None
+        path = Path(settings['repo']).expanduser()/'checkpoints'/name/'config.json'
+        if path.stat().st_size > 1024*1024:
+            return None
+        config = json.loads(path.read_text(encoding='utf-8'))
+        return lm_cache_geometry(config) if isinstance(config,dict) else None
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+
+
+def lm_cuda_budget(work, profile=None):
+    """BF16 weights plus activation/KV/allocator headroom."""
+    if profile and profile.get('lm_cache_offload'):
+        return work['lm_gib'] + work['lm_cache_geometry']['gpu_gib']
     duration = work.get('duration') or 180
     return work['lm_gib'] + 1.5 + min(max(duration, 0), 600)/300
+
+
+def select_lm_cache(profile, work, memory):
+    """Use supported lossless cache offload only as a cold sequential fallback."""
+    p = dict(profile, lm_cache_offload=False)
+    geometry = work.get('lm_cache_geometry')
+    if (not geometry or not p.get('desktop_policy') or p.get('policy_error')
+            or not p.get('gpu_stage_lm_over_budget') or not p.get('sequential')
+            or p.get('effective_lifecycle') != 'unloading_lazy' or p.get('lm_cpu')
+            or not p.get('low_memory_lm') or p.get('desktop_strategy') not in ('stream','staged','sequential')):
+        return p
+    p['lm_cache_offload'] = True
+    needed = lm_cuda_budget(work,p)
+    available = memory.get('ram_free')
+    if (needed < lm_cuda_budget(work) and p['desktop_usable_vram_gib'] >= needed
+            and available is not None and available >= desktop_admission(work,p)):
+        p['gpu_stage_lm_over_budget'] = False
+    else:
+        p['lm_cache_offload'] = False
+    return p
 
 
 def dit_cuda_budget(work):
@@ -217,7 +279,7 @@ def placement_candidates(profile, work, memory, free, total, stage='initial'):
     strategies = ('resident','staged','stream','hybrid') if profile['device'].startswith('cuda') else ('auto',)
     for strategy in strategies:
         candidate = adapt_profile(dict(profile, placement_policy=strategy), work, memory, free, total, stage)
-        candidate = select_lm_loader(candidate, work)
+        candidate = select_lm_cache(select_lm_loader(candidate, work),work,memory)
         required = desktop_admission(work, candidate)
         reasons = []
         if candidate.get('policy_error'):
@@ -233,7 +295,8 @@ def placement_candidates(profile, work, memory, free, total, stage='initial'):
         rows.append(dict(strategy=candidate['desktop_strategy'], feasible=not reasons,
                          reasons=reasons, ram_required_gib=round(required,3),
                          ram_shortfall_gib=None if available is None else round(max(0,required-available),3),
-                         lm_vram_required_gib=round(lm_cuda_budget(work),3) if work['lm_gib'] and not candidate['lm_cpu'] else 0,
+                         lm_vram_required_gib=round(lm_cuda_budget(work,candidate),3) if work['lm_gib'] and not candidate['lm_cpu'] else 0,
+                         lm_cache_offload=bool(candidate.get('lm_cache_offload')),
                          usable_vram_gib=round(candidate['desktop_usable_vram_gib'],3),
                          loader=candidate['effective_lm_loader'], lifecycle=candidate.get('effective_lifecycle')))
     return rows
@@ -273,7 +336,8 @@ def desktop_admission(work, profile, cache_hit=False):
         return warm_ram_required(work) + reserve
     lifecycle=profile.get('effective_lifecycle','offloading')
     if lifecycle=='unloading_lazy':
-        return max(isolated_dit_ram_required(work), lm_load_ram_required(work,profile) if work['lm_gib'] else 0)+reserve
+        cache_ram = work['lm_cache_geometry']['host_gib'] if profile.get('lm_cache_offload') else 0
+        return max(isolated_dit_ram_required(work), lm_load_ram_required(work,profile) if work['lm_gib'] else 0,cache_ram)+reserve
     if lifecycle in ('lazy','unloading'):
         return ram_required(work,profile)+reserve
     if profile['desktop_strategy'] == 'cpu':
@@ -448,7 +512,7 @@ def attempt_profile(settings, work, memory, free, total, stage='initial'):
         base.update(offload=True, offload_dit=True, serial=True, backend='pt')
     if stage in ('stream_single', 'stream_cpu_lm'):
         base['stream_max_blocks'] = 1
-    return select_lm_loader(adapt_profile(base, work, memory, free, total, stage), work)
+    return select_lm_cache(select_lm_loader(adapt_profile(base, work, memory, free, total, stage), work),work,memory)
 
 
 def cold_profile(settings, work, memory, free, total, stage='initial'):

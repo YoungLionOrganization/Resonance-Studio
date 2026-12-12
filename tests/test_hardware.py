@@ -332,3 +332,31 @@ def test_legacy_automatic_modes_never_quantize_implicitly():
     unquantized = memory_profile(dict(device='cuda', memory_mode='auto', quantization='auto',
                                       backend='pt'), 7.0, 8.0, duration=30)
     assert unquantized['offload_dit']
+
+
+def test_long_sft_lm_cache_offload_fits_logged_resources(tmp_path):
+    from backends.ace_step.hardware import cold_profile, desktop_admission, lm_cuda_budget, lm_cache_geometry
+    s=dict(repo=str(tmp_path),config='acestep-v15-sft',lm='acestep-5Hz-lm-1.7B')
+    folder=tmp_path/'checkpoints'/s['lm']
+    folder.mkdir(parents=True)
+    (folder/'model.safetensors').touch()
+    geometry=lm_cache_geometry(dict(model_type='qwen3',num_hidden_layers=28,
+        num_attention_heads=16,num_key_value_heads=8,hidden_size=2048,head_dim=128,
+        max_position_embeddings=40960))
+    w=dict(workload(s,dict(audio_duration=260),True),dit_gib=4.46,lm_gib=3.45,
+           aux_gib=1.42,lifecycle_eligible=True,lm_cache_geometry=geometry)
+    p=profile(**s,memory_mode='adaptive',lifecycle_policy='auto',lm_loader_policy='auto')
+    memory={'ram_total':14.53,'ram_free':9.376}
+    chosen,rows=cold_profile(p,w,memory,6.188,7.5775)
+    assert chosen['lm_cache_offload'] and chosen['sequential'] and not chosen['lm_cpu']
+    assert not chosen['gpu_stage_lm_over_budget'] and chosen['quantization'] is None
+    assert chosen['desktop_vram_reserve_gib'] == 7.5775*.08
+    assert lm_cuda_budget(w,chosen)<chosen['desktop_usable_vram_gib']<lm_cuda_budget(w)
+    assert desktop_admission(w,chosen)<=memory['ram_free']
+    assert any(r['feasible'] and r['lm_cache_offload'] for r in rows)
+    unsupported,_=cold_profile(p,dict(w,lm_cache_geometry=None),memory,6.188,7.5775)
+    assert unsupported['gpu_stage_lm_over_budget']
+    insufficient,_=cold_profile(p,w,memory,4,7.5775)
+    assert insufficient['gpu_stage_lm_over_budget']
+    ample,_=cold_profile(p,w,memory,7,7.5775)
+    assert not ample['lm_cache_offload']
