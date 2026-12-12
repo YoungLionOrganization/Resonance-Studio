@@ -164,6 +164,7 @@
   "GPU preferred": "GPU preferred",
   "Safe": "Safe",
   "Backend or Python environment not found.": "Backend or Python environment not found.",
+  "Invalid or incomplete worker response.": "Invalid or incomplete worker response.",
   "Worker exited unexpectedly.": "Worker exited unexpectedly.",
   "Audio file not found.": "Audio file not found.",
   "Could not save file.": "Could not save file.",

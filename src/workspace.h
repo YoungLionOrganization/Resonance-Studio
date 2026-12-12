@@ -38,6 +38,7 @@ public:
     bool smokeTest();
     void offerRuntimeSetup();
 #ifdef RESONANCE_CLI_SMOKE
+    bool workerSmokeTest(const QString &python);
     static bool prepareCliSmoke(const QString &directory);
     bool cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults);
     static bool cliSmokeNoSession(const QString &cli,const QString &directory);
@@ -81,6 +82,8 @@ private:
     void setQueuePaused(bool value);
     void startNext();
     void readWorker();
+    void readWorkerDiagnostics();
+    void rejectWorkerResponse();
     void workerEvent(const QJsonObject &event);
     void finishJob(const QString &state, const QString &message = {});
     void cancelJob();
@@ -153,6 +156,8 @@ private:
     QJsonArray activeTelemetry;
     void saveJobDiagnostics(const QString &state);
     QByteArray workerBuffer;
+    qsizetype workerDiagnosticBytes = 0, telemetryBytes = 0;
+    bool telemetryLimited = false;
     QString workerRepo, workerPython;
     bool workerReady = false, workerStopping = false, paused = false, closing = false;
     quint64 workerEpoch = 0;
