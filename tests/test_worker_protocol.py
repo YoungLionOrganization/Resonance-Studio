@@ -259,3 +259,21 @@ def test_worker_handles_unicode_and_spaces_in_paths(tmp_path):
     assert not errors, errors
     result = next(e["data"] for e in events if e["event"] == "result")
     assert Path(result[0]["path"]).is_file()
+
+
+def test_worker_rejects_invalid_frames_and_recovers():
+    limit = 1024 * 1024
+    command = b'{"op":"unload"}'
+    exact = command.ljust(limit - 1) + b'\n'
+    # A suffix of an oversized frame must never become a separate command.
+    frames = (b'\xff\n' + b' ' * (limit + 1) + b'{"op":"shutdown"}\n'
+              + exact + command)
+    run = subprocess.run([sys.executable, "-u", str(WORKER)], input=frames,
+                         capture_output=True, timeout=40)
+    assert run.returncode == 0, run.stderr[-1000:]
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    assert [event['event'] for event in events if event['event'] != 'status'] == [
+        'ready', 'error', 'error', 'result', 'error']
+    assert 'UTF-8' in events[1]['message']
+    assert 'exceeds' in events[2]['message']
+    assert 'newline' in events[-1]['message']
