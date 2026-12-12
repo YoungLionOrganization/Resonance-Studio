@@ -675,3 +675,24 @@ exact-limit unload and rejected a final command missing LF as expected.
 In-memory tests confirmed oversized event rejection and bounded error
 messages. Native Qt stream handling and real inference remain unverified
 by these tests.
+
+## Native worker streams
+
+Requirement 1.5.2, `src/workspace_queue.cpp` at
+`77a44ca931ecf2840b7430fba7b28bdc424fd4feb4f1b3d5599d21abd945adcf`.
+Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
+With `BUILD_TESTING=ON`, `cmake --build "$B" -j4` and
+`ctest --test-dir "$B" --output-on-failure` passed all eight tests.
+`ctest --test-dir "$B" -R worker_streams --repeat until-fail:5 --output-on-failure`
+passed five consecutive runs.
+
+`tests/worker_smoke.cpp` drives `tests/worker_fixture/local_worker.py`
+through the queue's QProcess. Before the fix, malformed JSON followed
+by a result completed the job. The queue now rejects that stream,
+invalid UTF-8, invalid event fields, incomplete EOF, an oversized line
+and an unterminated frame at the limit. A fresh process accepted an
+exact 8 MiB line and completed with a synthetic WAV. The log retained
+64 KiB from a 256 KiB stderr burst and the report flagged omitted
+telemetry at the byte limit. These are application-level limits, not
+measurements of Qt internal buffering or process RSS. No ACE inference,
+Windows or macOS run was performed for this increment.
