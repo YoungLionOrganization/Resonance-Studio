@@ -1,55 +1,973 @@
-# Resonance-Studio · architecture
+# YoungLion Resonance Studio — Architecture and engineering requirements
 
-Inspected [d5aed8ebcc](https://github.com/YoungLionOrganization/Resonance-Studio/commit/d5aed8ebcc0c4775bfcca430a5e9bf661f2e93c2c6349fbcd9298d9e8542d7e3) on main. Read [agent rules](AGENTS.md) before editing. Use the IDs in the [roadmap](ROADMAP.md#verification-plan) to select the relevant section.
+Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa182` (main, 2026-12-13). Development CI [#264](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49031753365) succeeded at this baseline; [Prepare Release Candidate #8](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808) failed at an older SHA. Neither certifies physical inference or public release. v0.1.0 remains unreleased and feature freeze remains active.
 
-## System boundary
+## Shared preamble
 
-The Qt Widgets application starts an isolated inference process over UTF-8 JSON Lines. ACE-specific work stays behind the backend adapter. Installation and model availability constrain which requests can run.
+This is the living engineering contract. Existing source, historical evidence, current qualification gaps and future proposals must not be conflated. Read this preamble and only the relevant numbered section, ancestors and dependencies referenced by [ROADMAP.md](ROADMAP.md). [AGENTS.md](AGENTS.md) governs work; [runtime ledger](docs/runtime-priorities.md) and [release readiness](docs/release-readiness.md) retain authoritative measurements and gates.
 
-**Local references** — [docs/runtime-priorities.md](docs/runtime-priorities.md), [docs/architecture.md](docs/architecture.md).
+### System boundary
 
-**Verification entry point** — Use the runtime ledger, backend tests and scripts/verify_installer.py. Keep mocked IPC, physical inference and installer evidence separate.
+- Native C++23 Qt 6 Widgets desktop, separate QSS and EN/TR/AZ catalogs. Qt 6.4 source floor, Qt 6.7 installer floor. No browser frontend, HTTP, REST, Gradio or mandatory cloud.
+- One authoritative job queue and QProcess worker; private UTF-8 JSON Lines boundary. ACE-specific tensor operations stay in the Python adapter; model weights, external Python and audio are independently owned.
+- Optional local automation (QLocalServer/QLocalSocket, Unix socket/named pipe), native CLI and stdio MCP bridge, separate from private worker IPC. Explicit headless shares the same queue.
+- Hardware-aware placement and lifetime policy are independent: placement resident/staged/stream/hybrid/sequential/cpu; lifecycle offloading/unloading/lazy/unloading_lazy. Auto selection must preserve numerical intent and desktop reserves.
+- Local-first, ad-free, portable, lightweight setup (< 200 MiB build guard, remeasure current payload), optional offline runtime, user-controlled download and no destructive uninstall.
 
-Each section identifies the implementation or distribution surface and the behavior to preserve. The two checks are acceptance criteria. They do not certify the baseline.
+```mermaid
+flowchart TD
+  GUI[Qt Widgets workspace] --> Q[Authoritative queue / session]
+  CLI[Native CLI] --> LOCAL[Opt-in local IPC]
+  MCP[MCP stdio bridge] --> CLI
+  LOCAL --> Q
+  Q --> WORKER[QProcess / private JSON Lines]
+  WORKER --> ACE[ACE adapter]
+  ACE --> PLAN[Admission / placement / lifecycle]
+  PLAN --> LM[LM / text encoder]
+  PLAN --> CODEC[Quantizer / detokenizer]
+  PLAN --> DIT[DiT / checkpoint backing]
+  PLAN --> VAE[VAE / output]
+  VAE --> LIB[Local audio library]
+  Q --> LIB
+  SETUP[Runtime / model manager] --> ACE
+  SETUP --> CHECKPOINT[Verified local checkpoints]
+  CHECKPOINT --> PLAN
+```
 
-## 1. Process boundary
+### Delivery policy and evidence
 
-[src/workspace_runtime.cpp](src/workspace_runtime.cpp) · [backends/ace_step](backends/ace_step)
+- P0 = safety, compatibility and exact v0.1.0 qualification. P1 = quality/efficiency, prioritize only gate-critical items during freeze. P2 = post-release design, no implementation without appropriate approval.
+- Order: 1–4 and 9 (contracts, admission and ownership), 5–8/10 (inference and model validation), 12/14/15/20 (shared queue and security), 16–19/3 (qualification and release), 11/13 (quality), 21 (future). 22 applies throughout.
+- Model choice, precision, seed, duration, CFG, layers and token count are not silently altered. Native codec and zero layer cache remain defaults until evidence and approval change them.
+- Historical local ACE `f36ff660abc7b03aba2d88524f42638e2826793b` and hosted public ACE v0.1.8 `dce621408bee8c31b4fcf4811682eb9359e1bc94` differ. The latter needs real inference qualification. ABI3 import compatibility is not upstream runtime compatibility.
+- No automatic release, tags, package uploads, signing authorization or production update activation. Maintainer approval is required independently of tests.
+- No GitHub open issues were returned by both open-issue search and listing on 2026-12-13. Requirements are derived from current source, specialized docs, historical evidence and owner plans. Do not invent issue IDs.
 
-Stable message keys connect desktop and worker. Display translation must leave model IDs, paths and project text unchanged.
+Primary references: [runtime](docs/runtime.md), [component architecture](docs/architecture.md), [GPU validation](docs/gpu-validation.md), [local API](docs/local-api.md), [installer](docs/installer.md), [distribution](docs/distribution.md), [release notes](RELEASES.md), [license](LICENSE).
 
-### 1.1 Baseline
 
-Compare one local job from the desktop and standalone worker using the same checkpoint.
+## 1.0 Process boundary and backend independence
 
-### 1.2 Boundary case
+**Priority:** P0. **Ownership / inspection:** src/workspace_runtime.cpp; src/workspace_queue.cpp; src/runtime_paths.cpp; backends/ace_step/wire.py; backends/ace_step/local_worker.py; tests/test_wire.py; tests/test_worker_protocol.py.
 
-Interrupt a worker and verify a visible failure without silent parameter substitution.
+Native C++23 Qt Widgets owns presentation and job coordination; Python owns tensor execution. Private UTF-8 JSON Lines over QProcess, one command in flight, no HTTP/REST/Gradio or cloud requirement.
 
-## 2. Memory admission
+### 1.1 Compare desktop and standalone worker
 
-[docs/runtime-priorities.md](docs/runtime-priorities.md) · [scripts/verify_device.py](scripts/verify_device.py)
+**Contract / acceptance:** Pin identical ACE/checkpoint, seed, task and effective settings; compare request, result and output metadata without assuming timings match.
 
-The 260 s SFT + 1.7B LM request previously failed preflight. The scoped KV fallback still needs physical qualification.
+### 1.2 Interrupt a worker without silent substitution
 
-### 2.1 Baseline
+**Contract / acceptance:** Cancel, crash and EOF during loading/generation; visible error, no stale result, next job runs in a clean owned process.
 
-Record a native-cache reference run with model revision, RSS, VRAM and audio results.
+### 1.3 Document native build and private transport
 
-### 2.2 Boundary case
+**Contract / acceptance:** CMakeLists.txt declares C++23 and Qt 6.4 source floor; docs/architecture.md documents QProcess and JSON Lines.
 
-Qualify the 260 s fallback on supported hardware with parity and transfer metrics, retaining rejection for unsupported geometry.
+**Baseline evidence only:** CMakeLists.txt; docs/architecture.md. No fresh execution is asserted.
 
-## 3. Managed installation
+### 1.4 Negotiate worker protocol version
 
-[scripts/verify_installer.py](scripts/verify_installer.py) · [scripts/prepare_python.py](scripts/prepare_python.py)
+**Contract / acceptance:** Require ready/handshake before requests, reject incompatible versions and malformed capability data, with actionable recovery.
 
-A clean installation needs compatible Python, dependencies and verified checkpoints independently of a developer environment.
+### 1.5 Bound frames, streams and errors
 
-### 3.1 Baseline
+**Contract / acceptance:** Limit request/event sizes, validate UTF-8/JSON shape, stdout protocol only and stderr diagnostics; test truncated, malformed and oversized lines.
 
-Measure native installer size and test setup on a clean host without Python.
+### 1.6 Separate request identity and worker generation
 
-### 3.2 Boundary case
+**Contract / acceptance:** Associate every event with current job and owned process; handle late events, restart, shutdown and reentrant callbacks without updating replacement state.
 
-Test removal, reinstall, upgrade and purge without losing unrelated user files.
+### 1.7 Maintain relocatable and Unicode paths
+
+**Contract / acceptance:** Resolve developer, staged and macOS bundle paths; explicit interpreter/environment override wins; test spaces, non-ASCII and missing paths on three OSes.
+
+### 1.8 Refine backend-independent controller
+
+**Contract / acceptance:** Extract only needed queue/validation/process abstractions from Workspace; maintain standalone worker and GUI/headless behavior, avoid speculative second backend.
+
+## 2.0 Memory admission and scheduling
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/hardware.py; backends/ace_step/system_probe.py; src/hardware_monitor.cpp; tests/test_hardware.py; tests/test_system_probe.py; scripts/verify_device.py.
+
+Admission is a safety contract: live host available RAM, usable VRAM, actual model geometry and bounded reserves; estimates are not reservations. Never reduce desktop headroom or quality to force execution.
+
+### 2.1 Record native-cache reference run
+
+**Contract / acceptance:** Use same SFT + 1.7B LM workload, model/ACE revision, seed, RSS, swap, VRAM, time and audio metrics; retain normal native-cache reference.
+
+### 2.2 Qualify 260-second SFT KV fallback
+
+**Contract / acceptance:** Compare scoped BF16 CUDA KV offload against native cache at identical settings; collect token/CFG geometry, transfer, parity and memory; reject unsupported geometry and persistent shortages.
+
+### 2.3 Separate placement from lifetime policy
+
+**Contract / acceptance:** Document resident/staged/stream/hybrid/sequential/cpu placement vs component lifecycle and legacy modes; avoid presenting overlapping profiles as equivalent.
+
+### 2.4 Unify diagnosis, cold execution and retry
+
+**Contract / acceptance:** Use same candidate/admission functions with fresh memory samples; diagnose is advisory, retries recheck reserves; test changed host availability with same placement.
+
+### 2.5 Compute per-stage resource budgets
+
+**Contract / acceptance:** Account for weights, activations, KV, allocator, codec, VAE and CPU/GPU headroom, bounded duration/batch/token geometry and unknown measurements.
+
+### 2.6 Preserve host/desktop reserves
+
+**Contract / acceptance:** Test threshold boundaries, partial samples, pressure, pinned allocations and OOM; marginal VRAM resample remains bounded to current policy, never bypassing limits.
+
+### 2.7 Make automatic strategy explainable
+
+**Contract / acceptance:** Return selected/rejected candidates, measured vs estimated bytes, constraints, effective lifecycle and user-facing reason; stable machine keys.
+
+### 2.8 Evaluate measured adaptive planner
+
+**Contract / acceptance:** Use bounded per-device/model/revision/stage observations, conservative cold defaults and outlier rejection; validate estimates before replacing heuristics.
+
+### 2.9 Qualify CPU execution and thread budgets
+
+**Contract / acceptance:** Respect affinity, scoped intra-op cap and restoration; measure real CPU inference, responsiveness and memory; no blanket speed claim.
+
+### 2.10 Consolidate legacy modes only after approval
+
+**Contract / acceptance:** Inventory six user modes and migrations, preserve explicit settings and fallback semantics; no forced UI/default change during feature freeze.
+
+## 3.0 Managed installation and runtime setup
+
+**Priority:** P0. **Ownership / inspection:** scripts/build_installer.py; scripts/verify_installer.py; scripts/prepare_python.py; scripts/prepare_bootstrap.py; scripts/check_runtime.py; backends/ace_step/runtime_setup.py; cmake/Installer.cmake; tests/test_runtime_setup.py.
+
+Thin native setup by default, optional offline runtime. External Python and checkpoints are user-owned; installation, repair and purge cannot destroy them.
+
+### 3.1 Measure installer and clean no-Python setup
+
+**Contract / acceptance:** Measure exact setup with verified uv included against 200 MiB guard; install on clean native host, bootstrap approved CPython, venv, dependencies, worker handshake and inference separately.
+
+### 3.2 Verify removal, reinstall, upgrade and purge
+
+**Contract / acceptance:** Test actual A-to-B revision upgrade, component removal/reinstall, interrupted upgrade and purge; preserve audio, checkpoints, external Python and config.
+
+### 3.3 Document thin versus offline packaging
+
+**Contract / acceptance:** docs/distribution.md and CMakeLists.txt distinguish setup and optional offline payloads.
+
+**Baseline evidence only:** docs/distribution.md; CMakeLists.txt. No fresh execution is asserted.
+
+### 3.4 Discover and reuse compatible interpreters
+
+**Contract / acceptance:** Probe explicit interpreter, venv/Conda, PATH, uv and platform locations; validate executable/prefix/architecture/imports without modifying selected environment.
+
+### 3.5 Verify ACE Python range separately from ABI3
+
+**Contract / acceptance:** Check selected upstream requires-python (hosted pin >=3.11,<3.13); ABI3 imports across 3.10–3.14 do not imply inference compatibility.
+
+### 3.6 Create isolated dependency overlays
+
+**Contract / acceptance:** Reference only explicitly selected external package roots; constrain inherited versions, use private pip, fail conflicts without downgrading system packages.
+
+### 3.7 Qualify CPU/CUDA recommendations
+
+**Contract / acceptance:** Use actual driver and Python compatibility, wheel availability and import/CUDA probe; keep user confirmation and no silent precision/device change.
+
+### 3.8 Maintain pinned bootstrap and wheel locks
+
+**Contract / acceptance:** Verify official uv hash, review security advisories and CPython catalog; Linux CPU/cu128 locks, add reviewed Windows/macOS locks and portable wheelhouses.
+
+### 3.9 Handle offline and unavailable dependencies
+
+**Contract / acceptance:** No hidden downloads; expose missing inputs, approved repair options and portable prefix preflight; reject copying nonrelocatable venv.
+
+### 3.10 Own setup process trees
+
+**Contract / acceptance:** Windows suspended child + kill-on-close Job Object, Unix process group where appropriate; cancellation stops owned descendants only; test actual grandchild and Unicode quoting.
+
+### 3.11 Qualify native installer deployment
+
+**Contract / acceptance:** Validate Qt platform/media plugins, Wayland/offscreen conditionals, DLL/RPATH/frameworks, spaces and Unicode, executable identity and signed artifacts separately.
+
+## 4.0 Component lifecycle and resource ownership
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/component_lifecycle.py; backends/ace_step/local_worker.py; tests/test_component_lifecycle.py; tests/test_sequential.py.
+
+Four explicit lifecycle strategies remain distinct from placement. A component has an owner, state, identity and release boundary; a weak reference alone cannot prove all aliased storage freed.
+
+### 4.1 Document four lifecycle strategies
+
+**Contract / acceptance:** Offloading = move retained weights to permitted tier; unloading = release and reload from source; lazy = materialize on demand; unloading_lazy = both. Exact implementation constraints remain in adapter.
+
+**Baseline evidence only:** README.md; docs/runtime-priorities.md. No fresh execution is asserted.
+
+### 4.2 Validate Offloading
+
+**Contract / acceptance:** Track CPU/GPU tensor ownership, transfers, retention and activation headroom; preserve weights and output parity on every transition.
+
+### 4.3 Validate Unloading
+
+**Contract / acceptance:** Remove hooks/references and release component at stage boundary; prove no stale use, report retained aliases/cache and reload exact checkpoint.
+
+### 4.4 Validate Lazy Loading
+
+**Contract / acceptance:** Defer unused DiT/LM/text/VAE/codec components until required; test no-LM and unsupported tasks, no eager materialization solely for inspection.
+
+### 4.5 Validate Unloading + Lazy
+
+**Contract / acceptance:** Exercise qualified Turbo split route and other supported configurations; ensure release before subsequent heavy stage, deterministic re-materialization and valid audio.
+
+### 4.6 Qualify automatic lifecycle choice
+
+**Contract / acceptance:** Fresh resource data chooses compatible strategy; explicit user settings retained; compare each strategy across constrained and high-memory hardware.
+
+### 4.7 Define resource ownership state machine
+
+**Contract / acceptance:** Identify absent/deferred/loading/resident/offloaded/releasing/failed states and cache keys; test failure at each boundary, no double release or stale handles.
+
+### 4.8 Bound component keep-alive
+
+**Contract / acceptance:** Retain only compatible warm resources within measured budgets; release on model/runtime/device/precision change and explicit unload.
+
+### 4.9 Test cancellation and cleanup under errors
+
+**Contract / acceptance:** Release owned references and hooks even if one cleanup fails; preserve first error and invalidate unsafe worker; no false successful result.
+
+## 5.0 DiT loading, checkpoint backing and streaming
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/checkpoint_backing.py; backends/ace_step/streaming.py; backends/ace_step/sequential.py; backends/ace_step/cuda_audit.py; tests/test_checkpoint_backing.py; tests/test_streaming.py.
+
+Preserve every decoder block and original dtype. Streaming is synchronous bounded tensor movement, not a guarantee of speed or disk streaming; checkpoint-backed reload must retain exact identity.
+
+### 5.1 Qualify native DiT reference
+
+**Contract / acceptance:** Record model architecture, full weight/tensor inventory, seed, forward count and output before optimization.
+
+### 5.2 Verify complete decoder traversal
+
+**Contract / acceptance:** Audit all blocks exactly once per full forward, actual device placement and expected call count; reject unknown geometry or skipped layers.
+
+### 5.3 Validate checkpoint-backed rebinding
+
+**Contract / acceptance:** Validate offsets, names, shapes/dtypes, aliases and identity; compare exact weights and fail closed on changed/missing checkpoint.
+
+### 5.4 Reduce initial DiT materialization
+
+**Contract / acceptance:** Measure native load/rebind peak RSS and I/O; explore direct validated low-memory construction without losing derived buffers or altering computation.
+
+### 5.5 Qualify adaptive group streaming
+
+**Contract / acceptance:** Select groups from live available VRAM minus reserves; prove static/activation headroom and safe one-block retry.
+
+### 5.6 Validate GPU layer cache
+
+**Contract / acceptance:** Compare cache 0 vs bounded 1024 MiB and other safe budgets; record hits, eviction, peak weights and saved H2D, with exact parity.
+
+### 5.7 Measure allocator reclaim
+
+**Contract / acceptance:** Profile incremental host reclaim, page faults, RSSAnon/File, PSS and swap; avoid repeated global GC; prove benefits under matched conditions.
+
+### 5.8 Preserve directional transfer accounting
+
+**Contract / acceptance:** Report logical H2D, D2H and sum separately; distinguish avoided return from cache avoided upload, never claim PCIe counters.
+
+### 5.9 Evaluate async prefetch after profiling
+
+**Contract / acceptance:** Only if transfer bottleneck established; bound pinned host memory and in-flight groups, preserve ordering, error cleanup and parity. Post-freeze.
+
+## 6.0 Language model and KV-cache architecture
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/lm_loading.py; backends/ace_step/hardware.py; backends/ace_step/sequential.py; tests/test_lm_loading.py; tests/test_hardware.py.
+
+LM is optional and independent of DiT CFG. Keep BF16 native/host/direct GPU and CPU paths explicit; supported cache geometry only, no token truncation or quality downgrade.
+
+### 6.1 Qualify installed LM families
+
+**Contract / acceptance:** Inspect and test 0.6B, 1.7B, 4B where installed and admissible; report unknown or missing separately, avoid treating advertised ID as supported inference.
+
+### 6.2 Compare BF16 host and direct GPU loading
+
+**Contract / acceptance:** Match checkpoint, task, seed, cache and memory state; report load time, RSS, swap, CUDA and final output; do not choose default from uncontrolled pairs.
+
+### 6.3 Implement/qualify direct GPU lazy loading
+
+**Contract / acceptance:** Evaluate exact tensor placement without duplicate host materialization; validate tied weights, dtypes, derived buffers and failure recovery.
+
+### 6.4 Validate native LM cache admission
+
+**Contract / acceptance:** Budget actual layers/heads/head dimensions, context, batch/CFG and workspace; enforce independent host/device requirements.
+
+### 6.5 Verify scoped KV offload fallback
+
+**Contract / acceptance:** Test Transformers DynamicCache support, full-attention Qwen geometry, <=4096 actual tokens and two CFG sequences per current gate; restore original cache policy on all exits.
+
+### 6.6 Qualify long SFT request at physical boundary
+
+**Contract / acceptance:** Reproduce 260 s 1.7B request, compare native vs offloaded cache output and timing; unavailable headroom is a valid rejection, not a reason to lower reserves.
+
+### 6.7 Separate LM sampling and DiT guidance
+
+**Contract / acceptance:** Preserve temperature, LM CFG, top-k/p, repetition and CoT settings; distilled Turbo disables inactive DiT CFG only, saved values survive switching.
+
+### 6.8 Release LM before heavy DiT where required
+
+**Contract / acceptance:** Verify stage release, no stale LM references, bounded cache and exact text/metadata output; track load cost independently.
+
+## 7.0 Audio codec, quantizer, detokenizer and VAE
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/audio_codec.py; backends/ace_step/audio_code_cache.py; backends/ace_step/local_worker.py; tests/test_audio_codec.py; tests/test_audio_code_cache.py; scripts/verify_gpu.py.
+
+Native codec remains default; split/verify are opt-in, capability-gated Turbo BF16 routes. Exact selective tensors and derived buffers matter; VAE and latent cache cannot alter signal silently.
+
+### 7.1 Record historical selective codec parity
+
+**Contract / acceptance:** Ledger reports cffc3596 exact 38/38 fingerprints and zero latent differences on RTX 5060; 9aabe7d6 split-only one full DiT materialization. This is historical evidence, not current pin qualification.
+
+**Baseline evidence only:** docs/runtime-priorities.md (2026-12-09 physical codec qualification). No fresh execution is asserted.
+
+### 7.2 Separate Quantizer and Detokenizer ownership
+
+**Contract / acceptance:** Load only required codec tensors/buffers, no full DiT for codec-only work; validate key inventory, constructor dtype and attention implementation.
+
+### 7.3 Qualify split versus native exact parity
+
+**Contract / acceptance:** Reproduce FSQ implicit_codebook issue; compare all tensors, derived buffers and exact latents on same ACE/torch/device pin; reject mismatches, keep native default.
+
+### 7.4 Verify one full DiT materialization
+
+**Contract / acceptance:** In split-only supported text2music route, count materializations, codec release and real audio; verify-mode reference load is not counted as optimization win.
+
+### 7.5 Validate batch-local latent cache
+
+**Contract / acceptance:** Key by exact input, codec identity/config/dtype and scope; bounded bytes and release at batch end; demonstrate miss/hit and identical results.
+
+### 7.6 Expand codec qualification cautiously
+
+**Contract / acceptance:** Test model variants, tasks, durations, batch, checkpoint layouts and hosted ACE pin; reject unsupported combinations before generation.
+
+### 7.7 Validate VAE chunking and output assembly
+
+**Contract / acceptance:** Check chunk boundaries, sample counts, finite stereo signal, peak memory, seam artifacts and cancellation; preserve numerical and audio quality.
+
+### 7.8 Benchmark codec/default decisions
+
+**Contract / acceptance:** Compare controlled native/split/verify timings, memory, disk and transfer; owner-approved default change only after broader parity and safety evidence.
+
+## 8.0 Model catalog, identity and checkpoint acquisition
+
+**Priority:** P0. **Ownership / inspection:** src/model_catalog.cpp; backends/ace_step/model_download.py; src/workspace_settings.cpp; tests/native_core.cpp; tests/test_model_download.py.
+
+Catalog discovery is not proof of completeness, authenticity or compatibility. Model files and versions remain stationary during source upgrades, independently owned from application binaries.
+
+### 8.1 Document model families and supported catalog IDs
+
+**Contract / acceptance:** Source lists Turbo/shift1/shift3/continuous, SFT/base, XL variants and 0.6B/1.7B/4B LMs; no inference claim.
+
+**Baseline evidence only:** src/model_catalog.cpp. No fresh execution is asserted.
+
+### 8.2 Validate safetensors metadata and shard maps
+
+**Contract / acceptance:** Bound header, offsets, tensor shape/dtype arithmetic, duplicate names and shard coverage; test truncation, overflow, inconsistent index and missing files.
+
+### 8.3 Bind model identity to immutable revision
+
+**Contract / acceptance:** Record repo, revision, config, file lengths, strong digest and model family; reject unexpected changes between inspect/admission/load.
+
+### 8.4 Qualify official Hugging Face acquisition
+
+**Contract / acceptance:** Real download, interrupted/resumed transfer, LFS SHA-256 validation, staging and atomic install; existing valid folders never overwritten.
+
+### 8.5 Bound download and disk use
+
+**Contract / acceptance:** Preflight free space, aggregate bytes and staging, limit retries/parallelism; permanent ENOSPC/permission errors not retried; clear progress/cancel.
+
+### 8.6 Qualify progress and resume accounting
+
+**Contract / acceptance:** No duplicate incomplete bytes, monotonic committed progress, meaningful speed/ETA, unknown size explicit and correct resumed offsets.
+
+### 8.7 Validate journaled ACE source migration
+
+**Contract / acceptance:** Crash/fault inject at each rename; separate backup/install phases, lock, preserve checkpoints; ambiguous journals fail closed for manual recovery.
+
+### 8.8 Evaluate multi-interface downloads
+
+**Contract / acceptance:** Prior dual Ethernet/Wi-Fi idea is optional; use OS route/binding capabilities, integrity and resume, avoid bypassing admission, TLS or network limits.
+
+### 8.9 Provide model management UX
+
+**Contract / acceptance:** Installed/available/incomplete filters, size/dtype/revision and estimated hardware hints; explicit repair/download/remove with no deletion of external data.
+
+### 8.10 Qualify auxiliary assets
+
+**Contract / acceptance:** Verify VAE/text encoder/tokenizer and LM dependencies independently; clear missing/incompatible diagnostics and no silent automatic download.
+
+## 9.0 ACE adapter and numerical compatibility
+
+**Priority:** P0. **Ownership / inspection:** backends/ace_step/ace_compat.py; backends/ace_step/config.py; backends/ace_step/local_worker.py; tests/test_ace_compat.py; docs/release-readiness.md.
+
+All ACE-specific imports/private hooks stay in the adapter. Historical local pin f36ff660 and hosted public v0.1.8 dce621408bee8c31b4fcf4811682eb9359e1bc94 are distinct qualification targets.
+
+### 9.1 Pin and qualify public ACE revision
+
+**Contract / acceptance:** Verify hosted tag resolves exactly to declared SHA; install its supported Python and dependencies, real inference matrix; historical local results do not transfer.
+
+### 9.2 Reject mixed checkout imports
+
+**Contract / acceptance:** One worker binds one ACE source; changing source/interpreter requires restart; inspect actual imported paths and prevent stale module reuse.
+
+### 9.3 Version private hook compatibility
+
+**Contract / acceptance:** Check signature, decoder shape, contexts, buffers and behavior for each supported pin; unsupported private layout rejects optimization rather than guessing.
+
+### 9.4 Keep quality/precision explicit
+
+**Contract / acceptance:** Auto/off preserve full precision; quantization only explicit. Test BF16 and approved dtype behavior without silent INT8 or CPU substitution.
+
+### 9.5 Validate task-specific model capabilities
+
+**Contract / acceptance:** Base/SFT/Turbo/XL, LM and task types use correct defaults and compatibility; unsupported paths rejected with precise reason.
+
+### 9.6 Normalize result validation
+
+**Contract / acceptance:** Ensure valid finite audio, output metadata and requested effective parameters; errors remain structured and localized at presentation boundary.
+
+### 9.7 Design future native inference assessment
+
+**Contract / acceptance:** After v0.1.0, compare C++/LibTorch/other viable runtimes using actual ACE dependencies, parity, package size and maintenance; no wholesale rewrite during freeze.
+
+## 10.0 Music generation tasks and parameter contract
+
+**Priority:** P0. **Ownership / inspection:** resources/parameters.json; backends/ace_step/config.py; src/workspace.cpp; src/workspace_queue.cpp; tests/test_parameter_schema.py; tests/test_core.py.
+
+Parameter keys, ranges and effective model defaults are language-neutral. Job snapshots immutable. Neither optimization nor UI may silently change musical intent.
+
+### 10.1 Document schema-driven task surface
+
+**Contract / acceptance:** resources/parameters.json declares text2music, cover, repaint, lego, extract, complete, model, duration and DiT/LM settings.
+
+**Baseline evidence only:** resources/parameters.json. No fresh execution is asserted.
+
+### 10.2 Qualify text-to-music manual and idea modes
+
+**Contract / acceptance:** Prompt/lyrics/instrumental, generated metadata, seeds and sample mode produce correct snapshots; validation and errors consistent.
+
+### 10.3 Qualify cover and reference audio
+
+**Contract / acceptance:** Validate source/reference files, format, cover strength and permitted model/task; preserve source and output boundaries.
+
+### 10.4 Qualify repaint interval
+
+**Contract / acceptance:** Validate start/end/duration, mask mode and boundaries; preserve unaffected segments as defined by backend; test invalid and edge requests.
+
+### 10.5 Qualify lego/extract/complete tasks
+
+**Contract / acceptance:** Validate required inputs, model support, instructions and layer outputs; no claim merely because UI option exists.
+
+### 10.6 Validate DiT controls and CFG states
+
+**Contract / acceptance:** Steps, CFG, shift, solver, ADG, interval and timesteps must be task/model-aware; Turbo inactive CFG explained, SFT/base values restored.
+
+### 10.7 Validate LM controls
+
+**Contract / acceptance:** Temperature, guidance, sampling, CoT/meta/language and constrained decoding typed and bounded; unsupported controls disabled without overwriting preferences.
+
+### 10.8 Validate duration, batch, seed and audio format
+
+**Contract / acceptance:** Test schema boundaries, actual frame counts, requested variations and supported encoder; no silent duration/seed changes.
+
+### 10.9 Reconcile frontend and backend validation
+
+**Contract / acceptance:** Use single documented contract and regression fixtures; resolve test-only Turkish errors without leaking translated wire keys.
+
+### 10.10 Add presets/project templates after freeze
+
+**Contract / acceptance:** Version and migrate user presets, preserve advanced controls and source paths, no automatic overwrite or invented defaults.
+
+## 11.0 Workspace, themes and localization
+
+**Priority:** P1. **Ownership / inspection:** src/workspace.cpp; src/workspace_settings.cpp; src/combo_popup.h; resources/styles; resources/i18n; tests/test_i18n.py; CMakeLists.txt.
+
+C++23 Qt Widgets, movable docks, native menus/toolbars and external QSS; Dark Gold, Light and System. EN/TR/AZ keys stable; no QML migration or forced shared visual identity.
+
+### 11.1 Document current UI stack and themes
+
+**Contract / acceptance:** README.md and CMakeLists.txt describe Qt Widgets, separate QSS and EN/TR/AZ catalogs.
+
+**Baseline evidence only:** README.md; CMakeLists.txt. No fresh execution is asserted.
+
+### 11.2 Audit dock/menu/toolbar layout
+
+**Contract / acceptance:** Restore/save dock geometry across resize, monitors and DPI; safe reset for inaccessible layouts; editor, queue and library reachable.
+
+### 11.3 Verify QSS control states
+
+**Contract / acceptance:** Review hover/selected/focus/disabled/error for combo, checkbox, slider, table and buttons in both custom themes and native System.
+
+### 11.4 Qualify real KDE Wayland popup behavior
+
+**Contract / acceptance:** Manual pointer/keyboard test on actual compositor; offscreen synthetic smoke remains separate, no false coverage for skipped Wayland assertion.
+
+### 11.5 Improve settings organization and compatibility
+
+**Contract / acceptance:** Runtime, models, placement, lifecycle, codec, cache, LM, threads and diagnostics grouped; preserve saved preferences when incompatible settings masked.
+
+### 11.6 Verify Light/Dark/System transitions
+
+**Contract / acceptance:** Persist mode, follow OS palette in System, avoid hardcoded contrast regressions; test native dialogs and focus.
+
+### 11.7 Ensure complete localization
+
+**Contract / acceptance:** EN/TR/AZ catalog parity, placeholders, glyphs, large text and locale formatting; model IDs, paths, lyrics, prompt and protocol unchanged.
+
+### 11.8 Check accessibility and responsive layout
+
+**Contract / acceptance:** Keyboard navigation, focus order, shortcuts, labels, narrow window, 125–200% DPI and long translations; avoid expensive decoration.
+
+### 11.9 Improve diagnostics and progress UX
+
+**Contract / acceptance:** Show stages, effective settings, estimated/actual memory and actionable failures without freezing GUI; avoid exposing private paths in exported reports.
+
+## 12.0 Queue, projects and durable job state
+
+**Priority:** P0. **Ownership / inspection:** src/workspace_queue.cpp; src/workspace_runtime.cpp; src/workspace_library.cpp; src/local_session.h; tests/cli_smoke.cpp.
+
+One authoritative queue and one owned inference worker across GUI, CLI, headless and MCP. Job IDs stable; retry creates lineage; no extra GPU worker per client.
+
+### 12.1 Validate immutable job snapshots
+
+**Contract / acceptance:** Enqueue copies all parameters and source/model/runtime identity; later UI changes cannot mutate waiting jobs.
+
+### 12.2 Enforce job state transitions
+
+**Contract / acceptance:** Queued/running/terminal, cancel/retry/pause/resume, stale events and progress; each terminal state emitted once; pause does not stop active work.
+
+### 12.3 Persist durable job state
+
+**Contract / acceptance:** Define versioned atomic records, crash/restart recovery and incomplete outputs; never auto-resume expensive jobs without clear user policy.
+
+### 12.4 Preserve project and draft state
+
+**Contract / acceptance:** Version project schema, restore editor/docks/settings, explicit save/open/recovery; separate draft and queue snapshots.
+
+### 12.5 Bound queue/history resources
+
+**Contract / acceptance:** Limit pending jobs, job record sizes, diagnostics and output reservations; pagination and clear full-queue errors.
+
+### 12.6 Handle retry and idempotency
+
+**Contract / acceptance:** Retry gets new ID and retry_of, retain original terminal record; exact key replay returns old ID; conflicting payload rejected.
+
+### 12.7 Qualify warm worker and repeated generation
+
+**Contract / acceptance:** Run compatible consecutive jobs without new worker, then change model/ACE/device settings; verify warm retention vs explicit unload, memory and correctness.
+
+### 12.8 Ensure cancellation and partial output safety
+
+**Contract / acceptance:** Stop owned worker, quarantine incomplete outputs and preserve other jobs; UI/CLI state consistent on error and app close.
+
+## 13.0 Audio library, playback and export
+
+**Priority:** P1. **Ownership / inspection:** src/audio_library.cpp; src/audio_player.cpp; src/workspace_library.cpp; tests/native_core.cpp.
+
+Library is local user data; Qt Multimedia handles playback independently from inference. Generated audio must not be lost by package uninstall, filtering or export.
+
+### 13.1 Validate library identity and metadata
+
+**Contract / acceptance:** Stable canonical path/record ID, atomic metadata, missing files and duplicates; preserve history and selected visible item.
+
+### 13.2 Bound large-library scanning and filtering
+
+**Contract / acceptance:** Reuse rows and defer expensive metadata/artwork; benchmark large library without rebuilding on each keystroke or blocking GUI.
+
+### 13.3 Qualify playback and output-device switching
+
+**Contract / acceptance:** Actual audio on Linux/Windows/macOS; play/pause/seek/end, changing output, interruptions and backend errors; no stale controls.
+
+### 13.4 Validate audio file formats
+
+**Contract / acceptance:** WAV/wav32/FLAC/MP3/Opus/AAC where encoder/backend supports; check headers, frame counts, metadata and failure semantics.
+
+### 13.5 Provide safe export and naming
+
+**Contract / acceptance:** Explicit path, collision confirmation, atomic copy/write and preserve original file; no hidden overwrite or external deletion.
+
+### 13.6 Improve waveform and editing later
+
+**Contract / acceptance:** Optional waveform, trim/markers and lightweight project arrangement only after freeze and profiling; no premature full DAW rewrite.
+
+### 13.7 Integrate YoungLion Music Player later
+
+**Contract / acceptance:** Use approved local file/library or local API boundary; maintain independent applications, no mandatory shared service or network.
+
+## 14.0 Local automation API and CLI
+
+**Priority:** P0. **Ownership / inspection:** src/local_session.h; src/cli.cpp; src/main.cpp; src/workspace_queue.cpp; tests/local_session.cpp; tests/cli_smoke.cpp; docs/local-api.md.
+
+Explicit opt-in same-user local socket/named pipe, separate from worker IPC. No TCP, remote bind or automatic second session. Access scopes are session-wide for same-user processes, not isolation of mutually untrusted apps.
+
+### 14.1 Document v1 protocol and permissions
+
+**Contract / acceptance:** docs/local-api.md specifies 64 KiB LF frames, version/ID/error, --automation flags, methods, bounds and exit codes.
+
+**Baseline evidence only:** docs/local-api.md. No fresh execution is asserted.
+
+### 14.2 Qualify endpoint access across OSes
+
+**Contract / acceptance:** Check owning-user permissions, stale socket race, session lock, Windows pipe ACL and no remote connection; document same-user risk.
+
+### 14.3 Validate bounded request and response framing
+
+**Contract / acceptance:** Malformed/version/UTF-8/oversize, partial frames, timeout, idle connections and response limits; no unbounded GUI blocking.
+
+### 14.4 Qualify read-only and generation scopes
+
+**Contract / acceptance:** Capabilities/status/models/hardware/queue, restricted generate; no source/output/engine overrides, arbitrary shell or secret leakage.
+
+### 14.5 Qualify control and result permissions
+
+**Contract / acceptance:** Targeted cancel/retry, pause/resume, result/diagnostics/library; generation permission also required for resume/retry; verify denied operations.
+
+### 14.6 Verify simultaneous GUI/CLI ownership
+
+**Contract / acceptance:** Concurrent requests see shared records, immutable drafts, exactly one worker and consistent queue; client disconnect does not cancel job.
+
+### 14.7 Validate CLI wait/watch and exit codes
+
+**Contract / acceptance:** Bound polling and timeout; terminal failure vs API/connection error; stable JSON stdout, no duplicate generation retry.
+
+### 14.8 Harden paths, limits and idempotency
+
+**Contract / acceptance:** Canonical existing result files only; validate pagination/IDs, 4096 key cap, no silent eviction; bound client count and request work.
+
+### 14.9 Document language bindings and examples
+
+**Contract / acceptance:** Portable Python/C++ examples over same versioned contract; optional subscriptions and finer grants only after threat model and approval.
+
+## 15.0 MCP and explicit headless operation
+
+**Priority:** P1. **Ownership / inspection:** mcp/resonance_mcp.py; src/main.cpp; src/cli.cpp; tests/test_mcp_bridge.py; tests/cli_smoke.cpp; docs/local-api.md.
+
+MCP is optional zero-dependency stdio JSON-RPC adapter to CLI, not an inference server. Headless explicitly starts the same controller, never auto-launches for clients.
+
+### 15.1 Document MCP and headless entrypoints
+
+**Contract / acceptance:** README.md and docs/local-api.md describe optional MCP stdio and --headless with explicit automation flag.
+
+**Baseline evidence only:** README.md; docs/local-api.md. No fresh execution is asserted.
+
+### 15.2 Qualify MCP initialize and tool schemas
+
+**Contract / acceptance:** Validate supported protocol revision, tools/list 15 current tools, argument typing, errors and structured results, protocol-only stdout.
+
+### 15.3 Verify permissions propagate through MCP
+
+**Contract / acceptance:** Bridge cannot widen Studio scopes or accept arbitrary execution; bound CLI subprocess/timeouts, sanitize errors and paths.
+
+### 15.4 Test headless lifecycle
+
+**Contract / acceptance:** Require automation flag; no window, same queue, correct shutdown, stale endpoint recovery and no implicit secondary worker.
+
+### 15.5 Requalify real GUI/CLI/MCP generation
+
+**Contract / acceptance:** Ledger historical RTX 5060 15 s seed42 Turbo and compiled 15/60/180 runs; rerun exact candidate/public pin, report actual audio and diagnostic evidence.
+
+### 15.6 Qualify host interoperability
+
+**Contract / acceptance:** Test a real MCP host with stdio, executable spaces/Unicode, disconnect/cancellation and tool discovery; document config, no remote HTTP.
+
+### 15.7 Consider subscriptions only after need
+
+**Contract / acceptance:** Bound event buffers, backpressure, per-client permissions and lifecycle; current polling remains valid, defer during feature freeze.
+
+## 16.0 Performance measurement and evidence ledger
+
+**Priority:** P0. **Ownership / inspection:** docs/runtime-priorities.md; docs/gpu-validation.md; scripts/verify_gpu.py; scripts/verify_device.py; scripts/gpu_usage.py; backends/ace_step/stage_metrics.py; tests/test_stage_metrics.py; tests/test_gpu_repeat_summary.py.
+
+Measure latency, memory, swap, transfer, CPU, storage and quality independently; no performance claim from uncontrolled comparisons. Keep every report under fixed gpu-validation root with unique run subdirectories.
+
+### 16.1 Record historical device suite
+
+**Contract / acceptance:** Ledger reports dca8b7e2 25 actual inference cases passed; native suite had 31 passed groups, 1 failed, 1 skipped, 1 unavailable; no claim for latest SHA.
+
+**Baseline evidence only:** docs/runtime-priorities.md (2026-12-10 full device regression). No fresh execution is asserted.
+
+### 16.2 Build controlled benchmark matrix
+
+**Contract / acceptance:** 15/60/180 s and 260 s SFT case, pinned seed/model/ACE/torch, each lifecycle and placement, LM/no LM, cold/warm/repeat, actual free memory.
+
+### 16.3 Measure repeat distributions
+
+**Contract / acceptance:** At least 3 controlled runs for meaningful comparisons, record all failures and min/median/max, cache state and environmental differences; no cherry-picking.
+
+### 16.4 Measure host resource cost
+
+**Contract / acceptance:** RSS peak, anon/file/shared independently, PSS/private when supported, min available, process swap and system swap counters distinguished.
+
+### 16.5 Measure device and transfer cost
+
+**Contract / acceptance:** Peak allocated/reserved CUDA, device-wide memory/utilization with timestamp, logical H2D/D2H, cache hits and evictions; utilization not occupancy.
+
+### 16.6 Measure CPU, I/O and stage attribution
+
+**Contract / acceptance:** Process CPU seconds, thread cap, physical Linux I/O, portable counters, faults and nested timings; unknown values remain unknown.
+
+### 16.7 Measure desktop responsiveness
+
+**Contract / acceptance:** UI event-loop latency, queue updates, audio playback and interactive load under inference, low RAM/swap pressure; preserve desktop reserves.
+
+### 16.8 Qualify audio quality independently
+
+**Contract / acceptance:** Exact parity for same deterministic route, finite/non-silent and correct frame count, listening review and task-specific perceptual checks; do not equate valid file with good music.
+
+### 16.9 Record and redact diagnostic bundles
+
+**Contract / acceptance:** Fixed root gpu-validation; unique run ID, revision/model/runtime/settings, report/logs, no weights/WAVs in shared archive by default; redact paths/tokens before sharing.
+
+### 16.10 Turn evidence into policy only with review
+
+**Contract / acceptance:** Use matched tests and acceptance budgets; keep experimental defaults unchanged until reproducible improvements and quality/safety gates pass.
+
+## 17.0 Cross-platform acceleration and portability
+
+**Priority:** P0. **Ownership / inspection:** CMakeLists.txt; src/hardware_monitor.cpp; src/runtime_paths.cpp; backends/ace_step/system_probe.py; .github/workflows/ci.yml; docs/runtime.md.
+
+Source floor Qt 6.4, installer floor Qt 6.7, C++23; Linux/Windows/macOS build qualification is distinct from physical inference. No generic NVIDIA/procfs assumptions.
+
+### 17.1 Record current native CI baseline
+
+**Contract / acceptance:** Development CI #264 at 71c5c2ed7e66 completed success; this is pre-documentation source CI, not real inference.
+
+**Baseline evidence only:** https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49031753365. No fresh execution is asserted.
+
+### 17.2 Qualify Linux physical CUDA
+
+**Contract / acceptance:** Repeat current public ACE pin, installed models and runtime on RTX 5060 and additional NVIDIA tiers if available; X11/Wayland separate.
+
+### 17.3 Qualify Windows physical CUDA
+
+**Contract / acceptance:** Native setup, driver/Python, real inference, cancellation, Unicode paths, Qt Multimedia and restart; record artifact digest and OS/device.
+
+### 17.4 Qualify macOS CPU and MPS
+
+**Contract / acceptance:** Native arm64 installer, Python/framework paths, CPU correctness and MPS separately; no advertised Metal support without qualification.
+
+### 17.5 Qualify portable CPU route
+
+**Contract / acceptance:** Real supported CPU inference across OSes, memory admission and thread caps, audio and cancellation; distinguish correctness from practical speed.
+
+### 17.6 Evaluate AMD ROCm
+
+**Contract / acceptance:** Post-freeze explicit device support matrix, PyTorch compatibility, placement/precision/telemetry and parity; CUDA hooks must not accidentally run.
+
+### 17.7 Evaluate Intel XPU and other accelerators
+
+**Contract / acceptance:** Post-freeze capability probe, device-specific execution/metrics and fallback policy; unsupported devices fail honestly.
+
+### 17.8 Test host-probe portability
+
+**Contract / acceptance:** Linux procfs, Windows native APIs and macOS sysctl/mach; optional psutil, unknown metrics omitted, no polling-induced resource overhead.
+
+### 17.9 Evaluate additional architecture targets
+
+**Contract / acceptance:** ARM64 Linux/Windows, Intel macOS if justified, packaging and dependency availability; no mobile/browser claim or mandatory platform expansion.
+
+## 18.0 Build, compiled payload and CI
+
+**Priority:** P0. **Ownership / inspection:** CMakeLists.txt; scripts/compile_backend.py; .github/workflows/ci.yml; .github/workflows/installer.yml; tests/test_build_installer.py; tests/test_release_tools.py.
+
+Development source and compiled installer payload are distinct. ABI3 compiles first-party modules only; not a security or anti-tampering guarantee. Keep actual license/source obligations.
+
+### 18.1 Verify exact revision checkout
+
+**Contract / acceptance:** Support SHA-1/SHA-256 Git object formats, no assumed 40-char SHA; verify detached SHA equals event, no tag/publication side effect.
+
+### 18.2 Qualify native build matrix
+
+**Contract / acceptance:** All three OSes configure/build/CTest/staged install; record exact job outputs; Qt version conditionals and plugin deployment checked.
+
+### 18.3 Qualify source Python tests
+
+**Contract / acceptance:** Run full portable suite with skips explained; fake IPC/torch tests are not hardware inference.
+
+### 18.4 Qualify compiled first-party backend
+
+**Contract / acceptance:** Cython 3.2.4 CPython 3.10 Limited API, short build paths, Unicode and ABI3 import matrix 3.10/11/12/13/14; tests no source leakage in release payload.
+
+### 18.5 Verify source vs compiled inference parity
+
+**Contract / acceptance:** Repeat exact fixed-seed physical WAV and output metadata on same qualified pin; historical bit-identical 15 s is scoped evidence.
+
+### 18.6 Resolve hosted installer/candidate failures
+
+**Contract / acceptance:** Inspect candidate #8 logs and fix actual failure; rerun Linux/Windows/macOS installer lanes, preserve acceptance checks.
+
+### 18.7 Pin and inventory build inputs
+
+**Contract / acceptance:** Record CMake/Qt/IFW/compiler/Cython/Python/ACE/uv, hashes, dependency locks and build OS; compare reproducibility where feasible.
+
+### 18.8 Add static and regression gates
+
+**Contract / acceptance:** Use targeted CTest/pytest, protocol/schema/i18n, architecture references and package validators; no suppression of failing cases to green CI.
+
+### 18.9 Keep CI and publication independent
+
+**Contract / acceptance:** Development builds and read-only candidate prep allowed; do not trigger publish, create tag, change authorization or upload public assets.
+
+## 19.0 Release integrity, signing and distribution
+
+**Priority:** P0. **Ownership / inspection:** releases/release.json; releases/assets.json; releases/release.py; .github/workflows/release.yml; .github/workflows/publish.yml; .github/workflows/update-repository.yml; .github/workflows/package-index.yml; docs/distribution.md; docs/release-readiness.md.
+
+v0.1.0 is unreleased, feature freeze active. No tag, GitHub Release, public package or production feed until exact candidate qualification and explicit maintainer authorization.
+
+### 19.1 Document unreleased version and gate
+
+**Contract / acceptance:** releases/release.json declares 0.1.0 and empty publishers; AGENTS.md requires explicit authorization.
+
+**Baseline evidence only:** releases/release.json; AGENTS.md. No fresh execution is asserted.
+
+### 19.2 Collect complete immutable candidate
+
+**Contract / acceptance:** Bind source SHA, workflow provenance, version/platform, unique asset inventory, exact sizes and SHA-256, installer PASS reports and integrity-bound SBOM.
+
+### 19.3 Verify independent signing
+
+**Contract / acceptance:** Approved keyring, detached manifest signatures and authorized publishers; protected signing environment and negative tests; no fabricated keys or permission changes.
+
+### 19.4 Qualify platform signing and notarization
+
+**Contract / acceptance:** Windows Authenticode and Apple codesign/notarization as applicable, verify trust on clean client; clearly distinguish unsigned development artifacts.
+
+### 19.5 Qualify signed IFW feed and freshness
+
+**Contract / acceptance:** Validate archive length, strong hashes, signatures, rollback/replay and client-enforced authenticity; legacy SHA-1 only for compatibility.
+
+### 19.6 Test release preflight
+
+**Contract / acceptance:** Read-only validate actual collected artifacts and approval policy, compare manifest/SBOM/licenses; candidate identity independent of authorization.
+
+### 19.7 Qualify package-manager channels separately
+
+**Contract / acceptance:** Arch/AUR, APT, RPM/COPR, portable tar.zst/ZIP, WinGet/Scoop/Homebrew/AppImage; recipes and clean-client install/upgrade before claims.
+
+### 19.8 Keep sandboxed formats deferred
+
+**Contract / acceptance:** Flatpak/Snap conflict with arbitrary host Python/venv and driver access; evaluate explicit isolated runtime approach without weakening confinement.
+
+### 19.9 Optimize shared package storage
+
+**Contract / acceptance:** Measure packages.younglion.xyz quota, repeated Qt/runtime bytes and egress; immutable content-addressed objects, deduplication and retention with verified rollback.
+
+### 19.10 Audit license and SBOM
+
+**Contract / acceptance:** Inventory native, ACE, Python/wheels, Qt, Cython, models and third-party licenses; comply with actual repository license and distribution terms.
+
+### 19.11 Require explicit publication authorization
+
+**Contract / acceptance:** No automatic tag, GitHub Release, channel upload, CDN/feed activation or publisher change. After all gates, present exact candidate for owner decision.
+
+## 20.0 Security, privacy and recovery
+
+**Priority:** P0. **Ownership / inspection:** src/local_session.h; src/runtime_paths.cpp; backends/ace_step/wire.py; backends/ace_step/model_download.py; backends/ace_step/runtime_setup.py; releases/release.py.
+
+Local-first and ad-free. Trust boundaries include downloaded checkpoints/source, external Python, local clients, subprocesses, media and update artifacts. Never promise an OS sandbox where none exists.
+
+### 20.1 Threat-model external Python and ACE source
+
+**Contract / acceptance:** Explicitly selected environment runs code with user privileges; verify identity and paths, warn about untrusted runtimes; no shell interpolation.
+
+### 20.2 Constrain file and subprocess ownership
+
+**Contract / acceptance:** Validate canonical paths and symlinks, owned temp/install/output roots, use argv and bounded environment; never delete unrelated user files.
+
+### 20.3 Validate untrusted model and media metadata
+
+**Contract / acceptance:** Bound parsing/allocations and use safe weights; reject unexpected executable/pickle paths and invalid archives, review dependency risk.
+
+### 20.4 Protect local automation endpoints
+
+**Contract / acceptance:** Same-user access scope, per-operation authorization, no remote network, bounded requests and no unrestricted file reads.
+
+### 20.5 Keep credentials and diagnostics private
+
+**Contract / acceptance:** No tokens, secrets, generated audio or local settings in Git; redact exports, explicit consent for support; no forced telemetry or ads.
+
+### 20.6 Fault-inject recovery boundaries
+
+**Contract / acceptance:** Disk-full, permission denied, process death, interrupted migration/download, corrupted config and installer rollback; old good data survives.
+
+### 20.7 Review dependency and update risks
+
+**Contract / acceptance:** Track upstream vulnerabilities with evidence, pin verified inputs and review remediation; never activate production feed without approval.
+
+## 21.0 Post-release product and engine roadmap
+
+**Priority:** P2. **Ownership / inspection:** README.md; docs/architecture.md; docs/runtime-priorities.md; docs/release-readiness.md.
+
+Feature freeze and v0.1.0 qualification precede new features. Future designs are proposals, not approved commitments; independent local studio is primary.
+
+### 21.1 Define v0.1.x stability backlog
+
+**Contract / acceptance:** After approval/publication, prioritize reproducible user bugs, compatibility, installer/quality fixes and no silent contract change.
+
+### 21.2 Define future v0.2 scope
+
+**Contract / acceptance:** Review durable projects, workflow UX, broader model/device support and integrations; assign versions only with owner approval.
+
+### 21.3 Evaluate BF16/FP8/INT8/INT4
+
+**Contract / acceptance:** Explicit user opt-in, backend/device capability and actual memory/quality/parity tests; never silently quantize.
+
+### 21.4 Evaluate native inference and alternative adapters
+
+**Contract / acceptance:** Compare C++23 native runtime, optional Python worker and future backends against exact parity, portability, licensing and size; only implement after approved design.
+
+### 21.5 Evaluate process isolation and bounded parallel work
+
+**Contract / acceptance:** Only if measured recovery/throughput justifies it; serialized inference default, per-device admission and no duplicate loads or memory overcommit.
+
+### 21.6 Evaluate advanced music/audio workflows
+
+**Contract / acceptance:** Potential multi-track arrangement, stems, audio conditioning and other generation tools; define user need, backend capability, local independence and resource budget first.
+
+### 21.7 Keep optional ecosystem integration
+
+**Contract / acceptance:** Music Player, other YoungLion tools and agents through versioned local API/files; no mandatory cloud, account or service.
+
+### 21.8 Define beta/1.0 quality gates
+
+**Contract / acceptance:** Stable documented contracts, reproducible device matrix, crash recovery, accessible UI and safe updates; no promised release date.
+
+## 22.0 Verification, governance and agent workflow
+
+**Priority:** P0. **Ownership / inspection:** AGENTS.md; ARCHITECTURE.md; ROADMAP.md; docs/runtime-priorities.md; docs/release-readiness.md; tests; scripts.
+
+Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English Conventional Commits. Existing specialized documents remain authoritative for measured results and exact release policies.
+
+### 22.1 Preserve product and owner rules
+
+**Contract / acceptance:** Use full YoungLion Resonance Studio name and existing repo URL; native Qt/C++/QSS, local independent worker, no publishing without explicit approval.
+
+**Baseline evidence only:** AGENTS.md; README.md. No fresh execution is asserted.
+
+### 22.2 Maintain exact architecture references
+
+**Contract / acceptance:** Select smallest leaf, ancestors and prerequisites; sync line ranges automatically, reject unknown/duplicate IDs and invalid parent status.
+
+### 22.3 Reconcile open issue and ledger sources
+
+**Contract / acceptance:** Audit 2026-12-13 found zero open issues in search and list; backlog derives from ledger/readiness/source, not invented tickets. Map future issues to stable briefs.
+
+### 22.4 Separate historical and current evidence
+
+**Contract / acceptance:** Record exact source SHA, artifact digest, ACE/model, Python/torch/device/OS, command, expected/actual and failures. CI/source tests/physical inference distinct.
+
+### 22.5 Maintain fixed validation output root
+
+**Contract / acceptance:** Use gpu-validation with unique child run directories; keep local reports out of source, preserve previous evidence and update ledger when verified.
+
+### 22.6 Enforce release feature freeze
+
+**Contract / acceptance:** Focus P0 qualification and scoped regressions; defer speculative P1/P2 work unless needed for gate; no new release authority.
+
+### 22.7 Maintain incremental commits and review
+
+**Contract / acceptance:** Keep coupled docs/refs together, independent fixes separate, use expected branch SHA and avoid force pushes; explicit main instruction applies to this task only.
+
+### 22.8 End each development conversation with runtime priorities
+
+**Contract / acceptance:** Summarize four lifecycles, automatic selection, codec/DiT/LM/cache, planner, portability/quality and integration blockers; update ledger only with evidence.
