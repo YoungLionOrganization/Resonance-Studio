@@ -20,9 +20,7 @@ void Workspace::setupWorker()
     worker = new QProcess(this);
     worker->setProcessChannelMode(QProcess::SeparateChannels);
     connect(worker, &QProcess::readyReadStandardOutput, this, [this] { readWorker(); });
-    connect(worker, &QProcess::readyReadStandardError, this, [this] {
-        writeLog(QString::fromUtf8(worker->readAllStandardError()).trimmed());
-    });
+    connect(worker, &QProcess::readyReadStandardError, this, &Workspace::readWorkerDiagnostics);
     connect(worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             workerReady = false;
@@ -33,7 +31,9 @@ void Workspace::setupWorker()
     });
     connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int, QProcess::ExitStatus) {
+        readWorkerDiagnostics();
         readWorker();
+        if (!workerBuffer.isEmpty() && !workerStopping && !closing) rejectWorkerResponse();
         workerReady = false;
         workerStopping = false;
         workerBuffer.clear();
@@ -472,6 +472,8 @@ void Workspace::startNext()
     idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
     idleSinceMs=0;idlePressureSamples=0;
     activeTelemetry = QJsonArray{};
+    workerDiagnosticBytes = telemetryBytes = 0;
+    telemetryLimited = false;
     setJobState(active.value("id").toString(),"Running");
     progress->setValue(0);
     progress->show();
@@ -517,27 +519,83 @@ void Workspace::startNext()
     }
 }
 
+namespace {
+constexpr qsizetype MaxWorkerFrame = 8 * 1024 * 1024; // Includes LF, as in wire.py.
+constexpr qsizetype MaxTelemetry = 8 * 1024 * 1024;
+constexpr qsizetype MaxDiagnostics = 64 * 1024;
+constexpr qsizetype ReadChunk = 16 * 1024;
+
+bool validWorkerEvent(const QJsonObject &event)
+{
+    const auto kind = event.value("event").toString();
+    if (kind.isEmpty()) return false;
+    if (kind == "result") {
+        const auto data = event.value("data");
+        if (!data.isArray()) return false;
+        for (const auto &audio : data.toArray())
+            if (audio.toObject().value("path").toString().isEmpty()) return false;
+    }
+    if (kind == "error" || kind == "log" || kind == "status")
+        return event.value("message").isString();
+    if (kind == "progress") {
+        const auto value = event.value("value").toDouble(-1);
+        return value >= 0 && value <= 1;
+    }
+    // Version negotiation and optional diagnostic events remain extensible.
+    return true;
+}
+}
+
+void Workspace::readWorkerDiagnostics()
+{
+    // Keep draining after the display budget is exhausted so the worker can write.
+    worker->setReadChannel(QProcess::StandardError);
+    while (worker->bytesAvailable() > 0) {
+        const auto bytes = worker->read(ReadChunk);
+        if (bytes.isEmpty()) break;
+        const auto count = qMin(bytes.size(), MaxDiagnostics - workerDiagnosticBytes);
+        if (count > 0) {
+            workerDiagnosticBytes += count;
+            writeLog(QString::fromUtf8(bytes.constData(), count).trimmed());
+            if (workerDiagnosticBytes == MaxDiagnostics) writeLog(QStringLiteral("…"));
+        }
+    }
+    worker->setReadChannel(QProcess::StandardOutput);
+}
+
+void Workspace::rejectWorkerResponse()
+{
+    workerBuffer.clear();
+    paused = true;
+    stopWorker();
+    const auto message = trKey("Invalid or incomplete worker response.");
+    if (active.isEmpty()) writeLog(message);
+    else finishJob("Failed", message);
+}
+
 void Workspace::readWorker()
 {
-    workerBuffer += worker->readAllStandardOutput();
-    while (true) {
-        const auto newline = workerBuffer.indexOf('\n');
-        if (newline < 0) break;
-        const auto line = workerBuffer.left(newline);
-        workerBuffer.remove(0, newline+1);
-        QJsonParseError error;
-        const auto doc = QJsonDocument::fromJson(line, &error);
-        if (error.error != QJsonParseError::NoError || !doc.isObject()) {
-            writeLog(QString::fromUtf8(line));
-            continue;
+    char chunk[ReadChunk + 1];
+    while (worker->bytesAvailable() > 0) {
+        const auto size = worker->readLine(chunk, sizeof(chunk));
+        if (size <= 0) break;
+        if (closing || workerStopping) continue;
+        const bool complete = chunk[size - 1] == '\n';
+        const auto total = workerBuffer.size() + size;
+        if (total > MaxWorkerFrame || (!complete && total == MaxWorkerFrame)) {
+            rejectWorkerResponse();
+            return;
+        }
+        workerBuffer.append(chunk, size);
+        if (!complete) continue;
+        const auto doc = workerBuffer.isValidUtf8()
+            ? QJsonDocument::fromJson(workerBuffer) : QJsonDocument{};
+        workerBuffer.clear();
+        if (!doc.isObject() || !validWorkerEvent(doc.object())) {
+            rejectWorkerResponse();
+            return;
         }
         workerEvent(doc.object());
-    }
-    if (workerBuffer.size() > 8*1024*1024) {
-        workerBuffer.clear();
-        paused = true;
-        finishJob("Failed", trKey("Worker exited unexpectedly."));
-        stopWorker();
     }
 }
 
@@ -545,7 +603,7 @@ void Workspace::workerEvent(const QJsonObject &event)
 {
     if (closing || workerStopping) return;
     const auto kind = event.value("event").toString();
-    const auto message = event.value("message").toString();
+    const auto message = event.value("message").toString().left(4096);
     if (kind == "ready") {
         if (workerReady) return;
         if (event.value("protocol_version").toInt(-1)!=1) {
@@ -561,8 +619,16 @@ void Workspace::workerEvent(const QJsonObject &event)
             stopWorker();
         }
     } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
-        if(!active.isEmpty() && activeTelemetry.size()<8192)activeTelemetry.append(event);
-        writeLog(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
+        const auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
+        if (!active.isEmpty() && !telemetryLimited) {
+            if (activeTelemetry.size() >= 8192 || telemetryBytes + bytes.size() > MaxTelemetry) {
+                telemetryLimited = true;
+            } else {
+                activeTelemetry.append(event);
+                telemetryBytes += bytes.size();
+            }
+        }
+        writeLog(QString::fromUtf8(bytes.left(4096)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
         if (kind == "status") statusBar()->showMessage(message);
@@ -598,7 +664,7 @@ void Workspace::workerEvent(const QJsonObject &event)
 
 void Workspace::saveJobDiagnostics(const QString &state)
 {
-    if(active.isEmpty()||activeTelemetry.isEmpty())return;
+    if(active.isEmpty() || (activeTelemetry.isEmpty() && !telemetryLimited))return;
     const auto id=active.value("id").toString();
     if(id.isEmpty()||QFileInfo(id).fileName()!=id)return;
     const auto directory=QDir(active.value("output").toString()).filePath(id);
@@ -610,7 +676,7 @@ void Workspace::saveJobDiagnostics(const QString &state)
         {"lm",engine.value("lm")},{"lm_enabled",engine.value("init_llm")},
         {"duration",params.value("audio_duration")},{"steps",params.value("inference_steps")},
         {"profile",engine.value("memory_mode")},{"device",engine.value("device")},
-        {"events",activeTelemetry},{"event_limit_reached",activeTelemetry.size()>=8192}};
+        {"events",activeTelemetry},{"event_limit_reached",telemetryLimited || activeTelemetry.size()>=8192}};
     QSaveFile file(QDir(directory).filePath("diagnostics.json"));
     const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Indented);
     if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()) {

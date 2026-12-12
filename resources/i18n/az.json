@@ -164,6 +164,7 @@
   "GPU preferred": "GPU üstünlüklü",
   "Safe": "Təhlükəsiz",
   "Backend or Python environment not found.": "Backend və ya Python mühiti tapılmadı.",
+  "Invalid or incomplete worker response.": "İşçi prosesin cavabı etibarsız və ya natamamdır.",
   "Worker exited unexpectedly.": "Worker gözlənilmədən dayandı.",
   "Audio file not found.": "Səs faylı tapılmadı.",
   "Could not save file.": "Fayl saxlanıla bilmədi.",

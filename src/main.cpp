@@ -59,6 +59,11 @@ int main(int argc, char **argv)
         if (!smoke && !headless && !automation) QTimer::singleShot(0,&window,[&]{window.offerRuntimeSetup();});
         if (smoke) QTimer::singleShot(0,&app,[&]{
 #ifdef RESONANCE_CLI_SMOKE
+            const auto workerTest=arguments.indexOf("--worker-smoke-test");
+            if (workerTest>=0) {
+                app.exit(window.workerSmokeTest(arguments.value(workerTest+1)) ? 0 : 1);
+                return;
+            }
             if (!smokeCli.isEmpty()) {
                 app.exit(window.cliSmokeTest(smokeCli,isolated.path(),allowGenerate,allowControl,allowResults) ? 0 : 1);
                 return;
