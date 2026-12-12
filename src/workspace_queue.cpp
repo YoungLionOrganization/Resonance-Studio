@@ -14,14 +14,23 @@
 #include <QUuid>
 #include <QDateTime>
 #include <QTimer>
+#include <QScopedValueRollback>
 
 void Workspace::setupWorker()
 {
+    // A QProcess and its signal connections belong to exactly one launch.
+    if (worker) {
+        worker->disconnect(this);
+        worker->deleteLater();
+    }
+    const auto epoch = ++workerEpoch;
+    const auto current = [this, epoch] { return !closing && epoch == workerEpoch; };
     worker = new QProcess(this);
     worker->setProcessChannelMode(QProcess::SeparateChannels);
-    connect(worker, &QProcess::readyReadStandardOutput, this, [this] { readWorker(); });
-    connect(worker, &QProcess::readyReadStandardError, this, &Workspace::readWorkerDiagnostics);
-    connect(worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(worker, &QProcess::readyReadStandardOutput, this, [this, current] { if (current()) readWorker(); });
+    connect(worker, &QProcess::readyReadStandardError, this, [this, current] { if (current()) readWorkerDiagnostics(); });
+    connect(worker, &QProcess::errorOccurred, this, [this, current](QProcess::ProcessError error) {
+        if (!current()) return;
         if (error == QProcess::FailedToStart) {
             workerReady = false;
             workerStopping = false;
@@ -30,10 +39,14 @@ void Workspace::setupWorker()
         }
     });
     connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this](int, QProcess::ExitStatus) {
+            [this, current](int, QProcess::ExitStatus) {
+        if (!current()) return;
         readWorkerDiagnostics();
+        if (!current()) return;
         readWorker();
+        if (!current()) return;
         if (!workerBuffer.isEmpty() && !workerStopping && !closing) rejectWorkerResponse();
+        if (!current()) return;
         workerReady = false;
         workerStopping = false;
         workerBuffer.clear();
@@ -41,7 +54,7 @@ void Workspace::setupWorker()
             paused = true;
             finishJob("Failed", trKey("Worker exited unexpectedly."));
         }
-        if (!closing) QTimer::singleShot(0, this, [this] { startNext(); });
+        if (current()) QTimer::singleShot(0, this, [this, current] { if (current()) startNext(); });
     });
 }
 
@@ -460,7 +473,7 @@ void Workspace::setQueuePaused(bool value)
 
 void Workspace::startNext()
 {
-    if (closing || paused || workerStopping || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
+    if (closing || paused || workerStopping || finishingJob || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
     const auto engine = pending.head().value("engine").toObject();
     const auto repo = engine.value("repo").toString();
     const auto python = pythonInterpreter(engine.value("env").toString());
@@ -474,10 +487,15 @@ void Workspace::startNext()
     activeTelemetry = QJsonArray{};
     workerDiagnosticBytes = telemetryBytes = 0;
     telemetryLimited = false;
-    setJobState(active.value("id").toString(),"Running");
+    const auto id = active.value("id").toString();
+    const auto starting = [this, id] { return !closing && active.value("id").toString() == id; };
+    setJobState(id,"Running");
+    if (!starting()) return;
     progress->setValue(0);
+    if (!starting()) return;
     progress->show();
     updateQueueActions();
+    if (!starting()) return;
     if (worker->state() == QProcess::NotRunning) {
         const auto script = workerScript(QCoreApplication::applicationDirPath(), qEnvironmentVariable("RESONANCE_WORKER_DIR"));
         if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
@@ -486,6 +504,7 @@ void Workspace::startNext()
             finishJob("Failed", trKey("Backend or Python environment not found."));
             return;
         }
+        if (!worker->program().isEmpty()) setupWorker();
         workerRepo = repo;
         workerPython = python;
         workerReady = false;
@@ -502,19 +521,20 @@ void Workspace::startNext()
         worker->setWorkingDirectory(repo);
         worker->setProgram(python);
         worker->setArguments({"-u", script});
-        const auto epoch = ++workerEpoch;
+        const auto epoch = workerEpoch;
         worker->start();
-        QTimer::singleShot(20000, this, [this, epoch] {
-            if (closing || epoch != workerEpoch || workerReady || active.isEmpty()) return;
+        QTimer::singleShot(20000, this, [this, epoch, starting] {
+            if (epoch != workerEpoch || workerReady || workerStopping || !starting()) return;
             paused = true;
-            finishJob("Failed", trKey("Worker exited unexpectedly."));
             stopWorker();
+            finishJob("Failed", trKey("Worker exited unexpectedly."));
         });
     } else if (workerReady) {
         if (worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact) + '\n') < 0) {
             paused = true;
-            finishJob("Failed", worker->errorString());
+            const auto error = worker->errorString();
             stopWorker();
+            finishJob("Failed", error);
         }
     }
 }
@@ -549,18 +569,21 @@ bool validWorkerEvent(const QJsonObject &event)
 void Workspace::readWorkerDiagnostics()
 {
     // Keep draining after the display budget is exhausted so the worker can write.
-    worker->setReadChannel(QProcess::StandardError);
-    while (worker->bytesAvailable() > 0) {
+    const auto epoch = workerEpoch;
+    while (!closing && epoch == workerEpoch) {
+        worker->setReadChannel(QProcess::StandardError);
         const auto bytes = worker->read(ReadChunk);
+        worker->setReadChannel(QProcess::StandardOutput);
         if (bytes.isEmpty()) break;
+        if (workerStopping) continue;
         const auto count = qMin(bytes.size(), MaxDiagnostics - workerDiagnosticBytes);
         if (count > 0) {
             workerDiagnosticBytes += count;
-            writeLog(QString::fromUtf8(bytes.constData(), count).trimmed());
-            if (workerDiagnosticBytes == MaxDiagnostics) writeLog(QStringLiteral("…"));
+            auto text = QString::fromUtf8(bytes.constData(), count).trimmed();
+            if (workerDiagnosticBytes == MaxDiagnostics) text += QStringLiteral("…");
+            writeLog(text);
         }
     }
-    worker->setReadChannel(QProcess::StandardOutput);
 }
 
 void Workspace::rejectWorkerResponse()
@@ -575,8 +598,9 @@ void Workspace::rejectWorkerResponse()
 
 void Workspace::readWorker()
 {
+    const auto epoch = workerEpoch;
     char chunk[ReadChunk + 1];
-    while (worker->bytesAvailable() > 0) {
+    while (!closing && epoch == workerEpoch && worker->bytesAvailable() > 0) {
         const auto size = worker->readLine(chunk, sizeof(chunk));
         if (size <= 0) break;
         if (closing || workerStopping) continue;
@@ -591,32 +615,51 @@ void Workspace::readWorker()
         const auto doc = workerBuffer.isValidUtf8()
             ? QJsonDocument::fromJson(workerBuffer) : QJsonDocument{};
         workerBuffer.clear();
-        if (!doc.isObject() || !validWorkerEvent(doc.object())) {
+        if (!doc.isObject()) {
             rejectWorkerResponse();
             return;
         }
-        workerEvent(doc.object());
+        workerEvent(epoch, doc.object());
     }
 }
 
-void Workspace::workerEvent(const QJsonObject &event)
+void Workspace::workerEvent(quint64 epoch, const QJsonObject &event)
 {
-    if (closing || workerStopping) return;
+    if (closing || workerStopping || epoch != workerEpoch || finishingJob) return;
     const auto kind = event.value("event").toString();
+    const auto id = event.value("request_id").toString();
+    const auto current = [this, epoch, id] {
+        return !closing && !workerStopping && epoch == workerEpoch && active.value("id").toString() == id;
+    };
+    if (kind == "ready") {
+        if (event.contains("request_id")) return;
+    } else {
+        if (active.isEmpty()) return;
+        if (!workerReady || id.isEmpty()) {
+            rejectWorkerResponse();
+            return;
+        }
+        if (!current()) return;
+        if (!validWorkerEvent(event)) {
+            rejectWorkerResponse();
+            return;
+        }
+    }
     const auto message = event.value("message").toString().left(4096);
     if (kind == "ready") {
         if (workerReady) return;
         if (event.value("protocol_version").toInt(-1)!=1) {
             paused=true;
-            finishJob("Failed",trKey("Incompatible worker protocol. Reinstall matching application and backend."));
             stopWorker();
+            finishJob("Failed",trKey("Incompatible worker protocol. Reinstall matching application and backend."));
             return;
         }
         workerReady = true;
         if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
             paused = true;
-            finishJob("Failed", worker->errorString());
+            const auto error = worker->errorString();
             stopWorker();
+            finishJob("Failed", error);
         }
     } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
         const auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
@@ -631,11 +674,12 @@ void Workspace::workerEvent(const QJsonObject &event)
         writeLog(QString::fromUtf8(bytes.left(4096)));
     } else if (kind == "log" || kind == "status") {
         writeLog(message);
-        if (kind == "status") statusBar()->showMessage(message);
+        if (kind == "status" && current()) statusBar()->showMessage(message);
     } else if (kind == "progress" && !active.isEmpty()) {
         const int value=qBound(0,qRound(event.value("value").toDouble()*100),100);
         progress->setValue(value);
-        if (auto record=jobs.find(active.value("id").toString());record!=jobs.end()) record->progress=value;
+        if (!current()) return;
+        if (auto record=jobs.find(id);record!=jobs.end()) record->progress=value;
         statusBar()->showMessage(message);
     } else if (kind == "error" && !active.isEmpty()) {
         paused = true;
@@ -646,6 +690,7 @@ void Workspace::workerEvent(const QJsonObject &event)
             const auto audio = entry.toObject();
             if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
             appendAudio(audio);
+            if (!current()) return;
             any = true;
             // Only expose canonical files inside this job's output directory.
             const auto root=QFileInfo(QDir(active.value("output").toString()).filePath(active.value("id").toString())).canonicalFilePath();
@@ -693,7 +738,8 @@ void Workspace::saveJobDiagnostics(const QString &state)
 
 void Workspace::finishJob(const QString &state, const QString &message)
 {
-    if (active.isEmpty()) return;
+    if (active.isEmpty() || finishingJob) return;
+    QScopedValueRollback guard(finishingJob, true);
     setJobState(active.value("id").toString(),state,message);
     writeLog(message);
     statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
@@ -730,6 +776,7 @@ void Workspace::retrySelectedJob()
 bool Workspace::cancelById(const QString &id)
 {
     if (!id.isEmpty() && active.value("id").toString()==id) {
+        if (finishingJob) return false;
         paused=true;
         stopWorker();
         finishJob("Cancelled");

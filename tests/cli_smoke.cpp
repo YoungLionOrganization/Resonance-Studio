@@ -179,9 +179,11 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             CHECK(audio.open(QIODevice::WriteOnly));
             CHECK(audio.write("test")==4);
             audio.close();
-            workerEvent(QJsonObject{{"event","metrics"},{"peak_allocated_bytes",12345}});
-            workerEvent(QJsonObject{{"event","result"},{"data",QJsonArray{
+            workerReady=true;
+            workerEvent(workerEpoch,QJsonObject{{"request_id",retry},{"event","metrics"},{"peak_allocated_bytes",12345}});
+            workerEvent(workerEpoch,QJsonObject{{"request_id",retry},{"event","result"},{"data",QJsonArray{
                 QJsonObject{{"path",audio.fileName()}}}}});
+            workerReady=false;
             const auto completed=call({"job","result",retry});
             CHECK(completed.value("status")=="completed" && completed.value("progress_percent")==100);
             const auto outputs=completed.value("outputs").toArray();

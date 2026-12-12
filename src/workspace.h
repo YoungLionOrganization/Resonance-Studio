@@ -84,7 +84,7 @@ private:
     void readWorker();
     void readWorkerDiagnostics();
     void rejectWorkerResponse();
-    void workerEvent(const QJsonObject &event);
+    void workerEvent(quint64 epoch, const QJsonObject &event);
     void finishJob(const QString &state, const QString &message = {});
     void cancelJob();
     void retrySelectedJob();
@@ -160,6 +160,7 @@ private:
     bool telemetryLimited = false;
     QString workerRepo, workerPython;
     bool workerReady = false, workerStopping = false, paused = false, closing = false;
+    bool finishingJob = false;
     quint64 workerEpoch = 0;
     QDockWidget *libraryDock{}, *queueDock{}, *trackDock{}, *advancedDock{}, *logDock{};
 };
