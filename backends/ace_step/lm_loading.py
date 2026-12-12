@@ -63,7 +63,9 @@ def offloaded_cache_supported():
     try:
         from transformers import DynamicCache
         return {'config','offloading','offload_only_non_sliding'} <= set(inspect.signature(DynamicCache).parameters)
-    except (ImportError,TypeError,ValueError):
+    except Exception:
+        # An unavailable optional cache implementation must not break the
+        # existing native-cache route.
         return False
 
 
@@ -85,6 +87,12 @@ def offloaded_lm_cache(model, geometry, emit, *, factory=None):
         from hardware import lm_cache_geometry
     if lm_cache_geometry(model.config.to_dict()) != geometry:
         raise RuntimeError("LM cache geometry differs from admitted checkpoint")
+    parameters = list(model.parameters())
+    if not parameters or any(not str(p.device).startswith('cuda') or p.is_meta
+                             or (p.is_floating_point() and str(p.dtype) != 'torch.bfloat16')
+                             for p in parameters):
+        raise RuntimeError("Offloaded LM cache requires resident CUDA BF16 weights")
+    del parameters
     original_forward, original_generate = model.forward, model.generate
     current = None
     forwards = 0
@@ -124,9 +132,10 @@ def offloaded_lm_cache(model, geometry, emit, *, factory=None):
 
     @wraps(original_generate)
     def generate(*args,**kwargs):
-        if kwargs.get('past_key_values') is not None or kwargs.get('cache_implementation') not in (None,'offloaded'):
-            raise RuntimeError("Conflicting LM cache options")
         cfg = kwargs.get('generation_config') or model.generation_config
+        if (kwargs.get('past_key_values') is not None or
+                kwargs.get('cache_implementation',getattr(cfg,'cache_implementation',None)) not in (None,'offloaded')):
+            raise RuntimeError("Conflicting LM cache options")
         for name in ('num_beams','num_return_sequences'):
             if kwargs.get(name,getattr(cfg,name,1)) != 1:
                 raise RuntimeError("Unsupported offloaded LM generation expansion")

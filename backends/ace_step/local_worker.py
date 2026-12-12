@@ -345,7 +345,7 @@ class Runtime:
         if lifecycle!='offloading':
             if settings.get('memory_mode')!='adaptive' and lifecycle!='auto':
                 raise RuntimeError('Component lifecycle requires Adaptive desktop profile')
-            if settings.get('memory_mode')=='adaptive' and settings['device'].startswith('cuda') and op=='generate' and work['task']=='text2music' and not any(raw.get(k) for k in ('sample_mode','use_format','src_audio','reference_audio','flow_edit_morph')) and not any(request.get('project',{}).get(k) for k in ('source','reference')):
+            if settings.get('memory_mode')=='adaptive' and settings['device'].startswith('cuda') and (op=='generate' or (op=='diagnose' and raw)) and work['task']=='text2music' and not any(raw.get(k) for k in ('sample_mode','use_format','src_audio','reference_audio','flow_edit_morph')) and not any(request.get('project',{}).get(k) for k in ('source','reference')):
                 from acestep.handler import AceStepHandler
                 work['lifecycle_eligible']=all(callable(getattr(AceStepHandler,k,None)) for k in (*LOADERS.values(),'_load_model_context','_recursive_to_device','_sync_alignment_config'))
                 if lm_required and work['lifecycle_eligible'] and offloaded_cache_supported():

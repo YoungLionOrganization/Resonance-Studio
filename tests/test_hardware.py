@@ -360,3 +360,15 @@ def test_long_sft_lm_cache_offload_fits_logged_resources(tmp_path):
     assert insufficient['gpu_stage_lm_over_budget']
     ample,_=cold_profile(p,w,memory,7,7.5775)
     assert not ample['lm_cache_offload']
+
+
+def test_offloaded_cache_geometry_rejects_unsupported_attention():
+    from backends.ace_step.hardware import lm_cache_geometry
+    config=dict(model_type='qwen3',num_hidden_layers=28,num_attention_heads=16,
+                num_key_value_heads=8,hidden_size=2048,head_dim=128,
+                max_position_embeddings=40960)
+    assert lm_cache_geometry(config)
+    assert lm_cache_geometry(dict(config,use_sliding_window=True)) is None
+    assert lm_cache_geometry(dict(config,model_type='unknown')) is None
+    assert lm_cache_geometry(dict(config,num_key_value_heads=3)) is None
+    assert lm_cache_geometry(dict(config,max_position_embeddings=2048)) is None
