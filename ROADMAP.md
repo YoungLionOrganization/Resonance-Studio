@@ -34,7 +34,7 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [x] 1.5 Bound frames, streams and errors — [Architecture L73–L75](ARCHITECTURE.md#L73-L75)
     - [x] 1.5.1 Bound Python worker protocol frames — [source test evidence](docs/runtime-priorities.md#worker-frame-recovery) — [Architecture L77–L79](ARCHITECTURE.md#L77-L79)
     - [x] 1.5.2 Bound native reads and diagnostics — [Qt subprocess evidence](docs/runtime-priorities.md#native-worker-streams) — [Architecture L81–L83](ARCHITECTURE.md#L81-L83)
-  - [ ] 1.6 Separate request identity and worker generation — [Architecture L85–L87](ARCHITECTURE.md#L85-L87)
+  - [x] 1.6 Separate request identity and worker generation — [worker and queue evidence](docs/runtime-priorities.md#request-and-process-identity) — [Architecture L85–L87](ARCHITECTURE.md#L85-L87)
   - [ ] 1.7 Maintain relocatable and Unicode paths — [Architecture L89–L91](ARCHITECTURE.md#L89-L91)
   - [ ] 1.8 Refine backend-independent controller — [Architecture L93–L95](ARCHITECTURE.md#L93-L95)
 

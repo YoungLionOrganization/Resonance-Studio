@@ -58,6 +58,24 @@ exceed the byte budget. Report metadata and formatting add bytes.
 Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
 Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
 optional diagnostic events. Waiting jobs retain their request snapshots.
+
+The protocol v1 `ready` event belongs to the process. For requests with
+a nonempty string `id` (up to 256 UTF-8 bytes), the worker echoes it as
+`request_id` on every job event, including errors. Standalone commands
+without an ID retain their original event shape. The Python adapter
+uses the current request context. Deferred callbacks must carry that
+context to preserve attribution. Runtime callbacks outside any request
+context are ignored.
+
+The desktop requires a matching `request_id` after the handshake. It
+ignores late events from a different job. A missing ID during an active
+job fails the job and stops the worker, so deploy the desktop and worker
+together. Each process launch owns a separate QProcess and a local
+generation counter. The counter stays constant across jobs on a warm
+worker. Qt checks it on callbacks and checks job ownership again after
+signals that can replace the active job. Shutdown ignores late callbacks.
+Raw stderr remains a process diagnostic channel.
+
 Restart on interpreter or repository changes; the worker rejects switching ACE
 checkouts in an existing process because Python's imported modules cannot be
 safely hot-swapped. Cancelling terminates the worker, not other applications. The wire keys remain stable and

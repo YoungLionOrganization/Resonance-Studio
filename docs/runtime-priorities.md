@@ -696,3 +696,29 @@ exact 8 MiB line and completed with a synthetic WAV. The log retained
 telemetry at the byte limit. These are application-level limits, not
 measurements of Qt internal buffering or process RSS. No ACE inference,
 Windows or macOS run was performed for this increment.
+
+## Request and process identity
+
+Requirement 1.6, `backends/ace_step/wire.py` and `src/workspace_queue.cpp`
+at `d4bc5c86fa799fa62887a3d485c30e58f8cc7a7a3470b20399305619b2b1a52c`.
+Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
+
+- `python -m pytest -q tests/test_wire.py tests/test_worker_protocol.py`
+  passed 14 tests. Events kept the originating ID in a delayed copied
+  context and errors did not leak IDs to later malformed requests.
+- `cmake --build "$B" -j4` with testing enabled and
+  `ctest --test-dir "$B" --output-on-failure` passed all eight tests.
+  `ctest --test-dir "$B" -R worker_streams --repeat until-fail:5 --output-on-failure`
+  passed five runs. Before the fix the second job failed with the first
+  job's delayed error. With `tests/worker_fixture/local_worker.py`,
+  `tests/worker_smoke.cpp` verified warm reuse, rejection of untagged
+  events, successful replacement inside a progress callback, an injected
+  old generation event carrying the current ID, and shutdown during a job.
+- With Cython 3.2.4, `CC=gcc CXX=g++ LDSHARED="gcc -shared" CFLAGS=-O0 python scripts/compile_backend.py --output ../scratch/identity-abi --parallel 4 --contract-tests`
+  passed 51 isolated tests. An isolated copy of `tests/test_wire.py`
+  with the compiled backend passed all four tests under
+  `python -E -s -B -m pytest -q test_wire.py` after confirming the
+  imported module was `wire.abi3.so`.
+
+These local tests used controlled workers and synthetic audio. Physical
+inference, other interpreters, Windows and macOS remain unverified here.
