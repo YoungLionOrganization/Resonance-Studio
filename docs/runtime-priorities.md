@@ -662,3 +662,16 @@ measurements or completions only when verified.
 - Runtime setup distinguishes ABI3 compatibility from the selected ACE source's declared Python compatibility range and refuses package installation into an incompatible interpreter. Native Cython release compilation disables Unix compiler debug information; installer size impact requires measurement.
 
 - Development: reported SFT + 1.7B LM + 260 s failed preflight (5.817 GiB LM estimate vs 5.545–5.707 GiB usable VRAM). Added capability-gated sequential CUDA BF16 KV-cache offload fallback using Transformers DynamicCache; bounded full-attention Qwen geometry, 4096 actual tokens and two CFG sequences, separate host/device guards, no reduced desktop reserve, no truncated tokens or precision change. Native cache remains preferred. Physical 260 s inference, output parity, CPU/VRAM/transfer costs and actual local Transformers compatibility still require qualification.
+
+## Worker frame recovery
+
+Requirement 1.5.1, `backends/ace_step/wire.py` at
+`0f218c0d5c33ce0022033c293ecc53aa7b2bca6722e40e5b28c068bc04016701`,
+Debian 13 x86-64, CPython 3.12.14.
+`python -m pytest -q tests/test_wire.py tests/test_worker_protocol.py`
+passed all 13 tests. The standalone process rejected invalid UTF-8 and
+an oversized line containing a shutdown suffix, processed the next
+exact-limit unload and rejected a final command missing LF as expected.
+In-memory tests confirmed oversized event rejection and bounded error
+messages. Native Qt stream handling and real inference remain unverified
+by these tests.
