@@ -74,6 +74,14 @@ Native C++23 Qt Widgets owns presentation and job coordination; Python owns tens
 
 **Contract / acceptance:** Limit request/event sizes, validate UTF-8/JSON shape, stdout protocol only and stderr diagnostics; test truncated, malformed and oversized lines.
 
+#### 1.5.1 Bound Python worker protocol frames
+
+Reject oversized, invalid UTF-8 and unterminated requests without dispatch. Drain oversized lines through LF and accept the next valid request. Bound serialized events and protocol error messages. See [process limits](docs/architecture.md#process-contract).
+
+#### 1.5.2 Bound native reads and diagnostics
+
+Bound Qt stdout and stderr processing, reject malformed or oversized events including complete lines, and handle truncated events at EOF. Verify recovery and diagnostic limits with a controlled worker.
+
 ### 1.6 Separate request identity and worker generation
 
 **Contract / acceptance:** Associate every event with current job and owned process; handle late events, restart, shutdown and reentrant callbacks without updating replacement state.

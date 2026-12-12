@@ -35,6 +35,12 @@ introduce a web service for local work.
 ## Process contract
 
 A single pending command per worker; newline-delimited UTF-8 JSON.
+The Python worker accepts requests up to 1 MiB and emits events up to
+8 MiB, including the final LF in both limits. Oversized requests are
+discarded through LF. Invalid UTF-8 and incomplete lines produce an error
+without dispatch. Oversized results produce an error instead of partial
+JSON. Protocol error messages are capped at 4096 characters. This cap
+does not apply to stderr tracebacks.
 Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
 Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
 optional diagnostic events. Waiting jobs retain their request snapshots.
