@@ -57,3 +57,32 @@ def test_invalid_numbers_oversized_events_and_long_errors_recover():
     assert '8 MiB' in events[2]['message']
     assert len(events[3]['message']) == 4096
     assert events[-1]['data'] == 'ok'
+
+
+def test_request_identity_survives_delayed_callbacks_and_resets_after_errors():
+    from contextvars import copy_context
+
+    class Runtime:
+        def __init__(self, emit):
+            self.emit = emit
+
+        def handle(self, request):
+            if request['id'] == 'first':
+                self.previous = copy_context()
+                self.emit('status', message='loading')
+                raise ValueError('failed')
+            self.previous.run(self.emit, 'progress', value=.75)
+            self.emit('metrics', request_id='wrong', value=1)
+            return []
+
+        def unload(self):
+            pass
+
+    source = BytesIO(b'{"op":"generate","id":"first"}\ninvalid\n'
+                     b'{"op":"generate","id":"second"}\n')
+    out = StringIO()
+    serve(Runtime, source, out, StringIO())
+    events = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [(e['event'], e.get('request_id')) for e in events] == [
+        ('ready', None), ('status', 'first'), ('error', 'first'), ('error', None),
+        ('progress', 'first'), ('metrics', 'second'), ('result', 'second')]

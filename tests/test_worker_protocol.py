@@ -87,6 +87,8 @@ def test_protocol_reuses_models_and_separates_logs(fake_engine, tmp_path):
     events = [json.loads(line) for line in run.stdout.splitlines()]
     assert events[0]["event"] == "ready"
     assert events[0]["protocol_version"] == 1
+    assert [e.get("request_id") for e in events if e["event"] in ("result", "error")] == [
+        "first", "second", "third", "invalid", None]
     results = [e["data"] for e in events if e["event"] == "result"]
     assert len(results) == 4
     assert all(Path(r[0]["path"]).read_bytes() == b"RIFFfake" for r in results[:3])
