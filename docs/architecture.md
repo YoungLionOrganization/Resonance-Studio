@@ -41,6 +41,20 @@ discarded through LF. Invalid UTF-8 and incomplete lines produce an error
 without dispatch. Oversized results produce an error instead of partial
 JSON. Protocol error messages are capped at 4096 characters. This cap
 does not apply to stderr tracebacks.
+
+The Qt queue reads both channels in chunks of at most 16 KiB. It checks
+the 8 MiB event limit before parsing complete lines and requires a final
+LF. On invalid UTF-8, malformed JSON, invalid event shape or truncated
+output, the queue pauses, fails the active job and stops its worker.
+Resume the queue or retry the job to start a fresh process.
+
+Per job, Qt displays up to 64 KiB of stderr and continues draining the
+pipe. It limits displayed worker messages to 4096 UTF-16 units and
+telemetry previews to 4096 bytes. Saved telemetry retains up to 8192
+events and 8 MiB of compact event JSON. The diagnostics report sets
+`event_limit_reached` when the count is reached or the next event would
+exceed the byte budget. Report metadata and formatting add bytes.
+
 Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
 Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
 optional diagnostic events. Waiting jobs retain their request snapshots.
