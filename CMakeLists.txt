@@ -22,7 +22,7 @@ set(RESONANCE_ACE_SOURCE "" CACHE PATH "Pinned ACE-Step source tree (no model we
 if(RESONANCE_INSTALLER AND Qt6_VERSION VERSION_LESS 6.7)
   message(FATAL_ERROR "Installer deployment requires Qt 6.7 or newer")
 endif()
-qt_add_executable(resonance-studio src/main.cpp src/workspace.cpp src/workspace_settings.cpp src/workspace_runtime.cpp src/workspace_queue.cpp src/workspace_library.cpp src/workspace.h src/audio_player.cpp src/audio_player.h src/audio_library.cpp src/audio_library.h src/hardware_monitor.cpp src/hardware_monitor.h src/generation_request.cpp src/model_catalog.cpp src/model_catalog.h src/runtime_paths.cpp src/runtime_paths.h resources/studio.qrc)
+qt_add_executable(resonance-studio src/generation_controller.cpp src/generation_controller.h src/main.cpp src/workspace.cpp src/workspace_settings.cpp src/workspace_runtime.cpp src/workspace_queue.cpp src/workspace_library.cpp src/workspace.h src/audio_player.cpp src/audio_player.h src/audio_library.cpp src/audio_library.h src/hardware_monitor.cpp src/hardware_monitor.h src/generation_request.cpp src/model_catalog.cpp src/model_catalog.h src/runtime_paths.cpp src/runtime_paths.h resources/studio.qrc)
 set_target_properties(resonance-studio PROPERTIES AUTORCC ON)
 target_link_libraries(resonance-studio PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia Qt6::Network)
 add_executable(resonance-cli src/cli.cpp src/local_session.h)
@@ -157,6 +157,13 @@ if(BUILD_TESTING)
   target_sources(resonance-studio PRIVATE tests/cli_smoke.cpp tests/worker_smoke.cpp)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_executable(generation_controller_tests tests/generation_controller.cpp
+      src/generation_controller.cpp src/generation_controller.h)
+    target_include_directories(generation_controller_tests PRIVATE src)
+    target_link_libraries(generation_controller_tests PRIVATE Qt6::Core)
+    add_test(NAME generation_controller COMMAND generation_controller_tests
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_fixture/local_worker.py")
+    set_tests_properties(generation_controller PROPERTIES TIMEOUT 30)
     add_executable(runtime_path_tests tests/runtime_paths.cpp src/runtime_paths.cpp)
     target_include_directories(runtime_path_tests PRIVATE src)
     target_link_libraries(runtime_path_tests PRIVATE Qt6::Core)
@@ -164,7 +171,9 @@ if(BUILD_TESTING)
       "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step")
     set_tests_properties(runtime_paths PROPERTIES TIMEOUT 60)
     add_test(NAME worker_streams COMMAND resonance-studio --smoke-test --worker-smoke-test "${Python3_EXECUTABLE}")
-    set_tests_properties(worker_streams PROPERTIES TIMEOUT 45 ENVIRONMENT
+    add_test(NAME worker_streams_headless COMMAND resonance-studio --smoke-test --headless --automation
+      --worker-smoke-test "${Python3_EXECUTABLE}")
+    set_tests_properties(worker_streams worker_streams_headless PROPERTIES TIMEOUT 45 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;RESONANCE_WORKER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_fixture")
   endif()
   target_compile_definitions(resonance-studio PRIVATE RESONANCE_CLI_SMOKE)

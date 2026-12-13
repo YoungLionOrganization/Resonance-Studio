@@ -29,7 +29,7 @@ void Workspace::offerRuntimeSetup()
 
 void Workspace::showRuntimeSetup()
 {
-    if (modelSetupRunning || !active.isEmpty() || !pending.isEmpty()) {
+    if (controller.setupRunning() || controller.busy()) {
         QMessageBox::warning(this,windowTitle(),trKey("Finish queued jobs before downloading models."));
         return;
     }
@@ -160,7 +160,7 @@ void Workspace::showRuntimeSetup()
         reset();
     });
     const auto launch=[&](const QString &exe,const QStringList &args){
-        modelSetupRunning=true;
+        controller.setSetupRunning(true);
         process.setProcessEnvironment(env);
 #ifdef Q_OS_WIN
         const auto supervisor=QDir(appDir).filePath("resonance-setup-supervisor.exe");
@@ -194,7 +194,7 @@ void Workspace::showRuntimeSetup()
             }
             ok=planAvailable && checkedPlan.value("ready").toBool();
         }
-        modelSetupRunning=false;
+        controller.setSetupRunning(false);
         if (installingPython) {
             installingPython=false;
             if (ok) {
@@ -216,7 +216,7 @@ void Workspace::showRuntimeSetup()
             prepared=false;planAvailable=false;checkedPlan={};checkedPython.clear();checkedVariant.clear();
             log->appendPlainText(trKey(ok?"Python installation completed.":"Python installation failed."));
             enabled();
-            startNext();
+            controller.startNext();
             return;
         }
         if (installing && ok) {
@@ -227,19 +227,19 @@ void Workspace::showRuntimeSetup()
         prepared=ok;probing=false;installing=false;
         log->appendPlainText(trKey(ok?"Runtime check passed.":"Runtime check failed."));
         enabled();
-        startNext();
+        controller.startNext();
     });
     connect(&process,&QProcess::errorOccurred,&dialog,[&](QProcess::ProcessError error){
         if (error!=QProcess::FailedToStart) return;
-        probeDeadline.stop();modelSetupRunning=false;probing=false;installing=false;installingPython=false;prepared=false;
-        log->appendPlainText(process.errorString());enabled();startNext();
+        probeDeadline.stop();controller.setSetupRunning(false);probing=false;installing=false;installingPython=false;prepared=false;
+        log->appendPlainText(process.errorString());enabled();controller.startNext();
     });
     if (installPython) {
         connect(installPython,&QPushButton::clicked,&dialog,[&]{
-            if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+            if (controller.busy() || controller.setupRunning()) return;
             if (QMessageBox::question(&dialog,dialog.windowTitle(),
                 trKey("Download a relocatable Python 3.12 interpreter using uv? Existing environments are not modified."))!=QMessageBox::Yes) return;
-            if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+            if (controller.busy() || controller.setupRunning()) return;
             installingPython=true;probing=false;installing=false;prepared=false;log->clear();
             const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
             if (root.isEmpty()) { installingPython=false; return; }
@@ -256,7 +256,7 @@ void Workspace::showRuntimeSetup()
         });
     }
     connect(check,&QPushButton::clicked,&dialog,[&]{
-        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        if (controller.busy() || controller.setupRunning()) return;
         checkedPython=pythonInterpreter(python->currentText());checkedVariant=variant->currentData().toString();
         prepared=false;planAvailable=false;checkedPlan={};probing=true;installing=false;log->clear();
         QStringList args{"-E","-s","-B","-u",script,"--ace-source",source,"--variant",checkedVariant};
@@ -269,7 +269,7 @@ void Workspace::showRuntimeSetup()
         probeDeadline.start(90000);
     });
     connect(install,&QPushButton::clicked,&dialog,[&]{
-        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        if (controller.busy() || controller.setupRunning()) return;
         if (!planAvailable || checkedPython!=pythonInterpreter(python->currentText()) ||
             checkedVariant!=variant->currentData().toString()) return;
         QStringList wanted,preserved;
@@ -279,7 +279,7 @@ void Workspace::showRuntimeSetup()
             +"\n\n"+trKey("Reuse:")+" "+preserved.join(", ")+"\n\n"+trKey("Install:")+" "+wanted.join(", ")
             +"\n\n"+trKey("Download size is not yet known. Dependency resolution may require additional packages.");
         if (QMessageBox::question(&dialog,dialog.windowTitle(),summary)!=QMessageBox::Yes) return;
-        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) return;
+        if (controller.busy() || controller.setupRunning()) return;
         const auto root=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         if (root.isEmpty()) return;
         managed=QDir(root).filePath("runtime/environments/"+QUuid::createUuid().toString(QUuid::WithoutBraces));
@@ -288,7 +288,7 @@ void Workspace::showRuntimeSetup()
                               "--install",managed,"--requirements",requirements});
     });
     connect(use,&QPushButton::clicked,&dialog,[&]{
-        if (!prepared || modelSetupRunning || !active.isEmpty() || !pending.isEmpty()) return;
+        if (!prepared || controller.setupRunning() || controller.busy()) return;
         settings.setValue("ace-env",checkedPython);
         if (checkedVariant=="cpu") settings.setValue("ace-device","cpu");
         else if (checkedVariant=="cu128") settings.setValue("ace-device","cuda");
@@ -305,8 +305,8 @@ void Workspace::showRuntimeSetup()
     if (process.state()!=QProcess::NotRunning) {
         cancelProcess();process.waitForFinished(3000);
     }
-    modelSetupRunning=false;
-    startNext();
+    controller.setSetupRunning(false);
+    controller.startNext();
     if (dialog.result()==QDialog::Accepted && !QFileInfo(QDir(repo).filePath("acestep")).isDir())
         showModelManager();
 }

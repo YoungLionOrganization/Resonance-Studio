@@ -1,0 +1,62 @@
+#include "generation_controller.h"
+#include <QCoreApplication>
+#include <QDebug>
+#include <QTemporaryDir>
+#include <QTimer>
+
+#define CHECK(expr) do { if (!(expr)) { qCritical() << "Failed:" << #expr << __LINE__; return 1; } } while (false)
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto args=app.arguments();
+    QTemporaryDir root;
+    CHECK(root.isValid() && args.size()==3);
+
+    // Use the controlled pipe without a workspace, ACE checkout or settings.
+    const WorkerLaunch launch{args[1],root.path(),{"-E","-B","-u",args[2]},QProcessEnvironment::systemEnvironment()};
+    GenerationController queue([&](const QJsonObject &) { return launch; },
+                               [](const QString &key) { return key; });
+    const auto &jobs=queue.records();
+    const auto request=[&](const QString &id) {
+        return QJsonObject{{"op","generate"},{"id",id},{"output",root.path()},
+                           {"params",QJsonObject{{"seed",42}}}};
+    };
+    queue.setSetupRunning(true);
+    auto first=request("warm");
+    CHECK(queue.enqueue(first));
+    first.insert("params",QJsonObject{{"seed",17}});
+    CHECK(!queue.enqueue(first));
+    CHECK(jobs["warm"].request.value("params").toObject().value("seed")==42);
+    CHECK(queue.enqueue(request("next")) && !queue.workerRunning());
+    CHECK(queue.enqueue(request("cancel")) && queue.cancelById("cancel"));
+    CHECK(!queue.cancelById("cancel") && queue.retryJob("next",false).isEmpty());
+    const auto retry=queue.retryJob("cancel",false);
+    CHECK(!retry.isEmpty() && retry!="cancel" && jobs[retry].request.value("retry_of")=="cancel");
+    CHECK(jobs[retry].request.value("params")==jobs["cancel"].request.value("params"));
+    CHECK(queue.cancelById(retry) && queue.waitingCount()==2);
+
+    QStringList finished;
+    QObject::connect(&queue, &GenerationController::jobFinished, &app,
+                     [&](const QString &state, const QString &) {
+        finished.append(state);
+        if (finished.size()==1 && queue.isPaused() && queue.isReady() && queue.waitingCount()==1)
+            queue.setQueuePaused(false);
+        else
+            app.exit(0);
+    });
+    queue.setQueuePaused(true);
+    queue.setSetupRunning(false);
+    queue.startNext();
+    CHECK(!queue.workerRunning());
+    queue.setQueuePaused(false);
+    CHECK(queue.currentRequest().value("id")=="warm");
+    QTimer::singleShot(15000,&app,[&] { app.exit(2); });
+    CHECK(app.exec()==0);
+    CHECK(finished==QStringList({"Failed","Completed"}));
+    CHECK(jobs["warm"].message=="first done" && jobs["next"].progress==100);
+    CHECK(jobs["next"].outputs.size()==1 && !queue.busy());
+    queue.shutdown();
+    CHECK(!queue.workerRunning() && !queue.enqueue(request("closed")));
+    return 0;
+}

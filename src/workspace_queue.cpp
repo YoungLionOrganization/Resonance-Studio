@@ -6,56 +6,39 @@
 #include <QJsonDocument>
 #include <QDir>
 #include <QFileInfo>
-#include <QStandardPaths>
-#include "runtime_paths.h"
 #include "model_catalog.h"
 #include "audio_library.h"
-#include <QProcessEnvironment>
-#include <QSaveFile>
-#include <QUuid>
 #include <QDateTime>
-#include <QTimer>
-#include <QScopedValueRollback>
 
-void Workspace::setupWorker()
+void Workspace::connectGeneration()
 {
-    // A QProcess and its signal connections belong to exactly one launch.
-    if (worker) {
-        worker->disconnect(this);
-        worker->deleteLater();
-    }
-    const auto epoch = ++workerEpoch;
-    const auto current = [this, epoch] { return !closing && epoch == workerEpoch; };
-    worker = new QProcess(this);
-    worker->setProcessChannelMode(QProcess::SeparateChannels);
-    connect(worker, &QProcess::readyReadStandardOutput, this, [this, current] { if (current()) readWorker(); });
-    connect(worker, &QProcess::readyReadStandardError, this, [this, current] { if (current()) readWorkerDiagnostics(); });
-    connect(worker, &QProcess::errorOccurred, this, [this, current](QProcess::ProcessError error) {
-        if (!current()) return;
-        if (error == QProcess::FailedToStart) {
-            workerReady = false;
-            workerStopping = false;
-            paused = true;
-            finishJob("Failed", worker->errorString());
+    connect(&controller, &GenerationController::jobAdded, this, &Workspace::appendJobRow);
+    connect(&controller, &GenerationController::stateChanged, this,
+            [this](int row, const QString &state, const QString &message) {
+        if (auto *item=queueTable->item(row,1)) {
+            item->setData(Qt::UserRole,state);
+            item->setText(trKey(state));
+            item->setToolTip(message);
+        }
+        if (state=="Running") {
+            const auto engine=controller.currentRequest().value("engine").toObject();
+            idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
+            idleSinceMs=0;
+            idlePressureSamples=0;
+            progress->show();
         }
     });
-    connect(worker, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, current](int, QProcess::ExitStatus) {
-        if (!current()) return;
-        readWorkerDiagnostics();
-        if (!current()) return;
-        readWorker();
-        if (!current()) return;
-        if (!workerBuffer.isEmpty() && !workerStopping && !closing) rejectWorkerResponse();
-        if (!current()) return;
-        workerReady = false;
-        workerStopping = false;
-        workerBuffer.clear();
-        if (!active.isEmpty()) {
-            paused = true;
-            finishJob("Failed", trKey("Worker exited unexpectedly."));
-        }
-        if (current()) QTimer::singleShot(0, this, [this, current] { if (current()) startNext(); });
+    connect(&controller, &GenerationController::progressChanged, progress, &QProgressBar::setValue);
+    connect(&controller, &GenerationController::queueChanged, this, &Workspace::updateQueueActions);
+    connect(&controller, &GenerationController::logMessage, this, &Workspace::writeLog);
+    connect(&controller, &GenerationController::audioReady, this, &Workspace::appendAudio);
+    connect(&controller, &GenerationController::statusMessage, this,
+            [this](const QString &message) { statusBar()->showMessage(message); });
+    connect(&controller, &GenerationController::jobFinished, this,
+            [this](const QString &state, const QString &message) {
+        idleSinceMs=QDateTime::currentMSecsSinceEpoch();
+        progress->hide();
+        statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
     });
 }
 
@@ -66,8 +49,8 @@ void Workspace::writeLog(const QString &message)
 
 void Workspace::updateQueueActions()
 {
-    if (cancelAction) cancelAction->setEnabled(!active.isEmpty());
-    if (resumeAction) resumeAction->setEnabled(paused && !pending.isEmpty());
+    if (cancelAction) cancelAction->setEnabled(!controller.currentRequest().isEmpty());
+    if (resumeAction) resumeAction->setEnabled(controller.isPaused() && controller.waitingCount()>0);
     if (!queueTable || !retryButton || !removeButton) return;
     const auto *state = queueTable->item(queueTable->currentRow(), 1);
     const auto key = state ? state->data(Qt::UserRole).toString() : QString{};
@@ -84,26 +67,21 @@ void Workspace::enqueue()
 
 QString Workspace::enqueueSnapshot(const QJsonObject &snapshot,QString *error)
 {
-    if (closing) { if (error) *error="Session is closing."; return {}; }
+    if (controller.isClosing()) { if (error) *error="Session is closing."; return {}; }
     const auto job = generationRequest(snapshot, schema, engineSettings(), outputDirectory(), error);
     if (job.isEmpty()) return {};
     const auto id = job.value("id").toString();
-    appendJob(job);
+    if (!controller.enqueue(job)) return {};
     if(settings.value("show-queue-on-generate",true).toBool()){
         queueDock->show();queueDock->raise();
     }
-    startNext();
-    updateQueueActions();
     return id;
 }
 
-void Workspace::appendJob(QJsonObject job)
+void Workspace::appendJobRow(const QJsonObject &job)
 {
     const auto id=job.value("id").toString();
-    const int row=queueTable->rowCount();
-    job.insert("row",row);
-    jobs.insert(id,JobRecord{job});
-    jobOrder.append(id);
+    const int row=job.value("row").toInt();
     queueTable->insertRow(row);
     const auto title=job.value("project").toObject().value("title").toString();
     auto *name=new QTableWidgetItem(title.isEmpty()?trKey("Untitled"):title);
@@ -112,28 +90,15 @@ void Workspace::appendJob(QJsonObject job)
     auto *state=new QTableWidgetItem(trKey("Waiting"));
     state->setData(Qt::UserRole,"Waiting");
     queueTable->setItem(row,1,state);
-    pending.enqueue(job);
-}
-
-void Workspace::setJobState(const QString &id,const QString &state,const QString &message)
-{
-    auto record=jobs.find(id);
-    if (record==jobs.end()) return;
-    record->state=state;
-    record->message=message;
-    if (state=="Completed") record->progress=100;
-    if (auto *item=queueTable->item(record->request.value("row").toInt(),1)) {
-        item->setData(Qt::UserRole,state);
-        item->setText(trKey(state));
-        item->setToolTip(message);
-    }
 }
 
 QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &params,bool allowGenerate,bool allowControl,bool allowResults)
 {
     using local_session::error;
     using local_session::result;
-    if (closing) return error("session_closing","Session is closing");
+    const auto &jobs=controller.records();
+    const auto &jobOrder=controller.order();
+    if (controller.isClosing()) return error("session_closing","Session is closing");
     if (method=="capabilities") {
         QJsonArray methods{"capabilities","status","models.list","models.info","queue.list","job.status","hardware.status"};
         if (allowGenerate) methods.append("generate");
@@ -145,9 +110,9 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
                        {"results_enabled",allowResults},{"transport","local-json-lines"}});
     }
     if (method=="status")
-        return result({{"paused",paused},{"pending",qint64(pending.size())},
-                       {"active_job_id",active.value("id").toString()},
-                       {"worker_running",worker->state()!=QProcess::NotRunning}});
+        return result({{"paused",controller.isPaused()},{"pending",qint64(controller.waitingCount())},
+                       {"active_job_id",controller.currentRequest().value("id").toString()},
+                       {"worker_running",controller.workerRunning()}});
     if (method=="hardware.status") {
         // Reuse the asynchronous desktop monitor; never launch a probe on
         // the GUI thread in response to an automation request.
@@ -165,8 +130,8 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         if (!allowControl || (method=="queue.resume" && !allowGenerate))
             return error("permission_denied","Queue control requires --automation-control; resume also requires --automation-generate");
         if (!params.isEmpty()) return error("invalid_params","Queue control takes no parameters");
-        setQueuePaused(method=="queue.pause");
-        return result({{"paused",paused},{"pending",qint64(pending.size())}});
+        controller.setQueuePaused(method=="queue.pause");
+        return result({{"paused",controller.isPaused()},{"pending",qint64(controller.waitingCount())}});
     }
     if (method=="models.list") {
         const auto engine=engineSettings();
@@ -201,7 +166,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         }
         return result(data);
     }
-    const auto jobInfo=[this](const QString &id) {
+    const auto jobInfo=[&jobs](const QString &id) {
         const auto record=jobs.constFind(id);
         if (record==jobs.cend()) return QJsonObject{};
         const auto &job=record->request;
@@ -298,11 +263,11 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
             return result(data);
         }
         if (method=="job.cancel") {
-            if (!cancelById(id)) return error("invalid_job_state","Only waiting or running jobs can be cancelled");
+            if (!controller.cancelById(id)) return error("invalid_job_state","Only waiting or running jobs can be cancelled");
             return result(jobInfo(id));
         }
-        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
-        const auto retry=retryJob(id,false);
+        if (controller.waitingCount()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
+        const auto retry=controller.retryJob(id,false);
         if (retry.isEmpty()) return error("invalid_job_state","Only failed or cancelled jobs can be retried");
         return result({{"job_id",retry},{"retry_of",id},{"accepted",true}});
     }
@@ -332,7 +297,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
             if (generationKeys.size()>=4096)
                 return error("idempotency_capacity","Session idempotency key capacity reached");
         }
-        if (pending.size()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
+        if (controller.waitingCount()>=32) return error("queue_full","External generation limit is 32 waiting jobs");
         const auto prompt=params.value("prompt");
         const auto duration=params.value("duration");
         const auto instrumentalValue=params.value("instrumental");
@@ -384,332 +349,10 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     return error("unknown_method","Unsupported local session method");
 }
 
-void Workspace::setQueuePaused(bool value)
-{
-    paused=value;
-    if (!paused) startNext();
-    updateQueueActions();
-}
-
-void Workspace::startNext()
-{
-    if (closing || paused || workerStopping || finishingJob || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
-    const auto engine = pending.head().value("engine").toObject();
-    const auto repo = engine.value("repo").toString();
-    const auto python = pythonInterpreter(engine.value("env").toString());
-    if (worker->state() != QProcess::NotRunning && (repo != workerRepo || python != workerPython)) {
-        stopWorker();
-        return;
-    }
-    active = pending.dequeue();
-    idleAdaptive=engine.value("memory_mode").toString()=="adaptive";
-    idleSinceMs=0;idlePressureSamples=0;
-    activeTelemetry = QJsonArray{};
-    workerDiagnosticBytes = telemetryBytes = 0;
-    telemetryLimited = false;
-    const auto id = active.value("id").toString();
-    const auto starting = [this, id] { return !closing && active.value("id").toString() == id; };
-    setJobState(id,"Running");
-    if (!starting()) return;
-    progress->setValue(0);
-    if (!starting()) return;
-    progress->show();
-    updateQueueActions();
-    if (!starting()) return;
-    if (worker->state() == QProcess::NotRunning) {
-        const auto script = workerScript(QCoreApplication::applicationDirPath(), qEnvironmentVariable("RESONANCE_WORKER_DIR"));
-        if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
-            !QFileInfo(QDir(repo).filePath("acestep")).isDir()) {
-            paused = true;
-            finishJob("Failed", trKey("Backend or Python environment not found."));
-            return;
-        }
-        if (!worker->program().isEmpty()) setupWorker();
-        workerRepo = repo;
-        workerPython = python;
-        workerReady = false;
-        workerBuffer.clear();
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert("PYTHONUTF8", "1");
-        env.remove("PYTHONHOME");
-        env.remove("PYTHONPATH");
-        env.insert("PYTHONNOUSERSITE","1");
-        env.insert("PYTHONDONTWRITEBYTECODE","1");
-        env.insert("HF_HUB_OFFLINE", "1");
-        env.insert("TRANSFORMERS_OFFLINE", "1");
-        worker->setProcessEnvironment(env);
-        worker->setWorkingDirectory(repo);
-        worker->setProgram(python);
-        worker->setArguments({"-u", script});
-        const auto epoch = workerEpoch;
-        worker->start();
-        QTimer::singleShot(20000, this, [this, epoch, starting] {
-            if (epoch != workerEpoch || workerReady || workerStopping || !starting()) return;
-            paused = true;
-            stopWorker();
-            finishJob("Failed", trKey("Worker exited unexpectedly."));
-        });
-    } else if (workerReady) {
-        if (worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact) + '\n') < 0) {
-            paused = true;
-            const auto error = worker->errorString();
-            stopWorker();
-            finishJob("Failed", error);
-        }
-    }
-}
-
-namespace {
-constexpr qsizetype MaxWorkerFrame = 8 * 1024 * 1024; // Includes LF, as in wire.py.
-constexpr qsizetype MaxTelemetry = 8 * 1024 * 1024;
-constexpr qsizetype MaxDiagnostics = 64 * 1024;
-constexpr qsizetype ReadChunk = 16 * 1024;
-
-bool validWorkerEvent(const QJsonObject &event)
-{
-    const auto kind = event.value("event").toString();
-    if (kind.isEmpty()) return false;
-    if (kind == "result") {
-        const auto data = event.value("data");
-        if (!data.isArray()) return false;
-        for (const auto &audio : data.toArray())
-            if (audio.toObject().value("path").toString().isEmpty()) return false;
-    }
-    if (kind == "error" || kind == "log" || kind == "status")
-        return event.value("message").isString();
-    if (kind == "progress") {
-        const auto value = event.value("value").toDouble(-1);
-        return value >= 0 && value <= 1;
-    }
-    // Version negotiation and optional diagnostic events remain extensible.
-    return true;
-}
-}
-
-void Workspace::readWorkerDiagnostics()
-{
-    // Keep draining after the display budget is exhausted so the worker can write.
-    const auto epoch = workerEpoch;
-    while (!closing && epoch == workerEpoch) {
-        worker->setReadChannel(QProcess::StandardError);
-        const auto bytes = worker->read(ReadChunk);
-        worker->setReadChannel(QProcess::StandardOutput);
-        if (bytes.isEmpty()) break;
-        if (workerStopping) continue;
-        const auto count = qMin(bytes.size(), MaxDiagnostics - workerDiagnosticBytes);
-        if (count > 0) {
-            workerDiagnosticBytes += count;
-            auto text = QString::fromUtf8(bytes.constData(), count).trimmed();
-            if (workerDiagnosticBytes == MaxDiagnostics) text += QStringLiteral("…");
-            writeLog(text);
-        }
-    }
-}
-
-void Workspace::rejectWorkerResponse()
-{
-    workerBuffer.clear();
-    paused = true;
-    stopWorker();
-    const auto message = trKey("Invalid or incomplete worker response.");
-    if (active.isEmpty()) writeLog(message);
-    else finishJob("Failed", message);
-}
-
-void Workspace::readWorker()
-{
-    const auto epoch = workerEpoch;
-    char chunk[ReadChunk + 1];
-    while (!closing && epoch == workerEpoch && worker->bytesAvailable() > 0) {
-        const auto size = worker->readLine(chunk, sizeof(chunk));
-        if (size <= 0) break;
-        if (closing || workerStopping) continue;
-        const bool complete = chunk[size - 1] == '\n';
-        const auto total = workerBuffer.size() + size;
-        if (total > MaxWorkerFrame || (!complete && total == MaxWorkerFrame)) {
-            rejectWorkerResponse();
-            return;
-        }
-        workerBuffer.append(chunk, size);
-        if (!complete) continue;
-        const auto doc = workerBuffer.isValidUtf8()
-            ? QJsonDocument::fromJson(workerBuffer) : QJsonDocument{};
-        workerBuffer.clear();
-        if (!doc.isObject()) {
-            rejectWorkerResponse();
-            return;
-        }
-        workerEvent(epoch, doc.object());
-    }
-}
-
-void Workspace::workerEvent(quint64 epoch, const QJsonObject &event)
-{
-    if (closing || workerStopping || epoch != workerEpoch || finishingJob) return;
-    const auto kind = event.value("event").toString();
-    const auto id = event.value("request_id").toString();
-    const auto current = [this, epoch, id] {
-        return !closing && !workerStopping && epoch == workerEpoch && active.value("id").toString() == id;
-    };
-    if (kind == "ready") {
-        if (event.contains("request_id")) return;
-    } else {
-        if (active.isEmpty()) return;
-        if (!workerReady || id.isEmpty()) {
-            rejectWorkerResponse();
-            return;
-        }
-        if (!current()) return;
-        if (!validWorkerEvent(event)) {
-            rejectWorkerResponse();
-            return;
-        }
-    }
-    const auto message = event.value("message").toString().left(4096);
-    if (kind == "ready") {
-        if (workerReady) return;
-        if (event.value("protocol_version").toInt(-1)!=1) {
-            paused=true;
-            stopWorker();
-            finishJob("Failed",trKey("Incompatible worker protocol. Reinstall matching application and backend."));
-            return;
-        }
-        workerReady = true;
-        if (!active.isEmpty() && worker->write(QJsonDocument(active).toJson(QJsonDocument::Compact)+'\n') < 0) {
-            paused = true;
-            const auto error = worker->errorString();
-            stopWorker();
-            finishJob("Failed", error);
-        }
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
-        const auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
-        if (!active.isEmpty() && !telemetryLimited) {
-            if (activeTelemetry.size() >= 8192 || telemetryBytes + bytes.size() > MaxTelemetry) {
-                telemetryLimited = true;
-            } else {
-                activeTelemetry.append(event);
-                telemetryBytes += bytes.size();
-            }
-        }
-        writeLog(QString::fromUtf8(bytes.left(4096)));
-    } else if (kind == "log" || kind == "status") {
-        writeLog(message);
-        if (kind == "status" && current()) statusBar()->showMessage(message);
-    } else if (kind == "progress" && !active.isEmpty()) {
-        const int value=qBound(0,qRound(event.value("value").toDouble()*100),100);
-        progress->setValue(value);
-        if (!current()) return;
-        if (auto record=jobs.find(id);record!=jobs.end()) record->progress=value;
-        statusBar()->showMessage(message);
-    } else if (kind == "error" && !active.isEmpty()) {
-        paused = true;
-        finishJob("Failed", message);
-    } else if (kind == "result" && !active.isEmpty()) {
-        bool any = false;
-        for (const auto &entry : event.value("data").toArray()) {
-            const auto audio = entry.toObject();
-            if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
-            appendAudio(audio);
-            if (!current()) return;
-            any = true;
-            // Only expose canonical files inside this job's output directory.
-            const auto root=QFileInfo(QDir(active.value("output").toString()).filePath(active.value("id").toString())).canonicalFilePath();
-            const auto path=QFileInfo(audio.value("path").toString()).canonicalFilePath();
-            const auto relative=QDir(root).relativeFilePath(path);
-            if (!root.isEmpty() && !path.isEmpty() && relative!=".." && !relative.startsWith("../") &&
-                !QDir::isAbsolutePath(relative)) {
-                if (auto record=jobs.find(active.value("id").toString());record!=jobs.end())
-                    record->outputs.append(QJsonObject{{"path",path}});
-            }
-        }
-        if (!any) paused = true;
-        finishJob(any ? "Completed" : "Failed", any ? QString{} : trKey("No valid audio returned."));
-    }
-}
-
-void Workspace::saveJobDiagnostics(const QString &state)
-{
-    if(active.isEmpty() || (activeTelemetry.isEmpty() && !telemetryLimited))return;
-    const auto id=active.value("id").toString();
-    if(id.isEmpty()||QFileInfo(id).fileName()!=id)return;
-    const auto directory=QDir(active.value("output").toString()).filePath(id);
-    if(!QDir().mkpath(directory))return;
-    const auto params=active.value("params").toObject(),engine=active.value("engine").toObject();
-    const QJsonObject document{{"schema_version",1},{"job_id",id},{"status",state},
-        {"recorded_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-        {"model",params.value("model").toString(engine.value("config").toString())},
-        {"lm",engine.value("lm")},{"lm_enabled",engine.value("init_llm")},
-        {"duration",params.value("audio_duration")},{"steps",params.value("inference_steps")},
-        {"profile",engine.value("memory_mode")},{"device",engine.value("device")},
-        {"events",activeTelemetry},{"event_limit_reached",telemetryLimited || activeTelemetry.size()>=8192}};
-    QSaveFile file(QDir(directory).filePath("diagnostics.json"));
-    const auto bytes=QJsonDocument(document).toJson(QJsonDocument::Indented);
-    if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit()) {
-        writeLog(trKey("Could not save file.")+": "+file.fileName());
-        return;
-    }
-    // Only advertise diagnostics actually written by this job.
-    const auto path=QFileInfo(file.fileName()).canonicalFilePath();
-    const auto root=QFileInfo(directory).canonicalFilePath();
-    if (!root.isEmpty() && !path.isEmpty() && QFileInfo(path).absolutePath()==root) {
-        if (auto record=jobs.find(id);record!=jobs.end()) record->diagnosticsPath=path;
-    }
-}
-
-void Workspace::finishJob(const QString &state, const QString &message)
-{
-    if (active.isEmpty() || finishingJob) return;
-    QScopedValueRollback guard(finishingJob, true);
-    setJobState(active.value("id").toString(),state,message);
-    writeLog(message);
-    statusBar()->showMessage(message.isEmpty() ? trKey(state) : message, 6000);
-    saveJobDiagnostics(state);
-    activeTelemetry=QJsonArray{};
-    active = {};
-    idleSinceMs=QDateTime::currentMSecsSinceEpoch();
-    progress->hide();
-    updateQueueActions();
-    if (!closing && !paused) QTimer::singleShot(0, this, [this] { startNext(); });
-}
-
-QString Workspace::retryJob(const QString &id,bool resume)
-{
-    const auto record=jobs.constFind(id);
-    if (record==jobs.cend() || (record->state!="Failed" && record->state!="Cancelled")) return {};
-    auto job=record->request;
-    const auto newId=QUuid::createUuid().toString(QUuid::WithoutBraces);
-    job.insert("id",newId);
-    job.insert("retry_of",id);
-    appendJob(job);
-    if (resume) paused=false;
-    startNext();
-    updateQueueActions();
-    return newId;
-}
-
 void Workspace::retrySelectedJob()
 {
     const auto *name=queueTable->item(queueTable->currentRow(),0);
-    if (name) retryJob(name->data(Qt::UserRole).toString(),true);
-}
-
-bool Workspace::cancelById(const QString &id)
-{
-    if (!id.isEmpty() && active.value("id").toString()==id) {
-        if (finishingJob) return false;
-        paused=true;
-        stopWorker();
-        finishJob("Cancelled");
-        return true;
-    }
-    for (qsizetype i=0;i<pending.size();++i) {
-        if (pending.at(i).value("id").toString()!=id) continue;
-        pending.removeAt(i);
-        setJobState(id,"Cancelled");
-        updateQueueActions();
-        return true;
-    }
-    return false;
+    if (name) controller.retryJob(name->data(Qt::UserRole).toString(),true);
 }
 
 void Workspace::removeSelectedJob()
@@ -717,23 +360,14 @@ void Workspace::removeSelectedJob()
     const auto *name=queueTable->item(queueTable->currentRow(),0);
     const auto *state=queueTable->item(queueTable->currentRow(),1);
     if (name && state && state->data(Qt::UserRole).toString()=="Waiting")
-        cancelById(name->data(Qt::UserRole).toString());
+        controller.cancelById(name->data(Qt::UserRole).toString());
 }
 
 void Workspace::cancelJob()
 {
-    if (active.isEmpty()) return;
-    const auto id=active.value("id").toString();
+    if (controller.currentRequest().isEmpty()) return;
+    const auto id=controller.currentRequest().value("id").toString();
     if (QMessageBox::question(this,windowTitle(),trKey("Cancel active inference?"))!=QMessageBox::Yes) return;
     // A nested dialog event loop may have completed the original job.
-    if (active.value("id").toString()==id) cancelById(id);
+    if (controller.currentRequest().value("id").toString()==id) controller.cancelById(id);
 }
-
-void Workspace::stopWorker()
-{
-    if (worker->state() == QProcess::NotRunning) return;
-    workerStopping = true;
-    workerReady = false;
-    worker->kill();
-}
-
