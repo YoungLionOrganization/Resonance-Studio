@@ -35,7 +35,21 @@ if job["id"] == "warm":
 limit = 8 * 1024 * 1024
 case = job["id"]
 status = frame(case, "status", message="ok").rstrip()
-if case == "recover":
+if case.startswith("interrupt-"):
+    _, stage, action = case.split("-")
+    out.write(frame(case, "status", message="loading"))
+    if stage == "generation":
+        out.write(frame(case, "progress", value=.5, message=case))
+    else:
+        out.write(frame(case, "status", message=case))
+    if action == "eof":
+        sys.exit(0)
+    # The test cancels the job or kills this process while it waits.
+    sys.stdin.buffer.read()
+    sys.exit(1)
+if case.startswith("after-"):
+    out.write(frame(case, "status", message=case))
+elif case == "recover":
     sys.stderr.buffer.write(b"x" * (256 * 1024) + b"discarded-tail")
     out.write(frame(case, "metrics", value=1))
     # Second event fits the wire limit but exceeds remaining telemetry space.
