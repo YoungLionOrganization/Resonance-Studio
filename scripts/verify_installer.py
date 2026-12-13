@@ -13,6 +13,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -238,8 +239,18 @@ def main():
             case("purge",lambda:run("purge",[maintenance,*common,"purge"]))
             def preserved():
                 assert all(p.read_bytes()==b"must survive" for p in sentinels)
+                # On Windows IFW can remove its running maintenance executable
+                # from a child process after the purge command returns.
+                deadline = time.monotonic() + (20 if os.name == "nt" else 0)
+                while True:
+                    leftovers = sorted(p.relative_to(prefix).as_posix()
+                                       for p in prefix.rglob("*") if p.is_file() or p.is_symlink())
+                    if not leftovers:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Installation left files behind: " + ", ".join(leftovers[:20]))
+                    time.sleep(0.25)
                 assert not (native/("resonance-studio"+suffix)).exists()
-                assert not any(p.is_file() for p in prefix.rglob("*")), "Installation left files behind"
             case("preservation",preserved)
         except Exception as exc:
             report["error"] = str(exc)
