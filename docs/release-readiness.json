@@ -2,7 +2,7 @@
   "schema_version": 1,
   "release_version": "0.1.0",
   "verdict": "NOT_READY_RELEASE_BLOCKERS_REMAIN",
-  "recorded_at_utc": "2026-12-13 17:58:25 UTC",
+  "recorded_at_utc": "2026-12-13 18:15:04 UTC",
   "starting_revision": "d9468113343b1f53423f95652208c6631ad022b6fcdd9a2a554e948f385671f1",
   "main_revision": "7aa7f7afebb1ee0760dfb9db4548f2ce897518f54b7c51adfca3727d47a7b1e5",
   "hosted_ace_revision": "dce621408bee8c31b4fcf4811682eb9359e1bc94",
@@ -72,12 +72,74 @@
     ]
   },
   "current_candidate": {
-    "status": "FAIL",
-    "source_commit": "25cf0efed425de15538c841a4f9df34946b12f75607b5a507c16d705c41f2d35",
+    "status": "PASS",
+    "source_commit": "466eb73136396e21e64a132cb2ee023271db6e76ce3326d21a48c149aced2340",
+    "branch_head": "c1bf9a6058c3a1a67b0a0489d9ccee7e1e20846ddc9107411678962b9ff565ba",
     "pull_request_url": "https://github.com/YoungLionOrganization/Resonance-Studio/pull/4",
-    "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268",
-    "publish_validation": "NOT TESTED",
-    "collector": "NOT TESTED"
+    "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875",
+    "collector_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/job/151179828114",
+    "archive": {
+      "name": "release-candidate",
+      "artifact_zip_bytes": 198076615,
+      "artifact_zip_sha256": "bdd5e93ba768cb038c4b16e65283eb7dc13e211610af3dddde9bcf2a2a2aa3f6",
+      "url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689282833"
+    },
+    "diagnostics": {
+      "name": "release-qualification-diagnostics",
+      "artifact_zip_bytes": 25344,
+      "artifact_zip_sha256": "b34cd2b17dc463101e4555a2555cc818f61d38f99f02e63d537a50d844a12cc4",
+      "url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689621400"
+    },
+    "targets": [
+      {
+        "label": "Linux",
+        "os": "linux",
+        "arch": "x86_64",
+        "installer_size_mib": 87.59,
+        "status": "PASS",
+        "artifact": {
+          "name": "resonance-studio-installer-Linux-X64-setup",
+          "artifact_zip_bytes": 71778392,
+          "artifact_zip_sha256": "048f59b6aaab8a37864645c4edb70359dd2e0b543311dfba019c59ca9e5a6423",
+          "url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689355580"
+        },
+        "job_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/job/151174364883"
+      },
+      {
+        "label": "Windows",
+        "os": "windows",
+        "arch": "x86_64",
+        "installer_size_mib": 75.31,
+        "status": "PASS",
+        "artifact": {
+          "name": "resonance-studio-installer-Windows-X64-setup",
+          "artifact_zip_bytes": 62012585,
+          "artifact_zip_sha256": "8f10bc8659badadc2a3fe8acc6d0460b3d5e0404d589e652fd7b9f41d2d76737",
+          "url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16688494299"
+        },
+        "job_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/job/151174364947"
+      },
+      {
+        "label": "macOS",
+        "os": "macos",
+        "arch": "arm64",
+        "installer_size_mib": 60.9,
+        "status": "PASS",
+        "artifact": {
+          "name": "resonance-studio-installer-macOS-ARM64-setup",
+          "artifact_zip_bytes": 63801883,
+          "artifact_zip_sha256": "0be9afbcb78ccc7c44d855fabc52745fe52a1f7b5512bdf38ac4e3fd32648381",
+          "url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689023826"
+        },
+        "job_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/job/151174364909"
+      }
+    ],
+    "archive_commit_comparison": "PASS",
+    "checksums_and_sbom_preflight": "PASS",
+    "sbom_scope": "Artifact inventory and known components; full shipped third-party licensing and component review are still open.",
+    "signing": "Development candidate is unsigned.",
+    "publish_workflow_validation": "NOT TESTED",
+    "production_update_feed": "BLOCKED"
   },
   "model_acquisition": {
     "status": "PASS",
@@ -96,7 +158,7 @@
         "macos"
       ],
       "status": "BLOCKED",
-      "needs": "Complete and verify one exact native installer candidate and validate its hashes, SBOM and provenance. Complete installed launch and app payload acceptance on all targets."
+      "needs": "Run production-policy validation on a successful main-branch candidate. The PR candidate passed native qualification and local preflight and remains an unsigned development artifact."
     },
     {
       "id": "P0-02",
@@ -147,6 +209,16 @@
       ],
       "status": "DEFERRED",
       "needs": "Qualify downstream package channels separately using canonical signed artifacts."
+    },
+    {
+      "id": "P0-05",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "BLOCKED",
+      "needs": "Qualify the maintenance upgrade using distinct built app revisions and confirm compiled worker replacement. Existing tests exercise native IFW mechanics with a synthetic version increment."
     }
   ],
   "publication": {
@@ -189,10 +261,33 @@
     }
   ],
   "active_recheck": {
-    "status": "NOT TESTED",
-    "proposed_revision": "c1bf9a6058c3a1a67b0a0489d9ccee7e1e20846ddc9107411678962b9ff565ba",
+    "status": "PASS",
+    "source_commit": "466eb73136396e21e64a132cb2ee023271db6e76ce3326d21a48c149aced2340",
     "candidate_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875",
-    "native_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696794"
+    "native_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696794",
+    "native_cases_per_platform": 11,
+    "compiled_contracts_per_platform": 51,
+    "python_passed_and_skipped": {
+      "linux": [
+        182,
+        4
+      ],
+      "windows": [
+        181,
+        5
+      ],
+      "macos": [
+        181,
+        5
+      ]
+    },
+    "abi3_cpython_handshake_minors": [
+      "3.10",
+      "3.11",
+      "3.12",
+      "3.13",
+      "3.14"
+    ]
   },
   "atomic_commits": [
     {
@@ -246,6 +341,10 @@
     {
       "sha": "aff4bba647dcc1dd072f89a33c127323ad2dcdbffa7a10c0a8553acffe7363c7",
       "title": "fix(test): surface the failing installer acceptance command in CI"
+    },
+    {
+      "sha": "c1bf9a6058c3a1a67b0a0489d9ccee7e1e20846ddc9107411678962b9ff565ba",
+      "title": "fix(test): verify Windows IFW cleanup after its removal helper exits"
     }
   ],
   "maintainer_prerequisites": {

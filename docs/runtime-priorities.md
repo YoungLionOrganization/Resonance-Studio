@@ -788,3 +788,10 @@ and reported residual files after the purge command. This evidence covers
 setup and maintenance. The hosted ACE `dce621408bee8c31b4fcf4811682eb9359e1bc94`
 pin still needs physical inference, repeated long jobs, and live acquisition
 cancellation, resume and load. See [release readiness](release-readiness.md).
+
+The subsequent [pull request candidate](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875) at
+`466eb73136396e21e64a132cb2ee023271db6e76ce3326d21a48c149aced2340` passed the same installed checks on Linux, Windows and macOS,
+including the bounded wait for IFW's Windows purge helper. All three staged
+compiled workers started with the managed runtime. The candidate also passed
+source ZIP comparison and manifest preflight. Physical inference, distinct
+application-version upgrades and production signing remain open.

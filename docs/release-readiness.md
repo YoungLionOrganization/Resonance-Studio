@@ -35,6 +35,30 @@ Cancellation, resumption, load and inference need separate evidence.
 
 [Recovery pull request](https://github.com/YoungLionOrganization/Resonance-Studio/pull/4) · [Structured evidence](release-readiness.json)
 
+## Verified pull request candidate
+
+Development candidate `466eb73136396e21e64a132cb2ee023271db6e76ce3326d21a48c149aced2340` passed on all three native platforms. The source
+ZIP matched a fresh Git archive of the exact commit byte for byte. The
+collector verified the staged acceptance reports, checksums, manifest and SBOM.
+The resulting candidate is unsigned. Its tests cover IFW update mechanics with
+a synthetic component version, managed CPython and compiled worker protocol.
+
+[Release candidate ZIP](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689282833) · [Collector log](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/job/151179828114) · [Combined diagnostics](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689621400)
+
+| Target | Setup size | Artifact |
+| --- | ---: | --- |
+| Linux x86_64 | 87.59 MiB | [Installer and sidecars](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689355580) |
+| Windows x86_64 | 75.31 MiB | [Installer and sidecars](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16688494299) |
+| macOS arm64 | 60.90 MiB | [Installer and sidecars](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875/artifacts/16689023826) |
+
+The Development CI run on this exact revision passed 11 native tests and
+51 isolated compiled contract tests per platform. Python passed 182 tests
+with 4 skips on Linux and 181 tests with 5 skips each on Windows and macOS.
+CPython 3.10–3.14 is an ABI3 startup range. End-to-end inference on the new
+ACE source and device-specific dependency qualification remain separate.
+
+[Development CI](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696794) · [Report with SHA-256 digests](release-readiness.json)
+
 ## Installer recovery evidence
 
 | Target | Measured setup size | Observation |
