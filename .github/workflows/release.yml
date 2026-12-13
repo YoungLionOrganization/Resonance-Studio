@@ -135,6 +135,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Verify source archive against the exact checkout
+        shell: bash
+        env:
+          PREFIX: ${{ needs.candidate.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix="$PREFIX/" --output="$RUNNER_TEMP/candidate-source.zip" "$GITHUB_SHA"
+          cmp "$RUNNER_TEMP/candidate-source.zip" "incoming/source/package-source/$PREFIX-source.zip"
       - name: Collect release candidate manifest, checksums and SBOM
         run: |
           python3 releases/release.py collect incoming candidate \
