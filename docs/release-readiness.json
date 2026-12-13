@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "release_version": "0.1.0",
+  "verdict": "NOT_READY_RELEASE_BLOCKERS_REMAIN",
+  "recorded_at_utc": "2026-12-13 17:38:52 UTC",
+  "starting_revision": "d9468113343b1f53423f95652208c6631ad022b6fcdd9a2a554e948f385671f1",
+  "main_revision": "7aa7f7afebb1ee0760dfb9db4548f2ce897518f54b7c51adfca3727d47a7b1e5",
+  "hosted_ace_revision": "dce621408bee8c31b4fcf4811682eb9359e1bc94",
+  "native_ci": {
+    "status": "PASS",
+    "source_commit": "7aa7f7afebb1ee0760dfb9db4548f2ce897518f54b7c51adfca3727d47a7b1e5",
+    "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49046871625",
+    "native_cases_per_platform": 11,
+    "compiled_contracts_per_platform": 51,
+    "abi3_cpython_handshake_minors": [
+      "3.10",
+      "3.11",
+      "3.12",
+      "3.13",
+      "3.14"
+    ],
+    "platforms": [
+      {
+        "os": "linux",
+        "arch": "x86_64",
+        "python_passed": 182,
+        "python_skipped": 4
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "python_passed": 181,
+        "python_skipped": 5
+      },
+      {
+        "os": "macos",
+        "arch": "arm64",
+        "python_passed": 181,
+        "python_skipped": 5
+      }
+    ],
+    "scope": "Hosted builds, staged installation, protocol and import tests. Physical inference is separate."
+  },
+  "historical_installer_run": {
+    "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808",
+    "source_commit": "3b5272272c16568832260266f63328bac5471962a150c9105c771d5646c52f8a",
+    "overall_status": "FAIL",
+    "collector_status": "NOT TESTED",
+    "platforms": [
+      {
+        "os": "linux",
+        "arch": "x86_64",
+        "status": "FAIL",
+        "reason": "Missing libpulse.so.0 during Qt Multimedia linking."
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "status": "FAIL",
+        "reason": "Staged resonance-cli --help timed out."
+      },
+      {
+        "os": "macos",
+        "arch": "arm64",
+        "status": "PASS",
+        "installer_size_mib": 60.84,
+        "installer_artifact_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808/artifacts/16525207733",
+        "artifact_zip_sha256": "84476f80d0d5f13ea61d8ba056b169650aba7fcf15c05d863a681e42bf24459b",
+        "logs_artifact_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808/artifacts/16524871696",
+        "scope": "Unsigned development DMG, Unicode install, pinned uv bootstrap with actual CPython download and worker handshake, CLI and Studio launch, MCP handling, synthetic component version upgrade and purge."
+      }
+    ]
+  },
+  "current_candidate": {
+    "status": "NOT TESTED",
+    "pull_request_url": "https://github.com/YoungLionOrganization/Resonance-Studio/pull/4",
+    "proposed_revision": "f7c288673508a6de8022200fac53ff7b821203b3a5fa89bb3d724feef2795930",
+    "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268",
+    "publish_validation": "NOT TESTED"
+  },
+  "model_acquisition": {
+    "status": "PASS",
+    "scope": "One live VAE acquisition in the earlier qualification workspace. Cancellation, resumption, model loading and generation were not demonstrated.",
+    "repository": "ACE-Step/Ace-Step1.5",
+    "revision": "19671f406d603126926c1b7e2adc169acbcade22",
+    "verified_files": 2,
+    "bytes": 337431813
+  },
+  "blockers": [
+    {
+      "id": "P0-01",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "BLOCKED",
+      "needs": "Complete and verify one exact native installer candidate and validate its hashes, SBOM and provenance. Complete installed launch and app payload acceptance on all targets."
+    },
+    {
+      "id": "P0-02",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "BLOCKED",
+      "needs": "Qualify the hosted ACE pin with real inference and supported device-specific runtime provisioning. Verify live model cancellation, resume and load."
+    },
+    {
+      "id": "P0-03",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "BLOCKED",
+      "needs": "Verify platform signing and licensing, provision approved manifest signing credentials and protected environments. Verify update authenticity in the actual client before production activation."
+    },
+    {
+      "id": "P0-04",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "BLOCKED",
+      "needs": "Replace release Studio's remaining --smoke-test entry point with a production launch check in native installer acceptance."
+    },
+    {
+      "id": "P1-01",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "NOT TESTED",
+      "needs": "Exercise actual first-run interaction, DPI, localization, themes, playback and warm/cancelled jobs on the claimed configurations."
+    },
+    {
+      "id": "P2-01",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "status": "DEFERRED",
+      "needs": "Qualify downstream package channels separately using canonical signed artifacts."
+    }
+  ],
+  "publication": {
+    "status": "BLOCKED",
+    "production_tag_created": false,
+    "github_release_created": false,
+    "production_update_feed_activated": false,
+    "requested_only_after_qualification": true
+  }
+}

@@ -8,6 +8,33 @@ qualification; historical Linux measurements cannot be used as current binary
 evidence. Readiness must be established on the exact candidate commit and
 artifact digests.
 
+## Current evidence — 13 December 2026
+
+`7aa7f7a` passed Development CI on Ubuntu 24.04, Windows 2022 and macOS 15.
+Each platform passed 11 native tests and 51 isolated compiled backend
+contracts. Python reported 182 passed and 4 skipped on Linux and 181 passed
+and 5 skipped each on Windows and macOS. The same compiled payload was
+smoked using standard CPython 3.10 through 3.14. The hosted ACE pin
+declares a narrower Python range for inference.
+
+The [13 December CI run](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49046871625) is the build and ABI evidence.
+
+The earlier candidate `3b52722` generated a 60.84 MiB unsigned macOS ARM64
+DMG and passed installer acceptance, including managed Python, the worker
+handshake, MCP component handling, a synthetic component upgrade and purge.
+Linux failed to link Qt Multimedia and Windows timed out at staged CLI help.
+The collector did not run. The historical macOS evidence does not certify
+another binary.
+
+[Candidate run](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808) · [macOS installer](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808/artifacts/16525207733) · [macOS diagnostics](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808/artifacts/16524871696)
+
+One live VAE acquisition completed from `ACE-Step/Ace-Step1.5` at
+`19671f406d603126926c1b7e2adc169acbcade22`. The downloader verified two
+files totaling 337,431,813 bytes before installing the checkpoint.
+Cancellation, resumption, load and inference need separate evidence.
+
+[Recovery pull request](https://github.com/YoungLionOrganization/Resonance-Studio/pull/4) · [Structured evidence](release-readiness.json)
+
 | Gate | Status | Required evidence |
 | --- | --- | --- |
 | Native builds and tests | NOT TESTED (new revision) | All native CI jobs and compiled-backend regression tests |
