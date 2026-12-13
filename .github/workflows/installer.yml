@@ -79,7 +79,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build patchelf libxkbcommon-dev libgl1-mesa-dev libxcb-cursor0
+          sudo apt-get install -y cmake ninja-build patchelf libxkbcommon-dev libgl1-mesa-dev libxcb-cursor0 libpulse-dev
       - name: Install Qt and Qt Installer Framework
         shell: bash
         run: |
