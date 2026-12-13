@@ -82,11 +82,21 @@ safely hot-swapped. Cancelling terminates the worker, not other applications. Th
 language-neutral. A future independent backend must implement this
 contract; do not create a speculative registry or second backend.
 
-The native build copies the worker next to the executable; the install
-layout resolves it relative to the executable under `share/resonance-studio`.
-No compiled-in absolute source directory is needed.
-`RESONANCE_WORKER_DIR` can explicitly override the worker directory.
-The interpreter can be an explicit executable or an environment directory.
+The desktop looks for `local_worker.py` relative to the executable
+directory in the following order.
+
+1. `backends/ace_step` in a developer build
+2. `../share/resonance-studio/backends/ace_step` in a staged install
+3. `../Resources/backends/ace_step` in a macOS application bundle
+
+Set `RESONANCE_WORKER_DIR` to the directory containing `local_worker.py`
+to use only that directory. An invalid override stops lookup. Worker
+and Python paths support a leading `~/` and ignore outer whitespace.
+Spaces and Unicode characters inside the path are preserved.
+
+The configured Python executable or environment takes priority over
+discovered interpreters. A saved path that no longer resolves stays
+visible in Runtime setup. Select a replacement and check it before use.
 
 ## Limits
 
