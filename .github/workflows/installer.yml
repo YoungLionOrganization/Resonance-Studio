@@ -4,6 +4,9 @@ name: Development Installer Build
 # PyTorch dependencies are never downloaded on ordinary commits. Produces
 # lightweight compiled installers by default; never publishes releases or tags.
 on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/installer.yml']
   workflow_dispatch:
     inputs:
       ace_revision:
@@ -42,9 +45,9 @@ jobs:
       PYTHONUTF8: "1"
       QT_VERSION: '6.8.3'
       IFW_VERSION: '4.7'
-      ACE_REVISION: ${{ inputs.ace_revision }}
+      ACE_REVISION: ${{ inputs.ace_revision || 'dce621408bee8c31b4fcf4811682eb9359e1bc94' }}
       UPDATE_REPOSITORY: ${{ inputs.update_repository }}
-      QUALIFY: ${{ inputs.qualify }}
+      QUALIFY: ${{ inputs.qualify || github.event_name == 'pull_request' }}
     steps:
       - name: Validate inputs
         shell: bash
