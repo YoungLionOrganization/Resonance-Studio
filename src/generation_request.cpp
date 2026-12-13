@@ -1,4 +1,6 @@
 #include "generation_request.h"
+#include "runtime_paths.h"
+#include <QCoreApplication>
 #include "model_catalog.h"
 #include <QDir>
 #include <QFileInfo>
@@ -90,5 +92,24 @@ QJsonObject generationRequest(const QJsonObject &snapshot, const QJsonArray &sch
     if (!QDir().mkpath(output)) { fail("Could not save file."); return {}; }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     return {{"op","generate"},{"id",id},{"output",output},
-                          {"params",params},{"project",snapshot},{"engine",engine}};
+            {"params",params},{"project",snapshot},{"engine",engine}};
+}
+
+WorkerLaunch generationWorker(const QJsonObject &engine)
+{
+    const auto repo = engine.value("repo").toString();
+    const auto python = pythonInterpreter(engine.value("env").toString());
+    const auto script = workerScript(QCoreApplication::applicationDirPath(), qEnvironmentVariable("RESONANCE_WORKER_DIR"));
+    if (!QFileInfo(script).isFile() || !QFileInfo(python).isFile() ||
+        repo.isEmpty() || !QFileInfo(QDir(repo).filePath("acestep")).isDir()) return {};
+
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("PYTHONUTF8", "1");
+    env.remove("PYTHONHOME");
+    env.remove("PYTHONPATH");
+    env.insert("PYTHONNOUSERSITE","1");
+    env.insert("PYTHONDONTWRITEBYTECODE","1");
+    env.insert("HF_HUB_OFFLINE", "1");
+    env.insert("TRANSFORMERS_OFFLINE", "1");
+    return {python, repo, {"-u", script}, env};
 }

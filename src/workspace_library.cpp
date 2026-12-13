@@ -132,13 +132,13 @@ void Workspace::importHistory()
 
 void Workspace::appendAudio(const QJsonObject &audio)
 {
-    const auto snapshot = active.value("project").toObject();
+    const auto snapshot = controller.currentRequest().value("project").toObject();
     auto meta = audio.value("metas").toObject();
     if (!meta.contains("bpm")) meta.insert("bpm", snapshot.value("bpm"));
     const auto path = audio.value("path").toString();
     const QJsonObject record{{"title", snapshot.value("title").toString().isEmpty() ? QFileInfo(path).baseName() : snapshot.value("title").toString()},
         {"path", path}, {"date", QDateTime::currentDateTime().toString(Qt::ISODate)},
-        {"project", snapshot}, {"meta", QJsonObject{{"metas", meta}}}, {"engine", active.value("engine")}};
+        {"project", snapshot}, {"meta", QJsonObject{{"metas", meta}}}, {"engine", controller.currentRequest().value("engine")}};
     QString error;
     if (!audioLibrary->add(record, &error)) writeLog(trKey("Could not save file.") + ": " + path + " " + error);
     refreshLibrary();

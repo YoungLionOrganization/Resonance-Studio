@@ -1,3 +1,4 @@
+#include "controller_fixture.h"
 #include "../src/workspace.h"
 
 #include <QCoreApplication>
@@ -63,7 +64,7 @@ bool Workspace::prepareCliSmoke(const QString &directory)
 bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool allowGenerate,bool allowControl,bool allowResults)
 {
     if (QCoreApplication::arguments().contains("--headless")) CHECK(!isVisible());
-    paused=true;
+    controller.setQueuePaused(true);
     auto draft=project();
     draft.insert("caption","Keep the Studio draft");
     applyProject(draft);
@@ -136,18 +137,18 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         CHECK(replay.value("job_id")==id && replay.value("replayed")==true);
         CHECK(call({"generate",R"({"prompt":"Different","duration":15,"idempotency_key":"smoke-key"})"},4)
                   .value("code")=="idempotency_conflict");
-        CHECK(pending.size()==1);
+        CHECK(controller.waitingCount()==1);
         const auto queue=call({"call","queue.list",R"({"offset":0})"});
         const auto jobs=queue.value("jobs").toArray();
         CHECK(queue.value("total")==1 && jobs.size()==1 && queueTable->rowCount()==1);
         CHECK(jobs.at(0).toObject().value("job_id")==id);
-        CHECK(pending.size()==1 && pending.head().value("id")==id);
+        CHECK(controller.waitingCount()==1 && controller.records().value(id).state=="Waiting");
         const auto job=call({"job","status",id});
         CHECK(job.value("job_id")==id && job.value("status")=="waiting");
         CHECK(job.value("model")=="acestep-v15-turbo");
         const auto timeout=invokeCli(cli,directory,{"--timeout","1","job","wait",id});
         CHECK(timeout.exitCode==6 && timeout.diagnostics.contains("timed out"));
-        CHECK(pending.size()==1 && pending.head().value("id")==id);
+        CHECK(controller.waitingCount()==1 && controller.records().value(id).state=="Waiting");
         CHECK(call({"job","status",id}).value("status")=="waiting");
         CHECK(invokeCli(cli,directory,{"--timeout","0","job","wait",id}).exitCode==2);
         CHECK(call({"job","wait","missing"},4).value("code")=="job_not_found");
@@ -157,13 +158,13 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         if (!allowControl) {
             CHECK(call({"job","cancel",id},4).value("code")=="permission_denied");
             CHECK(call({"job","retry",id},4).value("code")=="permission_denied");
-            CHECK(pending.size()==1);
+            CHECK(controller.waitingCount()==1);
         } else {
             CHECK(call({"job","cancel",id}).value("status")=="cancelled");
-            CHECK(pending.isEmpty());
+            CHECK(controller.waitingCount()==0);
             CHECK(call({"job","cancel",id},4).value("code")=="invalid_job_state");
             const auto retry=call({"job","retry",id}).value("job_id").toString();
-            CHECK(!retry.isEmpty() && retry!=id && pending.size()==1 && paused);
+            CHECK(!retry.isEmpty() && retry!=id && controller.waitingCount()==1 && controller.isPaused());
             CHECK(call({"job","status",id}).value("status")=="cancelled");
             CHECK(call({"job","status",retry}).value("retry_of")==id);
             CHECK(queueTable->rowCount()==2);
@@ -171,19 +172,14 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
             CHECK(call({"job","diagnostics",id}).value("available")==false);
             // Simulate a worker result, not actual inference, in the
             // isolated job directory. API output must come from the record.
-            active=pending.dequeue();
-            setJobState(retry,"Running");
+            const auto active=controller.records().value(retry).request;
             const QDir output(QDir(active.value("output").toString()).filePath(retry));
             CHECK(QDir().mkpath(output.absolutePath()));
             QFile audio(output.filePath("fixture.wav"));
             CHECK(audio.open(QIODevice::WriteOnly));
             CHECK(audio.write("test")==4);
             audio.close();
-            workerReady=true;
-            workerEvent(workerEpoch,QJsonObject{{"request_id",retry},{"event","metrics"},{"peak_allocated_bytes",12345}});
-            workerEvent(workerEpoch,QJsonObject{{"request_id",retry},{"event","result"},{"data",QJsonArray{
-                QJsonObject{{"path",audio.fileName()}}}}});
-            workerReady=false;
+            ControllerFixture{controller}.simulateResult(retry,audio.fileName());
             const auto completed=call({"job","result",retry});
             CHECK(completed.value("status")=="completed" && completed.value("progress_percent")==100);
             const auto outputs=completed.value("outputs").toArray();
@@ -222,9 +218,9 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         }
     } else {
         CHECK(generate.value("code")=="permission_denied");
-        CHECK(pending.isEmpty() && queueTable->rowCount()==0);
+        CHECK(controller.waitingCount()==0 && queueTable->rowCount()==0);
     }
-    CHECK(project()==draft && worker->state()==QProcess::NotRunning);
+    CHECK(project()==draft && !controller.workerRunning());
     return true;
 }
 

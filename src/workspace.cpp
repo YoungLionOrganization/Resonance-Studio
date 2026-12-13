@@ -58,7 +58,7 @@ Workspace::Workspace()
             updateModelTooltip();
             if(settings.value("auto-model-defaults",true).toBool())applyModelDefaults();
         });
-    setupWorker();
+    connectGeneration();
     setupLibrary();
     setupHardwareMonitor();
     refreshModels();
@@ -170,7 +170,7 @@ void Workspace::setupHardwareMonitor()
             fields << QString("RAM %1/%2 MiB").arg(s.ramTotalMiB-s.ramAvailableMiB).arg(s.ramTotalMiB);
         hardwareLabel->setText(fields.join("  |  "));
         hardwareLabel->setToolTip(s.gpuName);
-        const auto engine=active.value("engine").toObject();
+        const auto engine=controller.currentRequest().value("engine").toObject();
         const bool adaptive=engine.value("memory_mode").toString()=="adaptive";
         const auto configured=adaptive?engine.value("desktop_ram_reserve_mib").toInt():settings.value("desktop-ram-reserve",0).toInt();
         const auto reserve=configured>0?qMax(qint64(1024),qint64(configured)):qBound(qint64(2048),qint64(s.ramTotalMiB*15/100),qint64(8192));
@@ -178,21 +178,19 @@ void Workspace::setupHardwareMonitor()
         const bool critical = s.ramAvailableMiB >= 0 && (adaptive ?
             s.ramAvailableMiB < emergency :
             (s.ramAvailableMiB < 768 && s.swapAvailableMiB >= 0 && s.swapAvailableMiB < 1024));
-        const bool idle=active.isEmpty() && idleAdaptive && worker && workerReady && !workerStopping;
+        const bool idle=controller.currentRequest().isEmpty() && idleAdaptive && controller.isReady();
         idlePressureSamples=idle && s.ramAvailableMiB>=0 && s.ramAvailableMiB<reserve ? idlePressureSamples+1:0;
         const auto timeout=settings.value("desktop-idle-seconds",120).toInt();
         if(idle && (idlePressureSamples>=3 || (timeout>0 && idleSinceMs>0 &&
                    QDateTime::currentMSecsSinceEpoch()-idleSinceMs>=qint64(timeout)*1000))){
             idlePressureSamples=0;idleSinceMs=0;
             writeLog(trKey("Idle model cache released to protect desktop resources."));
-            stopWorker();
+            controller.releaseIdleWorker();
         }
-        pressureSamples = critical && !active.isEmpty() ? pressureSamples + 1 : 0;
+        pressureSamples = critical && !controller.currentRequest().isEmpty() ? pressureSamples + 1 : 0;
         if (pressureSamples >= 3) {
             pressureSamples = 0;
-            paused = true;
-            stopWorker();
-            finishJob("Failed", trKey("Critical system memory pressure. Inference stopped."));
+            controller.abortActive(trKey("Critical system memory pressure. Inference stopped."));
         }
     });
     hardwareMonitor->start();
@@ -440,7 +438,7 @@ void Workspace::setupDocks()
     bind("Resume", [resume](const QString &s) { resume->setText(s); });
     connect(retryButton, &QPushButton::clicked, this, [this] { retrySelectedJob(); });
     connect(removeButton, &QPushButton::clicked, this, [this] { removeSelectedJob(); });
-    connect(resume, &QPushButton::clicked, this, [this] { setQueuePaused(false); });
+    connect(resume, &QPushButton::clicked, this, [this] { controller.setQueuePaused(false); });
     connect(queue, &QTableWidget::itemSelectionChanged, this, [this] { updateQueueActions(); });
     queueControls->addWidget(retryButton);
     queueControls->addWidget(removeButton);
@@ -635,7 +633,7 @@ void Workspace::showModelManager()
     const auto runDownload=[&](const QStringList &arguments){
         // The download helper is separate from the offline inference worker.
         // Never change installed checkpoints or start it while a job is active.
-        if (!active.isEmpty() || !pending.isEmpty()) {
+        if (controller.busy()) {
             QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Finish queued jobs before downloading models."));
             return;
         }
@@ -649,7 +647,7 @@ void Workspace::showModelManager()
         }
         if (QMessageBox::question(&dialog,dialog.windowTitle(),
             trKey("Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten."))!=QMessageBox::Yes) return;
-        if (!active.isEmpty() || !pending.isEmpty() || modelSetupRunning) {
+        if (controller.busy() || controller.setupRunning()) {
             QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Finish queued jobs before downloading models."));
             return;
         }
@@ -720,14 +718,14 @@ void Workspace::showModelManager()
             if (error==QProcess::FailedToStart) {log->appendPlainText(process.errorString());finish(false);}
         });
         connect(closeButton,&QPushButton::clicked,&task,&QDialog::reject);
-        modelSetupRunning=true;
+        controller.setSetupRunning(true);
         process.start();
         task.exec();
         if (process.state()!=QProcess::NotRunning) {
             process.kill();
             process.waitForFinished(3000);
         }
-        modelSetupRunning=false;
+        controller.setSetupRunning(false);
         if (success) {
             models=scanModels(checkpointRoot);
             refreshModels();
@@ -735,7 +733,7 @@ void Workspace::showModelManager()
         }
         updateDownloadButtons();
         fill();
-        startNext();
+        controller.startNext();
     };
     connect(download,&QPushButton::clicked,&dialog,[&]{
         const int i=selected();
@@ -787,7 +785,7 @@ void Workspace::setupMenus()
     auto *generate = action("Generate", [this] { enqueue(); });
     generation->addAction(generate);
     cancelAction = action("Cancel", [this] { cancelJob(); });
-    resumeAction = action("Resume", [this] { setQueuePaused(false); });
+    resumeAction = action("Resume", [this] { controller.setQueuePaused(false); });
     generation->addAction(cancelAction);
     generation->addAction(resumeAction);
     generation->addAction(action("Direct DiT (LM off)", [this] {
@@ -802,11 +800,11 @@ void Workspace::setupMenus()
     engine->addAction(action("Apply model defaults", [this] { applyModelDefaults(); }));
     engine->addAction(action("Engine settings", [this] { chooseEngineSettings(); }));
     engine->addAction(action("Unload model", [this] {
-        if (!active.isEmpty()) {
+        if (!controller.currentRequest().isEmpty()) {
             statusBar()->showMessage(trKey("Engine busy"), 4000);
             return;
         }
-        stopWorker();
+        controller.releaseIdleWorker();
     }));
     auto *view = menu("View");
     auto *bar = addToolBar("Workspace");
@@ -987,16 +985,12 @@ void Workspace::saveProject()
 
 void Workspace::closeEvent(QCloseEvent *event)
 {
-    if ((!active.isEmpty() || !pending.isEmpty()) &&
-        QMessageBox::question(this, windowTitle(), trKey(!active.isEmpty() ? "Cancel active inference?" : "Discard waiting jobs?")) != QMessageBox::Yes) {
+    if (controller.busy() &&
+        QMessageBox::question(this, windowTitle(), trKey(!controller.currentRequest().isEmpty() ? "Cancel active inference?" : "Discard waiting jobs?")) != QMessageBox::Yes) {
         event->ignore();
         return;
     }
-    closing = true;
-    if (worker->state() != QProcess::NotRunning) {
-        worker->kill();
-        worker->waitForFinished(2000);
-    }
+    controller.shutdown();
     if(settings.value("restore-draft",true).toBool())
         settings.setValue("draft", QJsonDocument(project()).toJson(QJsonDocument::Compact));
     else settings.remove("draft");
@@ -1259,7 +1253,7 @@ bool Workspace::smokeTest()
     settings.setValue("ace-dit","acestep-v15-turbo");
     settings.setValue("ace-audio-codec","native");
     if (!QDir().mkpath(QDir(historyDir).filePath("checkpoints/acestep-v15-turbo"))) return false;
-    paused=true;
+    controller.setQueuePaused(true);
     const auto before=queueTable->rowCount();
     const QJsonObject request{{"prompt","Local API test"},{"duration",15},{"seed",42}};
     const auto denied=sessionCommand("generate",request,false);
@@ -1272,15 +1266,15 @@ bool Workspace::smokeTest()
     const auto accepted=sessionCommand("generate",request,true).value("result").toObject();
     const auto jobId=accepted.value("job_id").toString();
     if (jobId.isEmpty() || !accepted.value("accepted").toBool() || queueTable->rowCount()!=before+1 ||
-        pending.size()!=1 || project()!=draft || worker->state()!=QProcess::NotRunning) return false;
+        controller.waitingCount()!=1 || project()!=draft || controller.workerRunning()) return false;
     const auto job=sessionCommand("job.status",QJsonObject{{"job_id",jobId}},false).value("result").toObject();
     if (job.value("status").toString()!="waiting" || job.value("model").toString()!="acestep-v15-turbo") return false;
     if (sessionCommand("queue.list",{},false).value("result").toObject().value("total").toInt()!=before+1) return false;
-    const auto savedParams=pending.head().value("params").toObject();
+    const auto savedParams=controller.records().value(jobId).request.value("params").toObject();
     if (savedParams.value("seed").toInt()!=42 || savedParams.value("audio_duration").toInt()!=15 ||
         savedParams.value("use_random_seed").toBool() || savedParams.value("prompt").toString()!="Local API test") return false;
-    pending.clear();
-    paused=false;
+    if (!controller.cancelById(jobId)) return false;
+    controller.setQueuePaused(false);
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }

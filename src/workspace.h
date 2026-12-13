@@ -5,11 +5,10 @@
 #include <QJsonArray>
 #include <QSettings>
 #include <QHash>
-#include <QQueue>
+#include "generation_controller.h"
 #include <QPair>
 #include <QDateTime>
 #include "hardware_monitor.h"
-#include <QProcess>
 #include <memory>
 #include <functional>
 #include <vector>
@@ -67,7 +66,7 @@ private:
     void updateSummary();
     void setupHardwareMonitor();
     void applyProfile(const QString &id);
-    void setupWorker();
+    void connectGeneration();
     void chooseEngineSettings();
     void showGeneralSettings();
     void applyGeneralSettings();
@@ -75,22 +74,11 @@ private:
     QJsonObject engineSettings() const;
     void enqueue();
     QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);
-    void appendJob(QJsonObject job);
-    void setJobState(const QString &id,const QString &state,const QString &message={});
-    QString retryJob(const QString &id,bool resume);
-    bool cancelById(const QString &id);
-    void setQueuePaused(bool value);
-    void startNext();
-    void readWorker();
-    void readWorkerDiagnostics();
-    void rejectWorkerResponse();
-    void workerEvent(quint64 epoch, const QJsonObject &event);
-    void finishJob(const QString &state, const QString &message = {});
+    void appendJobRow(const QJsonObject &job);
     void cancelJob();
     void retrySelectedJob();
     void removeSelectedJob();
     void showSource();
-    void stopWorker();
     void updateQueueActions();
     void appendAudio(const QJsonObject &audio);
     void setupLibrary();
@@ -134,33 +122,11 @@ private:
     int pressureSamples = 0, idlePressureSamples = 0;
     qint64 idleSinceMs = 0;
     bool idleAdaptive = false;
-    bool modelSetupRunning = false;
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};
     QPushButton *retryButton{}, *removeButton{};
-    QProcess *worker{};
-    struct JobRecord {
-        QJsonObject request;
-        QString state="Waiting";
-        QString message;
-        int progress=0;
-        QJsonArray outputs;
-        QString diagnosticsPath;
-    };
-    QHash<QString,JobRecord> jobs;
-    QStringList jobOrder;
+    GenerationController controller{generationWorker, [this](const QString &key) { return trKey(key); }};
     QHash<QString,QPair<QByteArray,QString>> generationKeys;
-    QQueue<QJsonObject> pending;
-    QJsonObject active;
-    QJsonArray activeTelemetry;
-    void saveJobDiagnostics(const QString &state);
-    QByteArray workerBuffer;
-    qsizetype workerDiagnosticBytes = 0, telemetryBytes = 0;
-    bool telemetryLimited = false;
-    QString workerRepo, workerPython;
-    bool workerReady = false, workerStopping = false, paused = false, closing = false;
-    bool finishingJob = false;
-    quint64 workerEpoch = 0;
     QDockWidget *libraryDock{}, *queueDock{}, *trackDock{}, *advancedDock{}, *logDock{};
 };
