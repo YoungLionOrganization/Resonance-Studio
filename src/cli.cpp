@@ -18,6 +18,10 @@ int main(int argc,char **argv)
     QCoreApplication app(argc,argv);
     app.setOrganizationName("YoungLion");
     app.setApplicationName("Resonance Studio");
+#ifdef Q_OS_WIN
+    // CLI invocations from MCP and CI may have no console window.
+    qputenv("QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES", "1");
+#endif
     QCommandLineParser parser;
     parser.setApplicationDescription("Control an explicitly enabled local YoungLion Resonance Studio session.");
     parser.addHelpOption();

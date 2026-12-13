@@ -4,6 +4,9 @@ name: Prepare Release Candidate
 # lightweight native installers, SHA256SUMS.txt, manifest.json, sbom.json).
 # Never creates tags or GitHub Releases.
 on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/release.yml', '.github/workflows/installer.yml']
   # Only deliberate changes to the release/installer workflows trigger
   # an automatic qualification build. Ordinary source pushes remain cheap.
   push:
@@ -36,7 +39,9 @@ jobs:
         shell: bash
         run: |
           [[ "$ACE_REVISION" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]] || exit 1
-          echo "dry_run=$DRY_RUN"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$DRY_RUN" == "true" ]] || exit 1
+          fi
       - name: Fetch exact event commit
         shell: bash
         env:
@@ -64,7 +69,13 @@ jobs:
           python-version: '3.12'
       - name: Validate release metadata
         id: release
-        run: python3 releases/release.py metadata --check-branch >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 releases/release.py metadata >> "$GITHUB_OUTPUT"
+          else
+            python3 releases/release.py metadata --check-branch >> "$GITHUB_OUTPUT"
+          fi
       - name: Package immutable source archive
         env:
           PREFIX: ${{ steps.release.outputs.prefix }}
@@ -124,6 +135,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Verify source archive against the exact checkout
+        shell: bash
+        env:
+          PREFIX: ${{ needs.candidate.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix="$PREFIX/" --output="$RUNNER_TEMP/candidate-source.zip" "$GITHUB_SHA"
+          cmp "$RUNNER_TEMP/candidate-source.zip" "incoming/source/package-source/$PREFIX-source.zip"
       - name: Collect release candidate manifest, checksums and SBOM
         run: |
           python3 releases/release.py collect incoming candidate \
@@ -134,4 +153,20 @@ jobs:
           name: release-candidate
           path: candidate/
           if-no-files-found: error
+          retention-days: 14
+
+  diagnostics:
+    needs: installers
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: resonance-qualification-logs-*
+          path: diagnostics/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-qualification-diagnostics
+          path: diagnostics/
+          if-no-files-found: warn
           retention-days: 14

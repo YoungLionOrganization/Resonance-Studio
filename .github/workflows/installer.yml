@@ -79,7 +79,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build patchelf libxkbcommon-dev libgl1-mesa-dev libxcb-cursor0
+          sudo apt-get install -y cmake ninja-build patchelf libxkbcommon-dev libgl1-mesa-dev libpulse-dev \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0
       - name: Install Qt and Qt Installer Framework
         shell: bash
         run: |
@@ -107,6 +109,15 @@ jobs:
           ifw_bin="$(echo "$RUNNER_TEMP/ifw/Tools/QtInstallerFramework/"*/bin)"
           echo "IFW_ROOT=$(dirname "$ifw_bin")" >> "$GITHUB_ENV"
           echo "$ifw_bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            for tool in installerbase binarycreator repogen; do
+              missing="$(ldd "$ifw_bin/$tool" | awk '/=> not found/ { print $1 }')"
+              if [[ -n "$missing" ]]; then
+                echo "::error::Missing Linux Qt IFW libraries for $tool: ${missing//$'\n'/, }"
+                exit 1
+              fi
+            done
+          fi
       - name: Clone pinned ACE-Step source and build IFW installer
         shell: bash
         run: |
@@ -156,11 +167,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Upload acceptance logs
+      - name: Upload build and acceptance logs
         if: always() && inputs.qualify
         uses: actions/upload-artifact@v4
         with:
           name: resonance-qualification-logs-${{ runner.os }}-${{ runner.arch }}
-          path: gpu-validation/installer-*.zip
+          path: |
+            gpu-validation/installer-*.zip
+            build-installer/ifw/Testing/Temporary/LastTest.log
+            build-installer/ifw/installers/setup/_CPack_Packages/**/IFWOutput.log
           if-no-files-found: warn
           retention-days: 14
