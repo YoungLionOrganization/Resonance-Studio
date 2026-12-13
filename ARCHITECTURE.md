@@ -48,9 +48,9 @@ Primary references: [runtime](docs/runtime.md), [component architecture](docs/ar
 
 ## 1.0 Process boundary and backend independence
 
-**Priority:** P0. **Ownership / inspection:** src/workspace_runtime.cpp; src/workspace_queue.cpp; src/runtime_paths.cpp; backends/ace_step/wire.py; backends/ace_step/local_worker.py; tests/test_wire.py; tests/test_worker_protocol.py.
+**Priority:** P0. **Ownership / inspection:** src/generation_controller.cpp; src/generation_request.cpp; src/workspace_runtime.cpp; src/workspace_queue.cpp; src/runtime_paths.cpp; tests/generation_controller.cpp; backends/ace_step/wire.py; backends/ace_step/local_worker.py; tests/test_wire.py; tests/test_worker_protocol.py.
 
-Native C++23 Qt Widgets owns presentation and job coordination; Python owns tensor execution. Private UTF-8 JSON Lines over QProcess, one command in flight, no HTTP/REST/Gradio or cloud requirement.
+Qt Widgets owns presentation. The C++23 Qt Core controller coordinates jobs. Python owns tensor execution. Private UTF-8 JSON Lines over QProcess, one command in flight, no HTTP/REST/Gradio or cloud requirement.
 
 ### 1.1 Compare desktop and standalone worker
 
@@ -440,7 +440,7 @@ All ACE-specific imports/private hooks stay in the adapter. Historical local pin
 
 ## 10.0 Music generation tasks and parameter contract
 
-**Priority:** P0. **Ownership / inspection:** resources/parameters.json; backends/ace_step/config.py; src/workspace.cpp; src/workspace_queue.cpp; tests/test_parameter_schema.py; tests/test_core.py.
+**Priority:** P0. **Ownership / inspection:** resources/parameters.json; backends/ace_step/config.py; src/workspace.cpp; src/workspace_queue.cpp; src/generation_request.cpp; tests/test_parameter_schema.py; tests/test_core.py.
 
 Parameter keys, ranges and effective model defaults are language-neutral. Job snapshots immutable. Neither optimization nor UI may silently change musical intent.
 
@@ -532,7 +532,7 @@ C++23 Qt Widgets, movable docks, native menus/toolbars and external QSS; Dark Go
 
 ## 12.0 Queue, projects and durable job state
 
-**Priority:** P0. **Ownership / inspection:** src/workspace_queue.cpp; src/workspace_runtime.cpp; src/workspace_library.cpp; src/local_session.h; tests/cli_smoke.cpp.
+**Priority:** P0. **Ownership / inspection:** src/generation_controller.cpp; src/workspace_queue.cpp; src/workspace_runtime.cpp; src/workspace_library.cpp; src/local_session.h; tests/cli_smoke.cpp.
 
 One authoritative queue and one owned inference worker across GUI, CLI, headless and MCP. Job IDs stable; retry creates lineage; no extra GPU worker per client.
 

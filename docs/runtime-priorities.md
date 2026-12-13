@@ -751,3 +751,29 @@ All nine tests passed on each runner, including `runtime_paths` on
 and [macOS 15](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49044683352/job/150859132672).
 The bundle layout is a test fixture. Signed installer deployment, physical
 inference and interactive runtime selection remain separate checks.
+
+## Qt Core generation controller
+
+Requirement 1.8, `src/generation_request.cpp`, `src/generation_controller.cpp`
+and `src/workspace_queue.cpp` at
+`b23a8dadb3fa4e45a517ec4db18b581a0301c49a0cee7c20fa0b3f932050d4b6`.
+Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
+
+- `cmake --build "$B" -j4` and `ctest --test-dir "$B" --output-on-failure`
+  passed all 11 tests. `tests/native_core.cpp` checked invalid timesteps,
+  the LM requirement and preservation of the project, seed and duration
+  when deriving effective Turbo parameters.
+- `tests/generation_controller.cpp` ran with QCoreApplication and the
+  controlled process in `tests/worker_fixture/local_worker.py`. It checked
+  snapshot isolation, setup and pause gates, cancellation, retry lineage,
+  warm reuse after failure, output attribution and shutdown. The only Qt
+  dependency reported by `ldd "$B/generation_controller_tests"` was Qt6Core.
+- `ctest --test-dir "$B" -R '^(generation_controller|worker_streams_headless)$' --repeat until-fail:5 --output-on-failure`
+  passed five runs of each. Desktop and hidden Workspace tests exercised
+  the same protocol and recovery cases in `tests/worker_smoke.cpp`.
+- `python -m pytest -q tests/test_wire.py tests/test_worker_protocol.py`
+  passed 14 standalone transport and worker tests. These checks used
+  controlled workers and fixtures. They do not measure physical inference.
+- A separate Release build with `BUILD_TESTING=OFF` passed
+  `QT_QPA_PLATFORM=offscreen "$B/resonance-studio" --smoke-test`.
+  This was a local build without packaging or publication.

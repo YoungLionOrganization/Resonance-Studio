@@ -9,7 +9,9 @@ premature rewrite of the model implementation.
 
 - `src/workspace.cpp`: editor, shell, menus, layout and workspace state.
 - `src/workspace_settings.cpp`: engine settings and runtime preferences.
-- `src/workspace_queue.cpp`: job queue, worker process, JSON events and diagnostics.
+- `src/workspace_queue.cpp` connects queue controls and status displays to the controller and checks local session permissions.
+- `src/generation_request.*` validates project snapshots, derives effective parameters and resolves the ACE worker command and environment.
+- `src/generation_controller.*` owns the Qt Core queue, job records, QProcess, event validation and per-job diagnostics.
 - `src/workspace_library.cpp`: history, audio library and playback integration.
 - `src/runtime_paths.*`: relocatable worker and configured interpreter discovery.
 - `src/hardware_monitor.*`: OS memory status and optional NVIDIA status.
@@ -27,8 +29,13 @@ premature rewrite of the model implementation.
 - `backends/ace_step/stage_metrics.py` and `cuda_audit.py`: measurements
   and verification, not model selection.
 
-The user interface owns editor state, queue, persistent history and
-playback. Python owns model initialization and tensor execution.
+Each Studio session has one generation controller. Desktop and headless
+automation submit snapshots to the same queue. The controller resolves
+the worker at dispatch time and publishes state, progress and audio via
+Qt signals. Workspace owns the editor, history and playback. The
+headless application still creates a hidden Workspace. The controller
+can run with QCoreApplication alone. Python owns model initialization
+and tensor execution.
 Only JSON messages and file paths cross the process boundary. Do not
 introduce a web service for local work.
 
