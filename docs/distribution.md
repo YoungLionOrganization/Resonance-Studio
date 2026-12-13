@@ -2,7 +2,7 @@
 
 ## v0.1.0 package policy
 
-GitHub Releases hosts the [allowlisted files](../releases/assets.json). The [package index workflow](../.github/workflows/package-index.yml) delegates to the [pinned shared workflow](https://github.com/YoungLionOrganization/github-release-template/blob/417e021ada26ddcbb3cde998b03ba9d364442b56/.github/workflows/package-index.yml). R2 receives immutable metadata only. Keep binaries on GitHub.
+GitHub Releases hosts the [allowlisted files](../releases/assets.json). The [package index workflow](../.github/workflows/package-index.yml) delegates to the [pinned shared workflow](https://github.com/YoungLionOrganization/github-release-template/blob/f622183e9c3971950f32699006a5dcc60213de8a/.github/workflows/package-index.yml). R2 receives immutable per-tag metadata and a version-checked latest.json for stable semantic versions. Keep binaries on GitHub.
 
 After a stable release is public, check the indexing run. Releases created by the workflow token may not start another workflow. If needed, dispatch **Index published packages** on main with the existing tag and leave **publish** unchecked. Inspect the generated index before enabling writes. Automatic uploads require `PACKAGE_INDEX_ENABLED=true`. A manual publish selects writes explicitly. Both paths need `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Never put credentials in the index.
 
