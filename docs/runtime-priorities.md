@@ -777,3 +777,56 @@ Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
 - A separate Release build with `BUILD_TESTING=OFF` passed
   `QT_QPA_PLATFORM=offscreen "$B/resonance-studio" --smoke-test`.
   This was a local build without packaging or publication.
+
+## Worker handshake and interruption recovery
+
+[CI run 49158780233](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49158780233)
+tested `1f97f3568846ec0a8f7e38b8442937843879dc62ef4bfe1a5d3d7e1ec0565972`
+including the handshake change in
+`438102c1176329103c3d72505d348f35db47dfc9a740bd4ce9282e65605a4418`.
+GitHub-hosted ubuntu-24.04, windows-2022 and macos-15 used Qt 6,
+Python 3.12 and the Release configuration in `.github/workflows/ci.yml`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel 2
+ctest --test-dir build -C Release --output-on-failure
+python -m pytest -q
+```
+
+All three jobs passed 11/11 CTests. Pytest passed 182 with 4 skipped on
+Linux and 181 with 5 skipped on each of Windows and macOS.
+`worker_streams` and `worker_streams_headless` drove
+`src/generation_controller.cpp` through `tests/worker_smoke.cpp`
+and the controlled process in `tests/worker_fixture/local_worker.py`.
+
+- 1.2 ran cancel, process kill and unexpected EOF at simulated loading
+  and generation progress. Each paused the queue with the expected
+  cancellation or visible failure and no output. A new process completed
+  the next job despite an injected result from the old process.
+- 1.4 accepted original v1 and explicit compatible capabilities. Bad
+  versions, job-scoped ready frames and invalid or insufficient capability
+  declarations failed with the reinstall message before dispatch.
+  These tests exercise process behavior without loading any weights.
+
+## Controlled desktop and direct worker comparison
+
+[Ubuntu job 151224794731](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49159500559/job/151224794731)
+at `c0b6c18e7c8f9cb7796f4d604e79513fec4b44f702dd4843d64a340ad164e791`
+passed 12/12 CTests including `worker_parity` using the same Release
+commands above on ubuntu-24.04, Qt 6 offscreen and Python 3.12.
+`tests/worker_parity.py` launched `tests/worker_smoke.cpp` with
+`src/generation_request.cpp` and `src/generation_controller.cpp`,
+then ran `backends/ace_step/local_worker.py` directly. Both used the
+same disposable CPU fixture and empty `acestep-v15-turbo` checkpoint
+directory. The seeded text2music request (42, 15 seconds, eight steps,
+LM disabled) retained project guidance 7 and applied Turbo guidance 1.
+The request matched the independent expectation. Adapter arguments,
+result metadata and WAV properties agreed (mono, 16-bit, 48 kHz,
+720000 frames). Timing was excluded.
+
+This covers 1.1.1 on Linux only. The Windows smoke check failed at
+this revision. The follow-up `7d272ea89332f7c221bd72550905a0f7c843302368e57cc410b29a45d3074043`
+uses QFileInfo for native file identity. See the subsequent CI run for
+platform results. The fixture writes silence without PyTorch or ACE
+weights. Real ACE/checkpoint comparison remains open under 1.1.2.

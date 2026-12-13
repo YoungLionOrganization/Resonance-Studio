@@ -66,7 +66,14 @@ Commands: `load`, `generate`, `sample`, `format`, `diagnose`, `shutdown`.
 Events: `ready`, `status`, `log`, `progress`, `result`, `error`, plus
 optional diagnostic events. Waiting jobs retain their request snapshots.
 
-The protocol v1 `ready` event belongs to the process. For requests with
+The desktop waits for one process-level `ready` with numeric
+`protocol_version: 1` and no `request_id`. The original v1 handshake
+may omit `capabilities`. If present, it must be an object mapping
+nonblank names to booleans with both `generate` and `request_id` true.
+Incompatible handshakes pause the queue and prompt the user to reinstall
+matching application and backend versions.
+
+For requests with
 a nonempty string `id` (up to 256 UTF-8 bytes), the worker echoes it as
 `request_id` on every job event, including errors. Standalone commands
 without an ID retain their original event shape. The Python adapter

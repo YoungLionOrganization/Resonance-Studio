@@ -56,6 +56,14 @@ Qt Widgets owns presentation. The C++23 Qt Core controller coordinates jobs. Pyt
 
 **Contract / acceptance:** Pin identical ACE/checkpoint, seed, task and effective settings; compare request, result and output metadata without assuming timings match.
 
+#### 1.1.1 Exercise both transports with a controlled ACE fixture
+
+**Contract / acceptance:** Compare a pinned CPU test double through the Qt controller and standalone adapter. Verify effective parameters, result identity and WAV metadata.
+
+#### 1.1.2 Repeat with pinned ACE weights on a qualified device
+
+**Contract / acceptance:** Record the ACE revision, checkpoint digest, device and software versions. Compare the same seeded task, effective request, results and output metadata across both real inference paths.
+
 ### 1.2 Interrupt a worker without silent substitution
 
 **Contract / acceptance:** Cancel, crash and EOF during loading/generation; visible error, no stale result, next job runs in a clean owned process.
