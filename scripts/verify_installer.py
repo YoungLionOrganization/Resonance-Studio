@@ -13,6 +13,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -141,9 +142,19 @@ def main():
             raise
         save()
     def run(name, cmd, *, environment=None):
-        with (suite / (name+".log")).open("wb") as stream:
-            subprocess.run([str(x) for x in cmd], env=environment or env, stdout=stream,
-                           stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
+        log_path = suite / (name + ".log")
+        try:
+            with log_path.open("wb") as stream:
+                subprocess.run([str(x) for x in cmd], env=environment or env, stdout=stream,
+                               stderr=subprocess.STDOUT, timeout=args.timeout, check=True)
+        except (subprocess.SubprocessError, OSError):
+            with log_path.open("rb") as stream:
+                stream.seek(max(0, log_path.stat().st_size - 4096))
+                tail = stream.read().decode("utf-8", errors="replace")
+            print(f"Installer command failed ({name}). Last log output:", file=sys.stderr, flush=True)
+            for line in tail.splitlines():
+                print("  " + line, file=sys.stderr, flush=True)
+            raise
     # Cache path stays ASCII even when installation root contains Unicode.
     with tempfile.TemporaryDirectory(prefix="rs-ifw-cache-") as cache:
         common = FLAGS + ["--cp", cache]
@@ -228,11 +239,22 @@ def main():
             case("purge",lambda:run("purge",[maintenance,*common,"purge"]))
             def preserved():
                 assert all(p.read_bytes()==b"must survive" for p in sentinels)
+                # On Windows IFW can remove its running maintenance executable
+                # from a child process after the purge command returns.
+                deadline = time.monotonic() + (20 if os.name == "nt" else 0)
+                while True:
+                    leftovers = sorted(p.relative_to(prefix).as_posix()
+                                       for p in prefix.rglob("*") if p.is_file() or p.is_symlink())
+                    if not leftovers:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Installation left files behind: " + ", ".join(leftovers[:20]))
+                    time.sleep(0.25)
                 assert not (native/("resonance-studio"+suffix)).exists()
-                assert not any(p.is_file() for p in prefix.rglob("*")), "Installation left files behind"
             case("preservation",preserved)
         except Exception as exc:
             report["error"] = str(exc)
+            print(f"Installer qualification failed: {exc}", file=sys.stderr, flush=True)
         finally:
             if mounted:
                 subprocess.run(["hdiutil","detach",str(mounted)],check=False,timeout=120)
