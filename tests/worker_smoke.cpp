@@ -15,6 +15,36 @@ bool Workspace::workerSmokeTest(const QString &python)
     ControllerFixture fixture{controller};
     const auto &jobs=controller.records();
     const auto &active=controller.currentRequest();
+    if (QCoreApplication::arguments().contains("--compare-worker")) {
+        QFile input("comparison.json");
+        if (!input.open(QIODevice::ReadOnly)) return false;
+        const auto spec=QJsonDocument::fromJson(input.readAll()).object();
+        auto engine=spec.value("engine").toObject();
+        engine.insert("env",python);
+        const auto project=spec.value("project").toObject();
+        QJsonArray schema;
+        for (const auto &key : project.keys())
+            if (key!="caption") schema.append(QJsonObject{{"key",key}});
+        QString error;
+        const auto request=generationRequest(project,schema,engine,QDir::current().filePath("studio"),&error);
+        QJsonArray audio;
+        QObject scope;
+        connect(&controller,&GenerationController::audioReady,&scope,
+                [&](const QJsonObject &item){ audio.append(item); });
+        if (!controller.enqueue(request)) { qWarning() << error; return false; }
+        while (!active.isEmpty()) {
+            if (!fixture.process()->waitForReadyRead(30000)) return false;
+        }
+        const auto job=jobs.value(request.value("id").toString());
+        if (job.state!="Completed" || audio.size()!=1 || job.outputs.size()!=1 ||
+            job.outputs.first().toObject().value("path")!=audio.first().toObject().value("path")) {
+            qWarning() << job.message << engineLog->toPlainText();
+            return false;
+        }
+        QFile report("studio.json");
+        const auto bytes=QJsonDocument(QJsonObject{{"request",job.request},{"result",audio}}).toJson();
+        return report.open(QIODevice::WriteOnly|QIODevice::NewOnly) && report.write(bytes)==bytes.size();
+    }
     QTemporaryDir root;
     if (!root.isValid() || !QDir(root.path()).mkdir("acestep")) return false;
     const QJsonObject engine{{"repo",root.path()},{"env",python}};

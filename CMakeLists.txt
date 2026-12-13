@@ -170,6 +170,9 @@ if(BUILD_TESTING)
     add_test(NAME runtime_paths COMMAND runtime_path_tests
       "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step")
     set_tests_properties(runtime_paths PROPERTIES TIMEOUT 60)
+    add_test(NAME worker_parity COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_parity.py" "$<TARGET_FILE:resonance-studio>")
+    set_tests_properties(worker_parity PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME worker_streams COMMAND resonance-studio --smoke-test --worker-smoke-test "${Python3_EXECUTABLE}")
     add_test(NAME worker_streams_headless COMMAND resonance-studio --smoke-test --headless --automation
       --worker-smoke-test "${Python3_EXECUTABLE}")
