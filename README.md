@@ -1,8 +1,14 @@
 # YoungLion Resonance Studio
 
-A native local AI music and audio production studio built with C++23 and Qt 6 Widgets. ACE-Step 1.5 is the first inference backend, running in an isolated Python subprocess over UTF-8 JSON Lines IPC (`QProcess`) with no HTTP server, Gradio UI, or cloud API requirement.
+[![Development CI](https://github.com/YoungLionOrganization/Resonance-Studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/YoungLionOrganization/Resonance-Studio/actions/workflows/ci.yml)
+[![Prepare Release Candidate](https://github.com/YoungLionOrganization/Resonance-Studio/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/YoungLionOrganization/Resonance-Studio/actions/workflows/release.yml)
+[![License GPL v3](https://img.shields.io/badge/license-GPL%20v3-blue)](LICENSE)
 
-**Development status:** v0.1.0 release-candidate preparation; unreleased. No release tag or published package has been authorized.
+Create music on your computer with a native Qt desktop, an audio library and a shared generation queue. Studio runs ACE-Step 1.5 in a separate local process. Once the runtime and models are installed, generation needs no cloud API.
+
+**v0.1.0 is in testing.** Check [release readiness](docs/release-readiness.md) before using a build. Public installers will appear under [Releases](https://github.com/YoungLionOrganization/Resonance-Studio/releases).
+
+[Install Studio](docs/getting-started.md) · [Generate a track](docs/usage.md) · [Use the CLI and MCP](docs/local-api.md) · [Review licensing](docs/licensing.md)
 
 ## Features
 
@@ -29,15 +35,16 @@ Staged installation (copies binaries, worker scripts, `mcp/resonance_mcp.py` and
 cmake --install build --config Release --prefix stage
 ```
 
-## Installer & distribution
+## Platforms and runtime
 
-See [native installer, Python runtime preparation and model downloads](docs/installer.md) and [distribution channels and release architecture](docs/distribution.md).
-The default Qt IFW setup is lightweight (`145.84 MiB` measured locally on Linux x86-64 with Cython `cp310-abi3` compiled backend/MCP and no bundled Python/PyTorch), reusing compatible installed Python environments; a complete offline Python runtime remains an explicit optional build.
+The [thin installers](docs/installer.md) target Linux x86-64, Windows x64 and macOS on Apple silicon. They include Qt, the compiled worker and an ACE-Step source snapshot. Python, PyTorch and model weights are separate. See [distribution channels](docs/distribution.md) for package status.
 
-## Platform and qualification limits
+Hosted builds use ACE-Step v0.1.8. Start with CPython 3.12. An earlier Linux RTX 5060 run used a different ACE revision. Current hardware qualification is tracked in the [runtime ledger](docs/runtime-priorities.md).
 
-- Linux, Windows and macOS native builds, staged installs, local IPC tests and portable Python contract tests run in Development CI.
-- Physical CUDA inference is qualified on Linux (NVIDIA RTX 5060 / 8 GiB, ACE-Step 1.5 `f36ff660`, PyTorch 2.10.0+cu128), including headless Studio + CLI + MCP end-to-end generation (`acestep-v15-turbo`).
-- Managed Python/model provisioning, Windows/macOS real inference, AMD ROCm, Apple Metal/MPS, Intel XPU, and full multi-duration/quality benchmarks are not yet qualified. See [runtime requirements](docs/runtime.md), [architecture](docs/architecture.md), [local API](docs/local-api.md), [GPU validation](docs/gpu-validation.md), [runtime priorities](docs/runtime-priorities.md), and [release notes](RELEASES.md).
+## Project references
 
-The first public release (`v0.1.0`) will be tagged and published only after explicit maintainer approval.
+[Runtime](docs/runtime.md) · [Architecture](docs/architecture.md) · [GPU validation](docs/gpu-validation.md) · [Release history](RELEASES.md)
+
+## License
+
+YoungLion Resonance Studio ships under the [GNU General Public License v3](LICENSE). See the [redistribution review](docs/licensing.md) for bundled components and separately downloaded models.

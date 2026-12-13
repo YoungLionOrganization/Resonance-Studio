@@ -1,6 +1,10 @@
 # Package Distribution, Channels & Release Architecture
 
-**Status:** Development infrastructure ready; `v0.1.0` is **unreleased**. No public tags, GitHub Releases, or package uploads are authorized without explicit maintainer approval.
+## v0.1.0 package policy
+
+GitHub Releases hosts the [allowlisted files](../releases/assets.json). The [package index workflow](../.github/workflows/package-index.yml) delegates to the [pinned shared workflow](https://github.com/YoungLionOrganization/github-release-template/blob/e5b432a798407d7b39cab398a008ee63ba2205c8/.github/workflows/package-index.yml). R2 receives immutable per-tag metadata and a version-checked latest.json for stable semantic versions. Keep binaries on GitHub.
+
+After a stable release is public, check the indexing run. Releases created by the workflow token may not start another workflow. If needed, dispatch **Index published packages** on main with the existing tag and leave **publish** unchecked. Inspect the generated index before enabling writes. Automatic uploads require `PACKAGE_INDEX_ENABLED=true`. A manual publish selects writes explicitly. Both paths need `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Never put credentials in the index.
 
 ## Architecture Overview
 
@@ -16,7 +20,7 @@ YoungLion Resonance Studio uses a **lightweight adaptive installer** (`setup` fl
 
 | Platform | Channel | Format / Mechanism | Runtime Reuse & GPU Compatibility | Status |
 |---|---|---|---|---|
-| **Linux x86-64** | Qt IFW Smart Setup | `.run` (`145.84 MiB` local build) | Full host Python, CUDA/GPU & custom dir support | **Locally built & RTX 5060 qualified** |
+| **Linux x86-64** | Qt IFW Smart Setup | `.run` (`145.84 MiB` local build) | Full host Python, CUDA/GPU & custom dir support | Historical local build only. Current hosted ACE pin needs GPU verification |
 | **Linux x86-64** | Qt IFW Offline | `.run` (`~2.74 GiB`) | Bundled portable Python 3.11 + `cu128` wheels | Opt-in only (`--offline`) |
 | **Linux x86-64** | Portable Archive | `.tar.zst` | Full host Python & GPU access | Candidate format (workflow/script ready) |
 | **Linux (Arch/CachyOS)** | AUR (`PKGBUILD`) | Native package / relocatable install | Full host Python & NVIDIA CUDA access | Recipe planned; unverified PKGBUILD |
@@ -24,9 +28,9 @@ YoungLion Resonance Studio uses a **lightweight adaptive installer** (`setup` fl
 | **Linux (Fedora)** | COPR / RPM (`.rpm`) | Native RPM | Full host Python & GPU access | Deferred pending clean VM verification |
 | **Linux** | AppImage | `.AppImage` | Host Python possible via FUSE/mount paths | Candidate; needs clean-distro FUSE check |
 | **Linux** | **Flatpak / Snap** | Sandboxed container | **Restricted:** container isolation blocks arbitrary host Python/venv/pyenv discovery and complicates pip wheel builds & CUDA driver binding | **Deferred / Architecturally restricted** |
-| **Windows x86-64** | Qt IFW Smart Setup | `.exe` | Full host Python (`py`, AppData, `uv`, Conda) & CUDA access | CI workflow ready (`.github/workflows/installer.yml`); unverified on physical GPU |
+| **Windows x86-64** | Qt IFW Smart Setup | `.exe` | Full host Python (`py`, AppData, `uv`, Conda) & CUDA access | Hosted installer passed. Physical GPU and Authenticode pending |
 | **Windows x86-64** | Portable ZIP / WinGet / Scoop | `.zip` + manifest | Full host Python & GPU access | Downstream manifests depend on published release URL/SHA-256 |
-| **macOS ARM64** | Qt IFW Smart Setup | `.dmg` | Host Python (`/opt/homebrew`, venv, `uv`); CPU/MPS qualification separate | CI workflow ready; signing/notarization & MPS inference open |
+| **macOS ARM64** | Qt IFW Smart Setup | `.dmg` | Host Python (`/opt/homebrew`, venv, `uv`); CPU/MPS qualification separate | Hosted installer passed. Signing, notarization and MPS inference pending |
 | **macOS ARM64** | Homebrew Cask | Cask formula | Depends on signed/notarized `.dmg` | Deferred until Apple notarization configured |
 
 > [!IMPORTANT]
@@ -44,7 +48,7 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 
 ### Code Signing & Integrity Interfaces
 
-- **Linux:** Unsigned development installers include `.sha256` and `.manifest.json` (`qualification: "development-unsigned"`). Release qualification adds GPG/Cosign detached signatures on `SHA256SUMS.txt` and `Updates.xml`.
+- **Linux:** Unsigned development installers include `.sha256` and `.manifest.json` (`qualification: "development-unsigned"`). The protected workflow signs `manifest.json` with GPG. IFW feed authentication requires separate verification.
 - **Windows:** Requires EV/OV Authenticode code signing (`signtool.exe`) for `resonance-studio.exe`, `resonance-cli.exe`, `ResonanceMaintenanceTool.exe`, and the `.exe` setup binary in a protected signing environment.
 - **macOS:** Requires Developer ID Application + Installer signing (`codesign --options runtime`), `xcrun notarytool`, and `xcrun stapler` before DMG/Homebrew Cask distribution.
 

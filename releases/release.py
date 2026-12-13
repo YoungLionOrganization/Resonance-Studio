@@ -94,6 +94,21 @@ def resolve_commit(commit: str | None = None, repo_root: Path | None = None) -> 
 
 
 def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -> dict:
+    ace = {"type": "library", "name": "ACE-Step-1.5", "version": ace_revision}
+    # Only this snapshot's LICENSE has been reviewed.
+    if ace_revision == "dce621408bee8c31b4fcf4811682eb9359e1bc94":
+        ace["licenses"] = [{"license": {"id": "MIT"}}]
+    bootstraps = []
+    for asset in assets:
+        bootstrap = asset.get("installer", {}).get("bootstrap")
+        if bootstrap:
+            bootstraps.append({
+                "type": "application",
+                "name": bootstrap["name"],
+                "version": bootstrap["version"],
+                "hashes": [{"alg": "SHA-256", "content": bootstrap["executable_sha256"]}],
+                "properties": [{"name": "younglion:installer", "value": asset["name"]}],
+            })
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -103,6 +118,7 @@ def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -
                 "type": "application",
                 "name": meta["name"],
                 "version": meta["version"],
+                "licenses": [{"license": {"name": "GNU General Public License v3.0"}}],
                 "properties": [
                     {"name": "younglion:commit", "value": commit},
                     {"name": "younglion:ace_revision", "value": ace_revision},
@@ -119,11 +135,8 @@ def build_sbom(meta: dict, assets: list[dict], commit: str, ace_revision: str) -
             }
             for item in assets
         ] + [
-            {
-                "type": "library",
-                "name": "ACE-Step-1.5",
-                "version": ace_revision,
-            },
+            ace,
+            *bootstraps,
             {
                 "type": "framework",
                 "name": "Qt6",

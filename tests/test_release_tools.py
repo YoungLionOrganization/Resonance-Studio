@@ -250,3 +250,20 @@ def test_release_rejects_failed_native_installer_qualification(tmp_path):
     with pytest.raises(ValueError,match="qualification did not pass"):
         rel.collect(tmp_path/"incoming",tmp_path/"bad",meta=meta,allowed=allowed,
                     commit="b"*64,require_all=True)
+
+
+def test_sbom_records_licenses_and_platform_bootstrap():
+    meta, _, _ = rel.load_metadata()
+    ace = "dce621408bee8c31b4fcf4811682eb9359e1bc94"
+    asset = {"name": "linux.run", "size": 42, "sha256": "1" * 64,
+             "installer": {"bootstrap": {"name": "uv", "version": "0.9.18",
+                                          "executable_sha256": "2" * 64}}}
+    bom = rel.build_sbom(meta, [asset], "3" * 64, ace)
+    assert bom["metadata"]["component"]["licenses"][0]["license"]["name"] == "GNU General Public License v3.0"
+    components = {item["name"]: item for item in bom["components"]}
+    assert components["ACE-Step-1.5"]["licenses"] == [{"license": {"id": "MIT"}}]
+    assert components["uv"]["version"] == "0.9.18"
+    assert components["uv"]["hashes"] == [{"alg": "SHA-256", "content": "2" * 64}]
+    assert components["uv"]["properties"] == [{"name": "younglion:installer", "value": "linux.run"}]
+    unknown = rel.build_sbom(meta, [], "3" * 64, "4" * 40)
+    assert all("licenses" not in item for item in unknown["components"])

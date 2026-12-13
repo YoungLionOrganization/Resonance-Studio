@@ -1,7 +1,11 @@
 # Runtime priorities — persistent engineering ledger
 
-Updated 2026-12-11. This is the handoff for every Resonance Studio development
+Updated 2026-12-13. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
+
+## Candidate handoff
+
+[Main 31556c3](release-readiness.md) passed native setup and release validation on 2026-12-13. The current priority is a real checkpoint resume and first generation on hosted ACE v0.1.8, with matched CPU and RTX 5060 runs, device metrics and output verification. Hosted bootstrap and queue fixtures do not measure model execution.
 
 ## Measured baseline
 
