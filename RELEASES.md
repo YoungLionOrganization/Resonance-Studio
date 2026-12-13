@@ -2,7 +2,7 @@
 
 ## Unreleased — toward v0.1.0
 
-**No release tag, GitHub Release, or published package has been created.** Publication requires explicit maintainer authorization.
+**No release tag, GitHub Release, or published package has been created.** Track [candidate checks and release blockers](docs/release-readiness.md).
 
 ### Verified in development
 
@@ -15,6 +15,6 @@
 
 ### Remaining before public release
 
-- Maintainer sign-off to tag and publish `v0.1.0`.
-- Cross-platform `.exe`/`.dmg` installer builds via `.github/workflows/installer.yml` and clean-machine/real-inference qualification on Windows, macOS and non-NVIDIA accelerators.
+- Protected signing, publisher configuration and final artifact validation.
+- Clean-machine and real-inference qualification on Windows, macOS and non-NVIDIA accelerators.
 - Live Hugging Face checkpoint download/resume qualification, signed IFW update repository verification, and controlled multi-run quality/benchmark matrix.

@@ -1,6 +1,6 @@
 # Native installer and maintenance tool (development)
 
-This is a build pipeline, not an authorized public release. Build on the
+For desktop setup, see the [installation guide](getting-started.md). Build on the
 target operating system and CPU architecture. Qt >= 6.7, Qt Installer
 Framework, CMake, a C++23 toolchain and a platform-native Python payload
 are required. The IFW generator produces a Linux .run, Windows .exe or
@@ -48,10 +48,7 @@ inherited top-level packages are constrained at their observed versions;
 missing dependencies use tested top-level pins. Conflicts or unavailable
 wheels fail rather than silently downgrading the selected system interpreter.
 Transitive resolution is not yet a complete hash-locked flexible-version
-runtime. If Python is absent and uv is already installed, the native UI can request
-user-approved provisioning of Python 3.12 via uv. Otherwise obtain Python
-from the OS or python.org and select it. Provisioning without either Python
-or uv and driver/version-aware recommendations remain open.
+runtime. Thin setup ships a verified uv executable. Runtime setup can provision Python 3.12 with explicit consent. See [Python-free bootstrap](#python-free-bootstrap) for details.
 
 ## Optional offline installer: prepare Python
 
