@@ -193,6 +193,21 @@ def prepare_qualification_packages(packages, target, version):
     return newer
 
 
+def verify_notices(data, seed, bootstrap):
+    notices = {"LICENSE": ROOT / "LICENSE", "runtime/ace-source/LICENSE": seed / "LICENSE"}
+    if bootstrap is not None:
+        licenses = list((bootstrap / "licenses").glob("*"))
+        if not licenses:
+            raise RuntimeError("Missing uv license notices")
+        for source in licenses:
+            notices["runtime/bootstrap/licenses/" + source.name] = source
+    for name, source in notices.items():
+        target = data / name
+        if (not source.is_file() or not source.stat().st_size or not target.is_file()
+                or target.read_bytes() != source.read_bytes()):
+            raise RuntimeError(f"Missing or changed license notice: {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python-prefix", type=Path, help="Portable runtime for explicit --offline builds")
@@ -311,6 +326,7 @@ def main():
         # Measure the production build (not the earlier test-enabled stage).
         production_stage = temporary / "production-stage"
         run("cmake", "--install", build, "--config", "Release", "--prefix", production_stage)
+        verify_notices(production_stage / data.relative_to(stage), seed, None if args.offline else bootstrap)
         installed_size = staged_size_inventory(production_stage)
         print("Installed payload bytes:", installed_size["total_bytes"])
         flavor = "offline" if args.offline else "setup"

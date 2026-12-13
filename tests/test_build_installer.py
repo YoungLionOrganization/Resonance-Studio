@@ -116,3 +116,32 @@ def test_command_logging_handles_non_utf8_console(monkeypatch):
     assert received == [["cmake", "--prefix", "kurulum ə"]]
     stream.flush()
     assert b"kurulum " in stream.buffer.getvalue()
+
+
+def test_production_notices_must_match_sources(tmp_path):
+    import pytest
+    data = tmp_path / "data"
+    seed = tmp_path / "ace"
+    bootstrap = tmp_path / "bootstrap"
+    seed.mkdir()
+    (bootstrap / "licenses").mkdir(parents=True)
+    (seed / "LICENSE").write_bytes(b"ACE notice")
+    (bootstrap / "licenses/0-LICENSE").write_bytes(b"uv notice")
+    expected = {"LICENSE": (bi.ROOT / "LICENSE").read_bytes(),
+                "runtime/ace-source/LICENSE": b"ACE notice",
+                "runtime/bootstrap/licenses/0-LICENSE": b"uv notice"}
+    for name, content in expected.items():
+        target = data / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    bi.verify_notices(data, seed, bootstrap)
+    for name, content in expected.items():
+        target = data / name
+        target.write_bytes(b"changed")
+        with pytest.raises(RuntimeError, match="notice"):
+            bi.verify_notices(data, seed, bootstrap)
+        target.write_bytes(content)
+    (data / "runtime/bootstrap/licenses/0-LICENSE").unlink()
+    with pytest.raises(RuntimeError, match="notice"):
+        bi.verify_notices(data, seed, bootstrap)
+    bi.verify_notices(data, seed, None)
