@@ -176,6 +176,21 @@ constexpr qsizetype MaxTelemetry = 8 * 1024 * 1024;
 constexpr qsizetype MaxDiagnostics = 64 * 1024;
 constexpr qsizetype ReadChunk = 16 * 1024;
 
+bool compatibleHandshake(const QJsonObject &event)
+{
+    if (event.contains("request_id") || event.value("protocol_version").toInt(-1)!=1)
+        return false;
+    // The original v1 worker sends a bare ready. Explicit flags must support
+    // both generation and the request identity required by the queue.
+    const auto caps=event.value("capabilities");
+    if (caps.isUndefined()) return true;
+    if (!caps.isObject()) return false;
+    const auto flags=caps.toObject();
+    for (auto it=flags.constBegin(); it!=flags.constEnd(); ++it)
+        if (it.key().trimmed().isEmpty() || !it.value().isBool()) return false;
+    return flags.value("generate").toBool() && flags.value("request_id").toBool();
+}
+
 bool validWorkerEvent(const QJsonObject &event)
 {
     const auto kind = event.value("event").toString();
@@ -263,31 +278,26 @@ void GenerationController::workerEvent(quint64 epoch, const QJsonObject &event)
         return !closing && !workerStopping && epoch == workerEpoch && active.value("id").toString() == id;
     };
     if (kind == "ready") {
-        if (event.contains("request_id")) return;
-    } else {
-        if (active.isEmpty()) return;
-        if (!workerReady || id.isEmpty()) {
-            rejectWorkerResponse();
-            return;
-        }
-        if (!current()) return;
-        if (!validWorkerEvent(event)) {
-            rejectWorkerResponse();
-            return;
-        }
-    }
-    const auto message = event.value("message").toString().left(4096);
-    if (kind == "ready") {
-        if (workerReady) return;
-        if (event.value("protocol_version").toInt(-1)!=1) {
-            paused=true;
-            stopWorker();
-            finishJob("Failed",trKey("Incompatible worker protocol. Reinstall matching application and backend."));
+        if (workerReady || !compatibleHandshake(event)) {
+            abortActive(trKey("Incompatible worker protocol. Reinstall matching application and backend."));
             return;
         }
         workerReady = true;
         sendActive();
-    } else if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
+        return;
+    }
+    if (active.isEmpty()) return;
+    if (!workerReady || id.isEmpty()) {
+        rejectWorkerResponse();
+        return;
+    }
+    if (!current()) return;
+    if (!validWorkerEvent(event)) {
+        rejectWorkerResponse();
+        return;
+    }
+    const auto message = event.value("message").toString().left(4096);
+    if (kind == "streaming" || kind == "metrics" || kind == "memory_plan" || kind == "stage_metrics" || kind == "vae_cuda_audit" || kind == "model_cache" || kind == "lm_loader" || kind == "component_lifecycle") {
         const auto bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
         if (!active.isEmpty() && !telemetryLimited) {
             if (activeTelemetry.size() >= 8192 || telemetryBytes + bytes.size() > MaxTelemetry) {

@@ -23,6 +23,30 @@ bool Workspace::workerSmokeTest(const QString &python)
         controller.enqueue(request);
         controller.setQueuePaused(false);
     };
+    // Override the fixture's first frame before it has received any job.
+    QFile handshake(root.filePath("handshake.json"));
+    const auto incompatible=trKey("Incompatible worker protocol. Reinstall matching application and backend.");
+    int attempt=0;
+    for (const QByteArray frame : {
+             R"({"event":"ready","protocol_version":2})",
+             R"({"event":"ready","protocol_version":"1"})",
+             R"({"event":"ready","protocol_version":1,"request_id":"old"})",
+             R"({"event":"ready","protocol_version":1,"capabilities":[]})",
+             R"({"event":"ready","protocol_version":1,"capabilities":{"generate":true,"request_id":false}})",
+             R"({"event":"ready","protocol_version":1,"capabilities":{"generate":true,"request_id":true,"extra":"yes"}})"}) {
+        if (!handshake.open(QIODevice::WriteOnly) || handshake.write(frame)!=frame.size()) return false;
+        handshake.close();
+        const auto id=QStringLiteral("incompatible-%1").arg(++attempt);
+        run(id);
+        if (!fixture.process()->waitForFinished(5000) || !controller.isPaused() ||
+            jobs[id].state!="Failed" || jobs[id].message!=incompatible || !jobs[id].outputs.isEmpty()) {
+            qWarning() << "Unexpected handshake outcome" << id << jobs[id].message;
+            return false;
+        }
+    }
+    if (!handshake.open(QIODevice::WriteOnly)) return false;
+    handshake.write(R"({"event":"ready","protocol_version":1,"capabilities":{"generate":true,"request_id":true}})");
+    handshake.close();
     run("warm");
     while (!active.isEmpty()) {
         if (!fixture.process()->waitForReadyRead(5000)) return false;
@@ -36,6 +60,7 @@ bool Workspace::workerSmokeTest(const QString &python)
         qWarning() << "Late event affected warm worker" << jobs["next"].message;
         return false;
     }
+    if (!handshake.remove()) return false;
     for (const QString id : {"untagged","json","utf8","shape","progress","payload","partial","oversized","unterminated","recover"}) {
         engineLog->clear();
         run(id);

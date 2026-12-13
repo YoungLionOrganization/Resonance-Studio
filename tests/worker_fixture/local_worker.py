@@ -10,7 +10,11 @@ def frame(identity, event, **data):
 
 
 out = sys.stdout.buffer
-out.write(b'{"event":"ready","protocol_version":1}\n')
+handshake = Path("handshake.json")
+if handshake.is_file():
+    out.write(handshake.read_bytes() + b'\n')
+else:
+    out.write(b'{"event":"ready","protocol_version":1}\n')
 job = json.loads(sys.stdin.buffer.readline())
 if job["id"] == "reenter":
     out.write(frame("reenter", "progress", value=.41, message="stale-progress"))
