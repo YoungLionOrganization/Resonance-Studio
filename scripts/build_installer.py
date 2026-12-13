@@ -256,9 +256,17 @@ def main():
             f"-DCPACK_IFW_ROOT={ifw}")
         run("cmake", "--build", build, "--config", "Release", "--parallel", args.parallel)
         run("ctest", "--test-dir", build, "-C", "Release", "--output-on-failure")
-        # Install into a path with spaces/Unicode, never into the source prefix.
+        # Run the Windows Qt deploy tool before moving the payload to the Unicode test path.
         stage = temporary / "staged kurulum ə"
-        run("cmake", "--install", build, "--config", "Release", "--prefix", stage)
+        deploy_stage = temporary / "staged-runtime" if os.name == "nt" else stage
+        run("cmake", "--install", build, "--config", "Release", "--prefix", deploy_stage)
+        if deploy_stage != stage:
+            deploy_stage.rename(stage)
+            required_qt = ("Core", "Gui", "Multimedia", "Network", "Widgets")
+            missing = [f"Qt6{module}.dll" for module in required_qt
+                       if not (stage / "bin" / f"Qt6{module}.dll").is_file()]
+            if missing:
+                raise RuntimeError("Windows staged Qt libraries missing: " + ", ".join(missing))
         data = (stage / "resonance-studio.app/Contents/Resources" if sys.platform == "darwin"
                 else stage / "share/resonance-studio")
         if not args.source_backend:
