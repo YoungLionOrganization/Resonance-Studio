@@ -88,6 +88,48 @@ bool Workspace::workerSmokeTest(const QString &python)
             return false;
         }
     }
+    for (const QString stage : {"loading","generation"}) {
+        for (const QString action : {"cancel","crash","eof"}) {
+            const auto id="interrupt-"+stage+"-"+action;
+            const auto next="after-"+stage+"-"+action;
+            bool interrupted=false;
+            const auto during=connect(statusBar(), &QStatusBar::messageChanged, this, [&](const QString &message) {
+                if (message!=id) return;
+                interrupted=true;
+                if (action=="cancel") interrupted=controller.cancelById(id);
+                if (action=="crash") fixture.process()->kill();
+            });
+            run(id);
+            const auto epoch=fixture.epoch();
+            const bool stopped=fixture.process()->waitForFinished(5000);
+            disconnect(during);
+            const auto record=jobs.value(id);
+            const bool cancelled=action=="cancel";
+            if (!interrupted || !stopped || !active.isEmpty() || !controller.isPaused() ||
+                !fixture.drained() || !record.outputs.isEmpty() ||
+                record.progress!=(stage=="generation" ? 50 : 0) ||
+                record.state!=(cancelled ? "Cancelled" : "Failed") ||
+                (!cancelled && record.message!=trKey("Worker exited unexpectedly."))) {
+                qWarning() << "Interruption failed" << id << record.state << record.message;
+                return false;
+            }
+            bool restarted=false;
+            const auto after=connect(statusBar(), &QStatusBar::messageChanged, this, [&](const QString &message) {
+                if (message!=next) return;
+                restarted=fixture.epoch()!=epoch;
+                fixture.inject(epoch, {{"event","result"},{"request_id",next},{"data",QJsonArray{}}});
+            });
+            run(next);
+            const bool recovered=fixture.process()->waitForFinished(5000);
+            disconnect(after);
+            if (!restarted || !recovered || jobs[next].state!="Completed" || jobs[next].outputs.size()!=1 ||
+                !jobs[id].outputs.isEmpty() || jobs[id].state!=record.state) {
+                qWarning() << "Recovery failed" << next << jobs[next].state;
+                return false;
+            }
+        }
+    }
+
     // Complete the first job from inside the progress signal, then start its
     // replacement before the original workerEvent call has returned.
     bool replaced=false, staleProgress=false;
