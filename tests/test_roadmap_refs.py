@@ -1,6 +1,7 @@
 """Architecture and roadmap reference contracts (no Qt or inference required)."""
 import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -33,7 +34,9 @@ def test_cli_repairs_stale_repository_ranges(tmp_path):
     (tmp_path / "ARCHITECTURE.md").write_bytes((ROOT / "ARCHITECTURE.md").read_bytes())
     roadmap = tmp_path / "ROADMAP.md"
     current = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
-    roadmap.write_text(current.replace("](ARCHITECTURE.md#L", "](ARCHITECTURE.md#L0"), encoding="utf-8")
+    stale = re.sub(r"(ARCHITECTURE\.md#L\d+-L)\d+", r"\g<1>0", current)
+    assert stale != current
+    roadmap.write_text(stale, encoding="utf-8")
     command = [sys.executable, str(script)]
     subprocess.run(command, check=True)
     subprocess.run([*command, "--check"], check=True)
