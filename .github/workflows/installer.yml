@@ -167,11 +167,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Upload acceptance logs
+      - name: Upload build and acceptance logs
         if: always() && inputs.qualify
         uses: actions/upload-artifact@v4
         with:
           name: resonance-qualification-logs-${{ runner.os }}-${{ runner.arch }}
-          path: gpu-validation/installer-*.zip
+          path: |
+            gpu-validation/installer-*.zip
+            build-installer/ifw/Testing/Temporary/LastTest.log
+            build-installer/ifw/installers/setup/_CPack_Packages/**/IFWOutput.log
           if-no-files-found: warn
           retention-days: 14
