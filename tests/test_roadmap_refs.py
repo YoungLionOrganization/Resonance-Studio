@@ -26,6 +26,20 @@ def test_repository_references_are_current():
     assert result.returncode == 0, result.stderr
 
 
+def test_cli_repairs_stale_repository_ranges(tmp_path):
+    script = tmp_path / "scripts" / SCRIPT.name
+    script.parent.mkdir()
+    script.write_bytes(SCRIPT.read_bytes())
+    (tmp_path / "ARCHITECTURE.md").write_bytes((ROOT / "ARCHITECTURE.md").read_bytes())
+    roadmap = tmp_path / "ROADMAP.md"
+    current = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
+    roadmap.write_text(current.replace("](ARCHITECTURE.md#L", "](ARCHITECTURE.md#L0"), encoding="utf-8")
+    command = [sys.executable, str(script)]
+    subprocess.run(command, check=True)
+    subprocess.run([*command, "--check"], check=True)
+    assert roadmap.read_text(encoding="utf-8") == current
+
+
 def test_sync_exact_ranges_and_idempotence():
     output, count = sync.synchronize(ARCH, ROAD)
     assert count == 2
