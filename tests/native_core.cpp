@@ -2,6 +2,7 @@
 #include "hardware_monitor.h"
 #include "model_catalog.h"
 #include "runtime_paths.h"
+#include "generation_request.h"
 #include <QtEndian>
 #include <QCoreApplication>
 #include <QTemporaryDir>
@@ -54,6 +55,25 @@ int main(int argc, char **argv)
     const auto discovered = discoverPythonInterpreters(unicodeEnv);
     CHECK(!discovered.isEmpty() && discovered.first() == QFileInfo(pyFile).absoluteFilePath());
     CHECK(discovered.count(QFileInfo(pyFile).absoluteFilePath()) == 1);
+    // The same request builder serves desktop and automation without Widgets.
+    const QJsonObject engine{{"config","acestep-v15-turbo"},{"audio_codec","native"}};
+    QJsonObject draft{{"task_type","text2music"},{"caption"," Şarkı ə "},{"guidance_scale",7},
+                      {"timesteps","0.1,0.9"},{"seed",42},{"audio_duration",15}};
+    QJsonArray schema;
+    for (const auto &key : draft.keys()) schema.append(QJsonObject{{"key",key}});
+    const auto output=root.filePath("generation");
+    QString rejection;
+    CHECK(generationRequest(draft,schema,engine,output,&rejection).isEmpty());
+    CHECK(rejection=="Timesteps must descend between 0 and 1." && !QDir(output).exists());
+    draft.insert("timesteps","1,0.9,0");
+    const auto request=generationRequest(draft,schema,engine,output,&rejection);
+    CHECK(rejection.isEmpty() && request.value("project")==draft && request.value("engine")==engine);
+    const auto effective=request.value("params").toObject();
+    CHECK(effective.value("guidance_scale")==1 && draft.value("guidance_scale")==7);
+    CHECK(effective.value("prompt")=="Şarkı ə" && effective.value("seed")==42 && effective.value("audio_duration")==15);
+    draft.insert("input_mode","idea");
+    CHECK(generationRequest(draft,schema,engine,output,&rejection).isEmpty() && rejection=="Enable LM");
+
     const auto path = QDir(temp.path()).filePath("track.wav");
     QFile audio(path);
     CHECK(audio.open(QIODevice::WriteOnly));
