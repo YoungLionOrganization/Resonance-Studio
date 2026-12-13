@@ -2,7 +2,7 @@
   "schema_version": 1,
   "release_version": "0.1.0",
   "verdict": "NOT_READY_RELEASE_BLOCKERS_REMAIN",
-  "recorded_at_utc": "2026-12-13 17:38:52 UTC",
+  "recorded_at_utc": "2026-12-13 17:58:25 UTC",
   "starting_revision": "d9468113343b1f53423f95652208c6631ad022b6fcdd9a2a554e948f385671f1",
   "main_revision": "7aa7f7afebb1ee0760dfb9db4548f2ce897518f54b7c51adfca3727d47a7b1e5",
   "hosted_ace_revision": "dce621408bee8c31b4fcf4811682eb9359e1bc94",
@@ -72,11 +72,12 @@
     ]
   },
   "current_candidate": {
-    "status": "NOT TESTED",
+    "status": "FAIL",
+    "source_commit": "25cf0efed425de15538c841a4f9df34946b12f75607b5a507c16d705c41f2d35",
     "pull_request_url": "https://github.com/YoungLionOrganization/Resonance-Studio/pull/4",
-    "proposed_revision": "f7c288673508a6de8022200fac53ff7b821203b3a5fa89bb3d724feef2795930",
     "run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268",
-    "publish_validation": "NOT TESTED"
+    "publish_validation": "NOT TESTED",
+    "collector": "NOT TESTED"
   },
   "model_acquisition": {
     "status": "PASS",
@@ -154,5 +155,117 @@
     "github_release_created": false,
     "production_update_feed_activated": false,
     "requested_only_after_qualification": true
+  },
+  "follow_up_artifacts": [
+    {
+      "status": "PASS",
+      "os": "linux",
+      "arch": "x86_64",
+      "source_commit": "25cf0efed425de15538c841a4f9df34946b12f75607b5a507c16d705c41f2d35",
+      "installer_size_mib": 87.6,
+      "artifact_zip_sha256": "268987f21e8118c9674bef50d7eb65e5086a8c0b030f7f31c55be70878797cf8",
+      "installer_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268/artifacts/16688236673",
+      "logs_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268/artifacts/16687099244"
+    },
+    {
+      "status": "FAIL",
+      "os": "windows",
+      "arch": "x86_64",
+      "source_commit": "25cf0efed425de15538c841a4f9df34946b12f75607b5a507c16d705c41f2d35",
+      "installer_size_mib": 75.31,
+      "logs_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268/artifacts/16687069577",
+      "diagnostic_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49142701933/job/151171173087",
+      "scope": "Installer generated after staged CLI and process-tree tests passed. Acceptance reports residual files immediately after successful IFW purge."
+    },
+    {
+      "status": "PASS",
+      "os": "macos",
+      "arch": "arm64",
+      "source_commit": "681ea88120479028046f32ac3e15ac7ac567f92505b9dd6b5423a6cf1ed99239",
+      "installer_size_mib": 60.9,
+      "artifact_zip_sha256": "31c1a771df568294477e4a76b3b58d544e5ae3eaac2c2250b6af93870500c632",
+      "installer_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49140277634/artifacts/16687692861",
+      "logs_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49140277634/artifacts/16687552444"
+    }
+  ],
+  "active_recheck": {
+    "status": "NOT TESTED",
+    "proposed_revision": "c1bf9a6058c3a1a67b0a0489d9ccee7e1e20846ddc9107411678962b9ff565ba",
+    "candidate_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875",
+    "native_run_url": "https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696794"
+  },
+  "atomic_commits": [
+    {
+      "sha": "3c95b76bd420019f298b756919f13626925ca6a2d31d06b132bf290042b1b2fb",
+      "title": "fix(ci): install PulseAudio headers and libraries for Qt deployment"
+    },
+    {
+      "sha": "7a28f0117d4feb302f8207eb629f1258551ccafbe066e0f1b707537a7459ddcf",
+      "title": "ci: qualify native installers when their workflow changes in a pull request"
+    },
+    {
+      "sha": "d9e2720798d497394e994347a55df0b23522d69a1b922fadf94dcda05881d6a2",
+      "title": "fix(installer): deploy the MSVC runtime beside Windows binaries"
+    },
+    {
+      "sha": "180779bf62f12ebf516624702258d9bd333a741bf48ec832d7e84a30019bc497",
+      "title": "fix(installer): validate redistributable filenames across Windows path formats"
+    },
+    {
+      "sha": "0d7e2709951b94b633c36d7be829dfc7be2d3c79592df818952050c1bd02ddbc",
+      "title": "ci(release): assemble read-only candidates for release workflow changes"
+    },
+    {
+      "sha": "0f08247aa6edaa29652340dc0ce9938515b5f1da48a654f3c3e43bfc2ef8d9c7",
+      "title": "fix(ci): install the Qt IFW XKB runtime on Linux"
+    },
+    {
+      "sha": "5a787b941bbf3d436e9dad08e3a2f7414792e4e8b5f4ce697cebf3c851957256",
+      "title": "fix(release): verify the candidate source ZIP against its exact Git revision"
+    },
+    {
+      "sha": "79eb486af303cb9dbf6b7947f272cb0f719ea22ba41d6ef1334513fed13db7e3",
+      "title": "fix(installer): relocate Windows staging after Qt deployment"
+    },
+    {
+      "sha": "dcd437cecea778d6074d80bb2d6be0c43dc51c8c3fb25ff25d66ee1fa68e27d8",
+      "title": "ci(release): share one native installer matrix for pull request qualification"
+    },
+    {
+      "sha": "02cee20861bb6e0aff2878d2d4eebb44086da23d15543434b4babaf4d53651a9",
+      "title": "fix(ci): provision and preflight the Linux Qt IFW XCB libraries"
+    },
+    {
+      "sha": "44fd071cc5d819e6e72124804bf6e05c176b41c49cd4d1bf47c0c5bf1eb6e74a",
+      "title": "fix(cli): keep Windows help and parser errors on the console"
+    },
+    {
+      "sha": "f7c288673508a6de8022200fac53ff7b821203b3a5fa89bb3d724feef2795930",
+      "title": "ci(release): retain consolidated installer diagnostics"
+    },
+    {
+      "sha": "aff4bba647dcc1dd072f89a33c127323ad2dcdbffa7a10c0a8553acffe7363c7",
+      "title": "fix(test): surface the failing installer acceptance command in CI"
+    }
+  ],
+  "maintainer_prerequisites": {
+    "environments": [
+      "release-signing",
+      "release"
+    ],
+    "signing_keyring": "releases/trusted-release-keys.gpg",
+    "environment_secrets": [
+      "RESONANCE_SIGNING_PRIVATE_KEY",
+      "RESONANCE_SIGNING_PASSPHRASE"
+    ],
+    "environment_variables": [
+      "RESONANCE_SIGNING_FINGERPRINT"
+    ],
+    "authorized_publishers": "releases/release.json",
+    "additional": [
+      "Native Authenticode and macOS Developer ID/notarization credentials",
+      "RTX 5060 qualification with the exact hosted ACE revision",
+      "Explicit production publication approval after qualification"
+    ]
   }
 }

@@ -1,6 +1,6 @@
 # Runtime priorities — persistent engineering ledger
 
-Updated 2026-12-11. This is the handoff for every Resonance Studio development
+Updated 2026-12-13. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
 
 ## Measured baseline
@@ -777,3 +777,14 @@ Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
 - A separate Release build with `BUILD_TESTING=OFF` passed
   `QT_QPA_PLATFORM=offscreen "$B/resonance-studio" --smoke-test`.
   This was a local build without packaging or publication.
+
+## Hosted runtime and maintenance qualification — 13 December 2026
+
+Linux x86-64 and macOS ARM64 completed isolated installed Python bootstrap,
+compiled worker handshake and synthetic IFW upgrade on their recorded
+development artifacts. Windows completed staged Unicode CLI startup and
+process-tree cancellation. The Windows installer workflow reached uninstall
+and reported residual files after the purge command. This evidence covers
+setup and maintenance. The hosted ACE `dce621408bee8c31b4fcf4811682eb9359e1bc94`
+pin still needs physical inference, repeated long jobs, and live acquisition
+cancellation, resume and load. See [release readiness](release-readiness.md).

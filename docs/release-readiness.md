@@ -35,6 +35,43 @@ Cancellation, resumption, load and inference need separate evidence.
 
 [Recovery pull request](https://github.com/YoungLionOrganization/Resonance-Studio/pull/4) · [Structured evidence](release-readiness.json)
 
+## Installer recovery evidence
+
+| Target | Measured setup size | Observation |
+| --- | --- | --- |
+| Linux x86-64 | 87.60 MiB | Native installation, Python bootstrap, compiled worker handshake, local IFW component upgrade, purge and preservation passed. [Artifact](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49141647268/artifacts/16688236673) |
+| Windows x86-64 | 75.31 MiB | The setup executable built. Staged CLI help and the cancellation supervisor passed. Isolated install, bootstrap and component upgrade reached successful purge. The post-purge file inventory failed. [Failure log](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49142701933/job/151171173087) |
+| macOS ARM64 | 60.90 MiB | Earlier unsigned setup passed installed and maintenance acceptance on a native runner. [Artifact](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49140277634/artifacts/16687692861) |
+
+Linux and Windows figures above are from source `25cf0ef` in the pull request
+run. The macOS figure is from `681ea88`. The Windows acceptance repeat on
+`0ac5030` reported files remaining immediately after purge, and the runner
+still observed a `cscript` process. The next Windows verification waits a
+bounded interval and reports residual file paths. The Linux and macOS
+upgrade tests use a synthetic component version of the same app payload.
+
+[Recheck on all three targets](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49143696875)
+
+## Maintainer prerequisites
+
+- Qualify the hosted ACE commit on a disposable RTX 5060 setup using
+  `scripts/verify_device.py --ace-repo <qualified-ACE-directory>` from the
+  candidate checkout with the compatible existing ACE Python. Use an isolated
+  ACE source checkout and preserve the existing checkpoints. Record exact
+  commits, wheel versions, repeated 15/60/180-second runs and cancellation.
+- Once a complete candidate exists on `main`, run the Publish Release
+  workflow in `validate` mode with its `build_run_id` and full
+  `candidate_commit`. Production signing requires `release-signing` and
+  `release` environments with independent required reviewers and main-only
+  rules, an approved public `releases/trusted-release-keys.gpg`, and
+  authorized publisher logins. Configure `RESONANCE_SIGNING_FINGERPRINT` as
+  the approved primary fingerprint variable and
+  `RESONANCE_SIGNING_PRIVATE_KEY` and `RESONANCE_SIGNING_PASSPHRASE` as
+  protected signing secrets. Platform certificates and notarization are
+  separate release gates.
+- Keep production IFW feeds blocked until client-side authenticity is
+  verified and activation is separately authorized.
+
 | Gate | Status | Required evidence |
 | --- | --- | --- |
 | Native builds and tests | NOT TESTED (new revision) | All native CI jobs and compiled-backend regression tests |
