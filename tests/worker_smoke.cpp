@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
 #include <QTemporaryDir>
@@ -37,7 +38,8 @@ bool Workspace::workerSmokeTest(const QString &python)
         }
         const auto job=jobs.value(request.value("id").toString());
         if (job.state!="Completed" || audio.size()!=1 || job.outputs.size()!=1 ||
-            job.outputs.first().toObject().value("path")!=audio.first().toObject().value("path")) {
+            QFileInfo(job.outputs.first().toObject().value("path").toString())!=
+                QFileInfo(audio.first().toObject().value("path").toString())) {
             qWarning() << job.message << engineLog->toPlainText();
             return false;
         }
