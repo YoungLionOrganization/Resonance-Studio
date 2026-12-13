@@ -157,6 +157,12 @@ if(BUILD_TESTING)
   target_sources(resonance-studio PRIVATE tests/cli_smoke.cpp tests/worker_smoke.cpp)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_executable(runtime_path_tests tests/runtime_paths.cpp src/runtime_paths.cpp)
+    target_include_directories(runtime_path_tests PRIVATE src)
+    target_link_libraries(runtime_path_tests PRIVATE Qt6::Core)
+    add_test(NAME runtime_paths COMMAND runtime_path_tests
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/backends/ace_step")
+    set_tests_properties(runtime_paths PROPERTIES TIMEOUT 60)
     add_test(NAME worker_streams COMMAND resonance-studio --smoke-test --worker-smoke-test "${Python3_EXECUTABLE}")
     set_tests_properties(worker_streams PROPERTIES TIMEOUT 45 ENVIRONMENT
       "QT_QPA_PLATFORM=offscreen;RESONANCE_WORKER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/worker_fixture")

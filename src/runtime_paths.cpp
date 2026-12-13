@@ -7,14 +7,30 @@
 #include <QStandardPaths>
 #include <QCoreApplication>
 
+namespace {
+QString configuredPath(const QString &input)
+{
+    auto path = input.trimmed();
+    if (path.isEmpty()) return {};
+    if (path == "~") path = QDir::homePath();
+    else if (path.startsWith("~/") || path.startsWith("~\\"))
+        path = QDir(QDir::homePath()).filePath(path.mid(2));
+    return path;
+}
+}
+
 QString workerScript(const QString &applicationDir, const QString &overrideDirectory)
 {
+    const auto overridePath = configuredPath(overrideDirectory);
+    // A supplied override must never fall through to another worker or the CWD.
+    if (!overrideDirectory.isEmpty() && overridePath.isEmpty()) return {};
+    if (overrideDirectory.isEmpty() && applicationDir.isEmpty()) return {};
     const QDir app(applicationDir);
     const QStringList roots = overrideDirectory.isEmpty()
         ? QStringList{app.filePath("backends/ace_step"),
                       app.filePath("../share/resonance-studio/backends/ace_step"),
                       app.filePath("../Resources/backends/ace_step")}
-        : QStringList{overrideDirectory};
+        : QStringList{overridePath};
     for (const auto &root : roots) {
         const QFileInfo file(QDir(root).filePath("local_worker.py"));
         if (file.isFile()) return file.absoluteFilePath();
@@ -24,11 +40,8 @@ QString workerScript(const QString &applicationDir, const QString &overrideDirec
 
 QString pythonInterpreter(const QString &environment)
 {
-    auto path = environment.trimmed();
+    const auto path = configuredPath(environment);
     if (path.isEmpty()) return {};
-    if (path == "~") path = QDir::homePath();
-    else if (path.startsWith("~/") || path.startsWith("~\\"))
-        path = QDir(QDir::homePath()).filePath(path.mid(2));
     const QFileInfo explicitFile(path);
     if (explicitFile.isFile()) return explicitFile.absoluteFilePath();
 #ifdef Q_OS_WIN
@@ -61,6 +74,7 @@ QString defaultAceRepository()
 
 QString bundledRuntimePath(const QString &applicationDir,const QString &relative)
 {
+    if (applicationDir.isEmpty()) return {};
     const QDir app(applicationDir);
     for (const auto &base : {app.filePath("../share/resonance-studio/runtime"),
                             app.filePath("../Resources/runtime")}) {

@@ -49,7 +49,11 @@ void Workspace::showRuntimeSetup()
     info->setWordWrap(true);layout->addWidget(info);
     auto *python=new StudioComboBox(&dialog);
     python->setEditable(true);
-    python->addItems(discoverPythonInterpreters(engine.value("env").toString()));
+    const auto configured=engine.value("env").toString();
+    python->addItems(discoverPythonInterpreters(configured));
+    // Keep a missing saved choice visible until the user selects a replacement.
+    if (settings.contains("ace-env") && pythonInterpreter(configured).isEmpty())
+        python->setEditText(configured);
     auto *browse=new QPushButton(trKey("Browse"),&dialog);
     auto *refresh=new QPushButton(trKey("Refresh"),&dialog);
     auto *row=new QHBoxLayout;
@@ -129,7 +133,7 @@ void Workspace::showRuntimeSetup()
     const auto reloadInterpreters=[&]{
         const auto current=python->currentText();
         python->clear();
-        python->addItems(discoverPythonInterpreters(engine.value("env").toString()));
+        python->addItems(discoverPythonInterpreters(configured));
         if (!current.isEmpty()) python->setEditText(current);
         else if (python->count()>0) python->setCurrentIndex(0);
     };
