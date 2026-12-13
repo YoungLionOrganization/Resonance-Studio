@@ -1,0 +1,34 @@
+name: Check release settings
+on: workflow_dispatch
+permissions: {}
+jobs:
+  settings:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check manifest signing configuration
+        env:
+          HAS_KEY: ${{ secrets.RESONANCE_SIGNING_PRIVATE_KEY != '' }}
+          HAS_PASSPHRASE: ${{ secrets.RESONANCE_SIGNING_PASSPHRASE != '' }}
+          HAS_FINGERPRINT: ${{ vars.RESONANCE_SIGNING_FINGERPRINT != '' }}
+        run: |
+          echo "Signing key available: $HAS_KEY"
+          echo "Passphrase available: $HAS_PASSPHRASE"
+          echo "Fingerprint configured: $HAS_FINGERPRINT"
+          test "$HAS_KEY:$HAS_PASSPHRASE:$HAS_FINGERPRINT" = true:true:true
+      - name: Check package index configuration
+        if: always()
+        env:
+          HAS_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
+          HAS_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY != '' }}
+          HAS_ENDPOINT: ${{ vars.R2_ENDPOINT != '' }}
+          BUCKET_OK: ${{ vars.R2_BUCKET_NAME == 'younglion-packages' }}
+          AUTO_INDEX: ${{ vars.PACKAGE_INDEX_ENABLED == 'true' }}
+        run: |
+          echo "R2 access key available: $HAS_ACCESS"
+          echo "R2 secret available: $HAS_SECRET"
+          echo "Endpoint configured: $HAS_ENDPOINT"
+          echo "Expected bucket selected: $BUCKET_OK"
+          echo "Automatic indexing enabled: $AUTO_INDEX"
+          test "$HAS_ACCESS:$HAS_SECRET:$HAS_ENDPOINT:$BUCKET_OK" = true:true:true:true
