@@ -722,3 +722,32 @@ Debian 13 x86-64, GCC 14.2, Qt 6.8.2 offscreen, CPython 3.12.14.
 
 These local tests used controlled workers and synthetic audio. Physical
 inference, other interpreters, Windows and macOS remain unverified here.
+
+## Relocatable worker and interpreter paths
+
+Requirement 1.7, `src/runtime_paths.cpp`, `src/workspace_runtime.cpp` and
+`tests/runtime_paths.cpp` at
+`7e5329f469fe8e3473f9301fd2a9c5e538ffc31942d7a338e69d104c3f1ed7ed`.
+Before the fix a padded worker override failed to resolve. The test
+creates a Python environment without pip under `Müzik Şarkı ə`, moves
+the source worker between developer, staged and macOS bundle layouts
+and launches it from an unrelated working directory. Each launch must
+emit protocol v1 ready and exit cleanly on shutdown. The test also
+checks interpreter and worker override priority, blank and missing
+paths and bundled runtime discovery.
+
+On Debian 13 x86-64, GCC 14.2, Qt 6.8.2 and CPython 3.12.14,
+`cmake --build "$B" -j4` and `ctest --test-dir "$B" --output-on-failure`
+passed all nine tests. After `cmake --install "$B" --prefix "$stage"`
+into `Resonance 1.7 Şarkı ə`, both the installed Studio offscreen
+`--smoke-test` and `"$B/runtime_path_tests" "$(which python)" "$stage/share/resonance-studio/backends/ace_step"`
+passed from outside the checkout.
+
+[Development CI](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49044683352)
+ran `ctest --test-dir build -C Release --output-on-failure` with Python 3.12.
+All nine tests passed on each runner, including `runtime_paths` on
+[Ubuntu 24.04](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49044683352/job/150859132993),
+[Windows 2022](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49044683352/job/150859132972)
+and [macOS 15](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49044683352/job/150859132672).
+The bundle layout is a test fixture. Signed installer deployment, physical
+inference and interactive runtime selection remain separate checks.
