@@ -94,8 +94,17 @@ def test_prepare_qualification_packages_preserves_original(tmp_path):
         p=source/("xyz.younglion.resonancestudio."+name)/"meta/package.xml"
         p.parent.mkdir(parents=True)
         p.write_text("<Package><Version>0.1.0</Version></Package>")
+    name = "resonance-cli.exe" if bi.os.name == "nt" else "resonance-cli"
+    cli = Path("xyz.younglion.resonancestudio.studio/data/bin") / name
+    (source / cli).parent.mkdir(parents=True)
+    (source / cli).write_bytes(b"original")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"new")
     target=tmp_path/"fixture"
     assert bi.prepare_qualification_packages(source,target,"0.1.0")=="0.1.1"
+    assert bi.stage_upgrade_cli(target, replacement) == hashlib.sha256(b"new").hexdigest()
+    assert (source / cli).read_bytes() == b"original"
+    assert (target / cli).read_bytes() == b"new"
     assert all("0.1.0" in p.read_text() for p in source.rglob("package.xml"))
     assert all("0.1.1" in p.read_text() for p in target.rglob("package.xml"))
 

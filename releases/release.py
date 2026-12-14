@@ -179,8 +179,10 @@ def verify_qualification(evidence):
             "Missing managed Python bootstrap evidence")
     require(report.get("studio_probe") == "installed-gui-cli-status",
             "Missing installed GUI session evidence")
-    require(report.get("upgrade_kind") == "synthetic-component-version",
-            "Missing IFW component upgrade qualification")
+    before, after = report.get("cli_sha256_before"), report.get("cli_sha256_after")
+    require(report.get("upgrade_kind") == "distinct-cli-payload" and before != after and
+            all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in (before, after)),
+            "Missing distinct IFW upgrade payload evidence")
 
 
 def installer_evidence(path, *, meta, commit, ace_revision, digest):

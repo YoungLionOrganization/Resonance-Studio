@@ -27,6 +27,18 @@ set_target_properties(resonance-studio PROPERTIES AUTORCC ON)
 target_link_libraries(resonance-studio PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Multimedia Qt6::Network)
 add_executable(resonance-cli src/cli.cpp src/local_session.h)
 target_link_libraries(resonance-cli PRIVATE Qt6::Core Qt6::Network)
+if(RESONANCE_INSTALLER AND NOT BUILD_TESTING)
+  # Private IFW upgrade fixture. No install rule or dependency from shipped targets.
+  add_executable(qualification-cli EXCLUDE_FROM_ALL src/cli.cpp src/local_session.h)
+  target_link_libraries(qualification-cli PRIVATE Qt6::Core Qt6::Network)
+  math(EXPR next_patch "${PROJECT_VERSION_PATCH} + 1")
+  target_compile_definitions(qualification-cli PRIVATE
+    RESONANCE_QUALIFICATION_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${next_patch}")
+  set_target_properties(qualification-cli PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+    INSTALL_RPATH "$<TARGET_PROPERTY:resonance-cli,INSTALL_RPATH>")
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/qualification-cli-$<CONFIG>.txt"
+    CONTENT "$<TARGET_FILE:qualification-cli>")
+endif()
 if(WIN32)
   add_executable(resonance-setup-supervisor src/setup_supervisor.cpp)
   if(MINGW)

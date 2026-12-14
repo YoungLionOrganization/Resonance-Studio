@@ -171,10 +171,7 @@ def generate_update_repo(ifw_root, packages_dir, repo_dir, *, version, commit):
 
 
 def prepare_qualification_packages(packages, target, version):
-    """Create a private synthetic version increment of the same payload.
-    Tests IFW upgrade mechanics, not migration between distinct app revisions.
-    Never publish this repository.
-    """
+    """Copy IFW components for the private upgrade fixture. Never publish this feed."""
     major, minor, patch = map(int, version.split("."))
     newer = f"{major}.{minor}.{patch+1}"
     shutil.copytree(packages, target)
@@ -191,6 +188,20 @@ def prepare_qualification_packages(packages, target, version):
     if not required <= updated:
         raise RuntimeError("Missing qualification components: " + str(required - updated))
     return newer
+
+
+def stage_upgrade_cli(packages, replacement):
+    studio = packages / "xyz.younglion.resonancestudio.studio" / "data"
+    name = "resonance-cli.exe" if os.name == "nt" else "resonance-cli"
+    matches = list(studio.rglob(name))
+    if len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file():
+        raise RuntimeError("Expected one native CLI in the private Studio component")
+    target = matches[0]
+    digest = sha256_file(replacement)
+    if sha256_file(target) == digest:
+        raise RuntimeError("Upgrade must replace the CLI payload")
+    shutil.copy2(replacement, target)
+    return digest
 
 
 def verify_notices(data, seed, bootstrap):
@@ -380,10 +391,14 @@ def main():
                 raise RuntimeError("IFW package directory missing for acceptance")
             test_packages = temporary / "qualification-packages"
             upgrade_version = prepare_qualification_packages(pkg_dir, test_packages, version)
+            run("cmake", "--build", build, "--config", "Release", "--target", "qualification-cli")
+            replacement = Path((build / "qualification-cli-Release.txt").read_text(encoding="utf-8"))
+            upgrade_digest = stage_upgrade_cli(test_packages, replacement)
             test_repo = generate_update_repo(ifw, test_packages, temporary / "qualification-feed",
                                              version=upgrade_version, commit=commit)
             run(sys.executable, ROOT / "scripts/verify_installer.py", "--installer", canonical,
-                "--local-repo", test_repo, "--upgrade-version", upgrade_version, "--bootstrap-python",
+                "--local-repo", test_repo, "--upgrade-version", upgrade_version,
+                "--upgrade-cli-sha256", upgrade_digest, "--bootstrap-python",
                 "--report-output", canonical.with_name(canonical.name + ".qualification.json"))
         if args.update_repo:
             pkg_dir = find_ifw_packages_dir(out, build)

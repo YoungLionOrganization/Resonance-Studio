@@ -80,7 +80,8 @@ def full_candidate(tmp_path):
                       "platform":evidence["platform"],"arch":evidence["arch"],
                       "size_bytes":evidence["size_bytes"],"sha256":evidence["sha256"],
                       "studio_probe":"installed-gui-cli-status",
-                      "upgrade_kind":"synthetic-component-version","managed_python":"Python 3.12.10",
+                      "cli_sha256_before":"1"*64,"cli_sha256_after":"2"*64,
+                      "upgrade_kind":"distinct-cli-payload","managed_python":"Python 3.12.10",
                       "cases":[{"name":n,"status":"PASS"} for n in sorted(rel.QUALIFICATION_CASES)]}
             asset.with_name(name+".qualification.json").write_text(json.dumps(report))
     out = tmp_path / "candidate"
@@ -252,6 +253,23 @@ def test_release_rejects_failed_native_installer_qualification(tmp_path):
     with pytest.raises(ValueError,match="qualification did not pass"):
         rel.collect(tmp_path/"incoming",tmp_path/"bad",meta=meta,allowed=allowed,
                     commit="b"*64,require_all=True)
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("studio_probe", "smoke", "installed GUI"),
+    ("upgrade_kind", "synthetic-component-version", "distinct IFW"),
+    ("cli_sha256_after", "1" * 64, "distinct IFW"),
+    ("cli_sha256_before", None, "distinct IFW"),
+])
+def test_collection_requires_live_gui_and_replaced_cli(tmp_path, field, value, reason):
+    meta, allowed, _ = full_candidate(tmp_path)
+    path = next((tmp_path / "incoming").glob("*.qualification.json"))
+    report = json.loads(path.read_text())
+    report[field] = value
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match=reason):
+        rel.collect(tmp_path / "incoming", tmp_path / "bad", meta=meta, allowed=allowed,
+                    commit="b" * 64, require_all=True)
 
 
 def test_sbom_records_licenses_and_platform_bootstrap():

@@ -127,6 +127,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", required=True, type=Path)
     parser.add_argument("--local-repo", type=Path, help="Verified local development IFW repository")
+    parser.add_argument("--upgrade-cli-sha256", help="Expected digest of the private replacement CLI")
     parser.add_argument("--upgrade-version", help="Expected component version after actual local update")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--report-output", type=Path, help="Write a separate artifact-bound qualification report")
@@ -135,6 +136,8 @@ def main():
     installer = args.installer.resolve()
     if not installer.is_file() or args.timeout < 1:
         parser.error("Existing installer and positive timeout required")
+    if bool(args.upgrade_version) != bool(args.upgrade_cli_sha256):
+        parser.error("--upgrade-version and --upgrade-cli-sha256 must be supplied together")
     if args.upgrade_version and not args.local_repo:
         parser.error("--upgrade-version requires --local-repo")
     repo = args.local_repo.resolve() if args.local_repo else None
@@ -162,7 +165,7 @@ def main():
     report = {"schema": 1, "installer": installer.name, "commit": manifest.get("commit"),
               "platform": sys.platform, "arch": platform.machine(),
               "size_bytes": installer.stat().st_size, "sha256": manifest["sha256"], "cases": [],
-              "upgrade_kind": "synthetic-component-version" if args.upgrade_version else None}
+              "upgrade_kind": "distinct-cli-payload" if args.upgrade_version else None}
     env = dict(os.environ, HOME=str(user), USERPROFILE=str(user), XDG_CONFIG_HOME=str(user / "config"),
                XDG_DATA_HOME=str(user / "data"), XDG_CACHE_HOME=str(user / "cache"),
                QT_QPA_PLATFORM={"darwin":"cocoa","win32":"windows"}.get(sys.platform,"offscreen"), PYTHONDONTWRITEBYTECODE="1")
@@ -265,12 +268,26 @@ def main():
                 case("reinstall-mcp",reinstall)
                 if args.upgrade_version:
                     def upgrade():
+                        cli = native / ("resonance-cli" + suffix)
+                        before = sha256_file(cli)
+                        if before == args.upgrade_cli_sha256:
+                            raise RuntimeError("CLI already matches the update")
                         previous = installed_versions(prefix)
                         assert previous.get(STUDIO) != args.upgrade_version, "Not a genuine version change"
                         run("update",[maintenance,*repo_flags,"update"])
                         after = installed_versions(prefix)
                         assert after.get(STUDIO) == args.upgrade_version
-                        run("updated-cli",[native/("resonance-cli"+suffix),"--help"])
+                        digest = sha256_file(cli)
+                        if digest != args.upgrade_cli_sha256:
+                            raise RuntimeError("Installed CLI does not match the update payload")
+                        run("updated-cli", [cli, "--help"])
+                        run("updated-version", [cli, "--version"])
+                        output = (suite / "updated-version.log").read_bytes().split()
+                        if not output or output[-1] != args.upgrade_version.encode("ascii"):
+                            raise RuntimeError("Unexpected CLI version after update")
+                        check_studio(native, env, suite / "updated-studio.log", args.timeout)
+                        report["cli_sha256_before"] = before
+                        report["cli_sha256_after"] = digest
                     case("upgrade",upgrade)
                 else:
                     report["cases"].append({"name":"upgrade","status":"NOT TESTED","reason":"No expected upgrade version"})

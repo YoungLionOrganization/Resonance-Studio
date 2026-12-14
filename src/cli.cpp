@@ -25,6 +25,10 @@ int main(int argc,char **argv)
     QCommandLineParser parser;
     parser.setApplicationDescription("Control an explicitly enabled local YoungLion Resonance Studio session.");
     parser.addHelpOption();
+#ifdef RESONANCE_QUALIFICATION_VERSION
+    app.setApplicationVersion(RESONANCE_QUALIFICATION_VERSION);
+    parser.addVersionOption();
+#endif
     const QCommandLineOption timeoutOption("timeout","Maximum wait/watch duration in seconds (1–86400).","seconds","1800");
     parser.addOption(timeoutOption);
 #ifdef RESONANCE_CLI_SMOKE
