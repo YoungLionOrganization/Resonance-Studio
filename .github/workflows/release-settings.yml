@@ -2,7 +2,8 @@ name: Check release settings
 on: workflow_dispatch
 permissions: {}
 jobs:
-  settings:
+  signing:
+    environment: release-signing
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -17,8 +18,13 @@ jobs:
           echo "Passphrase available: $HAS_PASSPHRASE"
           echo "Fingerprint configured: $HAS_FINGERPRINT"
           test "$HAS_KEY:$HAS_PASSPHRASE:$HAS_FINGERPRINT" = true:true:true
+
+  package-index:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
       - name: Check package index configuration
-        if: always()
         env:
           HAS_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
           HAS_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY != '' }}

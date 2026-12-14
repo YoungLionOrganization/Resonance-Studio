@@ -10,8 +10,11 @@ publisher. The protected signing and publication steps still require the
 approved verification keyring, configured signing identity and protected
 environments. See [distribution](distribution.md#protected-signing-procedure-not-configured).
 The repository-level [settings check](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49170852822)
-could not see the signing secrets or fingerprint. This check does not
-inspect environment-only secrets.
+could not see the signing secrets or fingerprint. The updated signing check runs under
+`release-signing` after environment approval. The package index check runs
+independently. A successful settings check establishes availability only.
+The signing workflow verifies the candidate signature against the approved
+public keyring.
 
 Earlier candidates cannot satisfy the new installer checks. The production
 Studio must answer the installed CLI through its read-only GUI session
