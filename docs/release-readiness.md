@@ -3,6 +3,24 @@
 **Verdict: NOT_READY_RELEASE_BLOCKERS_REMAIN.** Feature freeze remains active.
 The maintainer authorized publication conditional on readiness. The technical gates below remain open.
 
+## v0.1.0 qualification changes on 2026-12-14
+
+The maintainer approved publication and authorized `Cavanshirpro` as
+publisher. The protected signing and publication steps still require the
+approved verification keyring, configured signing identity and protected
+environments. See [distribution](distribution.md#protected-signing-procedure-not-configured).
+The repository-level [settings check](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49170852822)
+could not see the signing secrets or fingerprint. This check does not
+inspect environment-only secrets.
+
+Earlier candidates cannot satisfy the new installer checks. The production
+Studio must answer the installed CLI through its read-only GUI session
+before and after a private IFW upgrade. The acceptance suite now checks a
+distinct replacement CLI, its version and SHA-256. The test binary is built
+only for the disposable feed. This exercises executable replacement within
+one source revision. Cross-release user data migration, physical inference,
+platform signing and redistribution review remain separate checks.
+
 ## Main build on 2026-12-13
 
 Source `31556c3cc8d56688f2a694cfac6ebd058b187851809b1e88dbde3f92ea8d032a` passed [Development CI](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49161472829), [candidate collection](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49161472845) and [protected workflow preflight in validate mode](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49163007621). Signing and publication were skipped.

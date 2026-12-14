@@ -43,7 +43,7 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 - `.github/workflows/ci.yml`: Continuous native + CTest + pytest + multi-CPython ABI3 verification across Ubuntu, Windows, and macOS.
 - `.github/workflows/installer.yml`: Manual `workflow_dispatch` (or `workflow_call`) building the lightweight compiled `setup` installer across Linux/Windows/macOS (`< 200 MiB` guard), emitting `.sha256` and `.manifest.json`.
 - `.github/workflows/release.yml`: Manual `workflow_dispatch` (`dry_run: true` default) producing immutable `source.zip`, platform installers, `manifest.json`, `SHA256SUMS.txt`, and CycloneDX `sbom.json` in `release-candidate` without tagging or publishing.
-- `.github/workflows/publish.yml`: Consumes a verified immutable `release-candidate` artifact by `build_run_id`, defaulting to `validate` mode. Actual publication requires `mode=publish`, protected `environment: release`, a non-empty authorized `publishers` list, matching successful release workflow provenance and a detached GPG signature on `manifest.json` validated using `releases/trusted-release-keys.gpg`. That approved keyring and signing step are not configured; publication remains blocked. Candidate collection verifies every installer sidecar against the commit, ACE revision, compiled ABI, size and checksum.
+- `.github/workflows/publish.yml`: Consumes a verified immutable `release-candidate` artifact by `build_run_id`, defaulting to `validate` mode. Actual publication requires `mode=publish`, protected `environment: release`, a non-empty authorized `publishers` list, matching successful release workflow provenance and a detached GPG signature on `manifest.json` validated using `releases/trusted-release-keys.gpg`. The maintainer authorized `Cavanshirpro` for v0.1.0. The approved keyring is still required. Candidate collection verifies every installer sidecar against the commit, ACE revision, compiled ABI, size and checksum.
 - `.github/workflows/update-repository.yml`: Generates a Qt IFW update repository (`Updates.xml`, component `.7z` archives, `repository-manifest.json`) as a development artifact. Production update feeds remain disabled for `v0.1.0`.
 
 ### Code Signing & Integrity Interfaces
@@ -56,6 +56,47 @@ Publication requires an explicit `candidate_commit` and `build_run_id`. The trus
 
 
 ### Protected signing procedure (not configured)
+
+An approved organization GPG key can be reused. Check the organization
+secret scope for this repository before adding credentials. A repository
+check cannot detect secrets restricted to the signing environment.
+Run the following in Bash from the repository root with an authorized
+GitHub CLI session and a trusted local GnuPG installation. Compare the
+full fingerprint with the maintainer through an independent channel.
+Only the public keyring belongs in Git.
+
+```bash
+repo=YoungLionOrganization/Resonance-Studio
+gpg --list-keys --fingerprint
+read -r -p "Approved primary fingerprint (uppercase, no spaces): " fpr
+(
+  set -euo pipefail
+  [[ $fpr =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]]
+  keyring=releases/trusted-release-keys.gpg
+  test ! -e "$keyring"
+  gpg --output "$keyring" --export "$fpr"
+  test -s "$keyring"
+  gpg --show-keys --fingerprint "$keyring"
+)
+```
+
+If existing organization credentials already reach this repository with
+the names below, skip the corresponding uploads. Configure and protect
+the environment first. For a locally held signing key use an armored
+export directly into GitHub CLI with shell tracing disabled.
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  [[ $fpr =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]]
+  gh api "repos/$repo/environments/release-signing" --silent
+  gh variable set RESONANCE_SIGNING_FINGERPRINT -R "$repo" --env release-signing --body "$fpr"
+  gpg --armor --export-secret-keys "$fpr" | gh secret set RESONANCE_SIGNING_PRIVATE_KEY -R "$repo" --env release-signing
+  gh secret set RESONANCE_SIGNING_PASSPHRASE -R "$repo" --env release-signing
+)
+```
+
 
 1. Maintainer approves the public verification keyring at
    `releases/trusted-release-keys.gpg` and authorized publishers separately.
