@@ -154,11 +154,24 @@ jobs:
             --commit "$GITHUB_SHA" --ace-revision "$ACE_REVISION" --require-all
           python3 releases/release.py preflight candidate --mode validate --commit "$GITHUB_SHA" --require-all
       - uses: actions/upload-artifact@v4
+        id: verified_candidate
         with:
           name: release-candidate
           path: candidate/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record candidate identity for protected signing
+        env:
+          CANDIDATE_DIGEST: ${{ steps.verified_candidate.outputs.artifact-digest }}
+          CANDIDATE_URL: ${{ steps.verified_candidate.outputs.artifact-url }}
+        run: |
+          {
+            echo "### Unsigned release candidate"
+            echo "- Build run ID: $GITHUB_RUN_ID"
+            echo "- Candidate commit: $GITHUB_SHA"
+            echo "- [Candidate archive]($CANDIDATE_URL) SHA-256: $CANDIDATE_DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   diagnostics:
     needs: installers
