@@ -177,6 +177,8 @@ def verify_qualification(evidence):
     require(all(c.get("status") == "PASS" for c in cases), "Installer qualification did not pass")
     require(str(report.get("managed_python", "")).startswith("Python 3.12."),
             "Missing managed Python bootstrap evidence")
+    require(report.get("studio_probe") == "installed-gui-cli-status",
+            "Missing installed GUI session evidence")
     require(report.get("upgrade_kind") == "synthetic-component-version",
             "Missing IFW component upgrade qualification")
 

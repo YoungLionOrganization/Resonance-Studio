@@ -84,6 +84,45 @@ def installed_versions(prefix):
     return {e.findtext("Name"): e.findtext("Version") for e in root.findall(".//Package")}
 
 
+def check_studio(native, env, log, timeout):
+    """Probe the installed GUI event loop through its read-only session."""
+    suffix = ".exe" if os.name == "nt" else ""
+    cli = [str(native / ("resonance-cli" + suffix)), "status"]
+    studio = [str(native / ("resonance-studio" + suffix)), "--automation"]
+    # Keep Unix socket names short, including on macOS. Never reuse a live session.
+    with tempfile.TemporaryDirectory(prefix="rs-", dir=None if os.name == "nt" else "/tmp") as temp, log.open("wb") as stream:
+        isolated = dict(env, TMPDIR=temp, TMP=temp, TEMP=temp)
+        def status():
+            return subprocess.run(cli, env=isolated, stdout=subprocess.PIPE, stderr=stream, timeout=12)
+        if status().returncode != 3:
+            raise RuntimeError("Expected an unused local Studio endpoint")
+        process = subprocess.Popen(studio, env=isolated, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + min(timeout, 60)
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(f"Studio exited during startup ({process.returncode})")
+                reply = status()
+                if reply.returncode == 3:
+                    time.sleep(0.25)
+                    continue
+                reply.check_returncode()
+                state = json.loads(reply.stdout)["result"]
+                if (state.get("pending") != 0 or state.get("active_job_id") != "" or
+                        state.get("worker_running") is not False or process.poll() is not None):
+                    raise RuntimeError("Unexpected installed Studio session state")
+                return
+            raise TimeoutError("Installed Studio did not answer the CLI status request")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", required=True, type=Path)
@@ -211,7 +250,8 @@ def main():
             else:
                 report["cases"].append({"name":"bootstrap-python","status":"NOT TESTED","reason":"Network test not requested"})
             case("cli",lambda:run("cli",[native/("resonance-cli"+suffix),"--help"]))
-            case("studio",lambda:run("studio",[native/("resonance-studio"+suffix),"--smoke-test"]))
+            case("studio", lambda: check_studio(native, env, suite / "studio.log", args.timeout))
+            report["studio_probe"] = "installed-gui-cli-status"
             def remove():
                 run("remove-mcp",[maintenance,*common,"remove",MCP])
                 assert not (data/"mcp/resonance_mcp.py").exists()
