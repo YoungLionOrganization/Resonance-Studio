@@ -43,7 +43,7 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 - `.github/workflows/ci.yml`: Continuous native + CTest + pytest + multi-CPython ABI3 verification across Ubuntu, Windows, and macOS.
 - `.github/workflows/installer.yml`: Manual `workflow_dispatch` (or `workflow_call`) building the lightweight compiled `setup` installer across Linux/Windows/macOS (`< 200 MiB` guard), emitting `.sha256` and `.manifest.json`.
 - `.github/workflows/release.yml`: Manual `workflow_dispatch` (`dry_run: true` default) producing immutable `source.zip`, platform installers, `manifest.json`, `SHA256SUMS.txt`, and CycloneDX `sbom.json` in `release-candidate` without tagging or publishing.
-- `.github/workflows/publish.yml`: Consumes a verified immutable `release-candidate` artifact by `build_run_id`, defaulting to `validate` mode. Actual publication requires `mode=publish`, protected `environment: release`, a non-empty authorized `publishers` list, matching successful release workflow provenance and a detached GPG signature on `manifest.json` validated using `releases/trusted-release-keys.gpg`. The maintainer authorized `Cavanshirpro` for v0.1.0. The approved keyring is still required. Candidate collection verifies every installer sidecar against the commit, ACE revision, compiled ABI, size and checksum.
+- `.github/workflows/publish.yml`: Consumes a verified immutable `release-candidate` artifact by `build_run_id`, defaulting to `validate` mode. Actual publication requires `mode=publish`, protected `environment: release`, a non-empty authorized `publishers` list, matching successful release workflow provenance and a detached GPG signature on `manifest.json` validated using `releases/trusted-release-keys.gpg`. The maintainer authorized `Cavanshirpro` for v0.1.0. The public keyring pins the YoungLion Resonance Studio identity. Candidate collection verifies every installer sidecar against the commit, ACE revision, compiled ABI, size and checksum.
 - `.github/workflows/update-repository.yml`: Generates a Qt IFW update repository (`Updates.xml`, component `.7z` archives, `repository-manifest.json`) as a development artifact. Production update feeds remain disabled for `v0.1.0`.
 
 ### Code Signing & Integrity Interfaces
@@ -55,7 +55,13 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 Publication requires an explicit `candidate_commit` and `build_run_id`. The trusted current main checkout supplies publication policy and approved keys; the candidate must be a successful release run of an ancestor of that checkout. Changing publisher authorization does not change candidate identity. No publisher or production key is configured automatically.
 
 
-### Protected signing procedure (not configured)
+### Protected signing procedure
+
+Verify the primary fingerprint `4E2BB6759B1164D57AD5FF14F5E8996BDD8EA252`
+and signing subkey `A794020AFC1B1F3B2EDB3A7CB73DDB1418739D3C`
+with `gpg --show-keys --with-subkey-fingerprint releases/trusted-release-keys.gpg`.
+Both expire on 2028-12-13. The following bootstrap instructions apply to
+a new installation of the signing infrastructure.
 
 An approved organization GPG key can be reused. Check the organization
 secret scope for this repository before adding credentials. A repository
@@ -113,8 +119,7 @@ export directly into GitHub CLI with shell tracing disabled.
    signing run ID and the same candidate identity. GPG verification binds
    the signature to the exact candidate even across authorization commits.
 
-No signing credential, approved keyring or production authorization has been
-created by this development change. Platform signing/notarization and
+Platform signing/notarization and
 physical qualification remain separate release gates.
 
 Hosted installer CI now advertises only the supported lightweight setup build; offline builds remain local with an explicitly prepared runtime. Installer filenames are normalized and release validation checks actual platform/architecture metadata. Build sidecars include a production-stage installed-size inventory and native bootstrap provenance; compressed installer size is still measured separately.

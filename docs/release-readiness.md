@@ -6,9 +6,17 @@ The maintainer authorized publication conditional on readiness. The technical ga
 ## v0.1.0 qualification changes on 2026-12-14
 
 The maintainer approved publication and authorized `Cavanshirpro` as
-publisher. The protected signing and publication steps still require the
-approved verification keyring, configured signing identity and protected
-environments. See [distribution](distribution.md#protected-signing-procedure-not-configured).
+publisher. Both protected environments restrict deployment to main and
+require Cavanshirpro review. The maintainer supplied the public verification
+keyring and configured the signing subkey in `release-signing`.
+See [distribution](distribution.md#protected-signing-procedure).
+
+[Candidate 49364693324](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49364693324)
+at `b9ad9c13a2dea5af7a1545479df42bf3a05e8317635a7b05c2ed81ac9c69b9b3`
+passed installer acceptance on all three platforms and
+[validation](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49377151321).
+That validation skipped signing and publication.
+
 The repository-level [settings check](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49170852822)
 could not see the signing secrets or fingerprint. The updated signing check runs under
 `release-signing` after environment approval. The package index check runs
