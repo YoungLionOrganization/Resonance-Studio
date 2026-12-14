@@ -1,7 +1,7 @@
 # v0.1.0 release readiness
 
 **Verdict: NOT_READY_RELEASE_BLOCKERS_REMAIN.** Feature freeze remains active.
-The maintainer authorized publication conditional on readiness. The technical gates below remain open.
+The maintainer placed v0.1.0 on hold until the outstanding release conditions are met.
 
 ## v0.1.0 qualification changes on 2026-12-14
 
@@ -16,6 +16,24 @@ at `b9ad9c13a2dea5af7a1545479df42bf3a05e8317635a7b05c2ed81ac9c69b9b3`
 passed installer acceptance on all three platforms and
 [validation](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49377151321).
 That validation skipped signing and publication.
+
+[Protected signing run 49392768272](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49392768272)
+used policy revision `005c74972a085bfecca40e62ee5ce581a420dc0a7bd0b88eb5732cc907001a93`
+on ubuntu-24.04. After Cavanshirpro approved the signing environment,
+`python3 releases/release.py sign candidate --commit "$CANDIDATE_COMMIT"`
+verified the complete candidate, signed its manifest and verified the
+detached signature with GnuPG against the approved keyring. Publication
+was skipped. The following SHA-256 values identify the GitHub Actions ZIPs.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Candidate 16800854450 | `c0c3d86f14526d857b64dc1044b6f746e531417a0854f3b3e428d8ad7908f7ea` |
+| Signature 16809118450 | `925f1ed75a04fc10cd6ab724244fb54542df2c092a52eb5407f79cfb5971a8f1` |
+
+The manifest signature authenticates the asset hashes. Windows Authenticode,
+macOS Developer ID and notarization, actual inference with the hosted ACE
+pin and the [distribution inventory review](licensing.md) remain open.
+Changing binaries or the SBOM requires a fresh candidate and signature.
 
 The repository-level [settings check](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49170852822)
 could not see the signing secrets or fingerprint. The updated signing check runs under
@@ -32,7 +50,7 @@ only for the disposable feed. This exercises executable replacement within
 one source revision. Cross-release user data migration, physical inference,
 platform signing and redistribution review remain separate checks.
 
-## Main build on 2026-12-13
+## Historical main build on 2026-12-13
 
 Source `31556c3cc8d56688f2a694cfac6ebd058b187851809b1e88dbde3f92ea8d032a` passed [Development CI](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49161472829), [candidate collection](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49161472845) and [protected workflow preflight in validate mode](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49163007621). Signing and publication were skipped.
 
