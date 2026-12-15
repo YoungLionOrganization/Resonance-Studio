@@ -18,9 +18,9 @@ Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa18
 | Current release blockers | 1–4, 8–10, 12, 14, 16–20, 22 | Exact candidate builds, compatible public ACE inference, clean setup/model acquisition and safety gates; signing and explicit owner approval |
 | Resource and numerical qualification | 2, 4–7, 16–17 | Controlled parity and memory evidence; 260 s SFT fallback, codec, GPU cache, direct GPU lazy, CPU and warm worker |
 | Native user experience | 11–15 | Actual desktop/CLI/MCP tests and durable state; freeze restricts new features |
-| Later architecture | 21, 23 and deferred P2 leaves | Owner-approved design after release qualification; optional Local Link publisher and interoperability; no promised dates |
+| Later architecture | 21, 23, 24 and deferred P2 leaves | Owner-approved design after release qualification; optional Local Link publisher, published metadata/artwork/lyrics and interoperability; no promised dates |
 
-Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23 and explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
+Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23; 10/11/12/13/16/20/22.6 before 24 and 23 interoperability gates before 24.7; explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
 
 ## Verification plan
 
@@ -319,6 +319,18 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [ ] 23.6 Deliver media safely without competing with inference — [Architecture L1017–L1019](ARCHITECTURE.md#L1017-L1019)
   - [ ] 23.7 Provide native controls, consent and link status — [Architecture L1021–L1023](ARCHITECTURE.md#L1021-L1023)
   - [ ] 23.8 Verify Studio–Player compatibility and isolation — [Architecture L1025–L1027](ARCHITECTURE.md#L1025-L1027)
+
+### 24. Published track metadata and lyrics (P2)
+
+- [ ] 24.0 Published track metadata and lyrics — [Architecture L1029–L1033](ARCHITECTURE.md#L1029-L1033)
+  - [ ] 24.1 Separate published song metadata from private generation state — [Architecture L1035–L1037](ARCHITECTURE.md#L1035-L1037)
+  - [ ] 24.2 Preserve and expose user-selected song lyrics — [Architecture L1039–L1041](ARCHITECTURE.md#L1039-L1041)
+  - [ ] 24.3 Manage artwork, musical metadata and optional external audio imports — [Architecture L1043–L1045](ARCHITECTURE.md#L1043-L1045)
+  - [ ] 24.4 Publish atomic metadata revisions and compatible local handoff — [Architecture L1047–L1049](ARCHITECTURE.md#L1047-L1049)
+  - [ ] 24.5 Keep Studio library and song details uncluttered — [Architecture L1051–L1053](ARCHITECTURE.md#L1051-L1053)
+  - [ ] 24.6 Export audio with optional portable published metadata — [Architecture L1055–L1057](ARCHITECTURE.md#L1055-L1057)
+  - [ ] 24.7 Include approved metadata assets in Local Link publication — [Architecture L1059–L1061](ARCHITECTURE.md#L1059-L1061)
+  - [ ] 24.8 Qualify published metadata, inference isolation and interoperability — [Architecture L1063–L1065](ARCHITECTURE.md#L1063-L1065)
 
 ## Issue coverage and evidence maintenance
 
