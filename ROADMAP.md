@@ -18,9 +18,9 @@ Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa18
 | Current release blockers | 1–4, 8–10, 12, 14, 16–20, 22 | Exact candidate builds, compatible public ACE inference, clean setup/model acquisition and safety gates; signing and explicit owner approval |
 | Resource and numerical qualification | 2, 4–7, 16–17 | Controlled parity and memory evidence; 260 s SFT fallback, codec, GPU cache, direct GPU lazy, CPU and warm worker |
 | Native user experience | 11–15 | Actual desktop/CLI/MCP tests and durable state; freeze restricts new features |
-| Later architecture | 21 and deferred P2 leaves | Owner-approved design after release qualification; no promised dates |
+| Later architecture | 21, 23 and deferred P2 leaves | Owner-approved design after release qualification; optional Local Link publisher and interoperability; no promised dates |
 
-Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
+Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23 and explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
 
 ## Verification plan
 
@@ -307,6 +307,18 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [ ] 22.6 Enforce release feature freeze — [Architecture L979–L981](ARCHITECTURE.md#L979-L981)
   - [ ] 22.7 Maintain incremental commits and review — [Architecture L983–L985](ARCHITECTURE.md#L983-L985)
   - [ ] 22.8 End each development conversation with runtime priorities — [Architecture L987–L989](ARCHITECTURE.md#L987-L989)
+
+### 23. YoungLion Local Link Studio publisher (P2)
+
+- [ ] 23.0 YoungLion Local Link Studio publisher — [Architecture L991–L995](ARCHITECTURE.md#L991-L995)
+  - [ ] 23.1 Preserve an isolated, opt-in Studio network boundary — [Architecture L997–L999](ARCHITECTURE.md#L997-L999)
+  - [ ] 23.2 Export stable completed-audio collection identities — [Architecture L1001–L1003](ARCHITECTURE.md#L1001-L1003)
+  - [ ] 23.3 Publish only successful atomic completion events — [Architecture L1005–L1007](ARCHITECTURE.md#L1005-L1007)
+  - [ ] 23.4 Discover, pair and authorize compatible Music Players — [Architecture L1009–L1011](ARCHITECTURE.md#L1009-L1011)
+  - [ ] 23.5 Serve one-time sends and linked read-only Studio collections — [Architecture L1013–L1015](ARCHITECTURE.md#L1013-L1015)
+  - [ ] 23.6 Deliver media safely without competing with inference — [Architecture L1017–L1019](ARCHITECTURE.md#L1017-L1019)
+  - [ ] 23.7 Provide native controls, consent and link status — [Architecture L1021–L1023](ARCHITECTURE.md#L1021-L1023)
+  - [ ] 23.8 Verify Studio–Player compatibility and isolation — [Architecture L1025–L1027](ARCHITECTURE.md#L1025-L1027)
 
 ## Issue coverage and evidence maintenance
 

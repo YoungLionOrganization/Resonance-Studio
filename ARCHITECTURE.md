@@ -10,7 +10,7 @@ This is the living engineering contract. Existing source, historical evidence, c
 
 - Native C++23 Qt 6 Widgets desktop, separate QSS and EN/TR/AZ catalogs. Qt 6.4 source floor, Qt 6.7 installer floor. No browser frontend, HTTP, REST, Gradio or mandatory cloud.
 - One authoritative job queue and QProcess worker; private UTF-8 JSON Lines boundary. ACE-specific tensor operations stay in the Python adapter; model weights, external Python and audio are independently owned.
-- Optional local automation (QLocalServer/QLocalSocket, Unix socket/named pipe), native CLI and stdio MCP bridge, separate from private worker IPC. Explicit headless shares the same queue.
+- Optional local automation (QLocalServer/QLocalSocket, Unix socket/named pipe), native CLI and stdio MCP bridge, separate from private worker IPC. Explicit headless shares the same queue. Planned opt-in Local Link (23.0) is a separate content-only LAN boundary, never an automation endpoint.
 - Hardware-aware placement and lifetime policy are independent: placement resident/staged/stream/hybrid/sequential/cpu; lifecycle offloading/unloading/lazy/unloading_lazy. Auto selection must preserve numerical intent and desktop reserves.
 - Local-first, ad-free, portable, lightweight setup (< 200 MiB build guard, remeasure current payload), optional offline runtime, user-controlled download and no destructive uninstall.
 
@@ -608,7 +608,7 @@ Library is local user data; Qt Multimedia handles playback independently from in
 
 ### 13.7 Integrate YoungLion Music Player later
 
-**Contract / acceptance:** Use approved local file/library or local API boundary; maintain independent applications, no mandatory shared service or network.
+**Contract / acceptance:** Preserve approved same-device file/library contract; optional account-free Local Link publisher is planned in 23.0, separate from local automation. Maintain independent applications, no mandatory shared service or network.
 
 ## 14.0 Local automation API and CLI
 
@@ -942,7 +942,7 @@ Feature freeze and v0.1.0 qualification precede new features. Future designs are
 
 ### 21.7 Keep optional ecosystem integration
 
-**Contract / acceptance:** Music Player, other YoungLion tools and agents through versioned local API/files; no mandatory cloud, account or service.
+**Contract / acceptance:** Music Player, other YoungLion tools and agents through versioned local API/files; optional content-only LAN publishing is planned in 23.0. No mandatory cloud, account or service.
 
 ### 21.8 Define beta/1.0 quality gates
 
@@ -987,3 +987,41 @@ Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English 
 ### 22.8 End each development conversation with runtime priorities
 
 **Contract / acceptance:** Summarize four lifecycles, automatic selection, codec/DiT/LM/cache, planner, portability/quality and integration blockers; update ledger only with evidence.
+
+## 23.0 YoungLion Local Link Studio publisher
+
+**Priority:** P2 (planned post-freeze integration; security/data-integrity is P0 before any future listener). **Ownership / inspection:** src/audio_library.cpp; src/audio_library.h; src/workspace_library.cpp; src/generation_controller.cpp; src/local_session.h (isolation checks only); docs/architecture.md; docs/local-api.md; native CMake and tests. New peer transport paths are proposed.
+
+**Owner request (2026-12-15) — planned, not implemented.** Support user-authorized LAN publishing of completed music and durable collection updates to compatible YoungLion Music Players without account or Internet. The interoperable protocol and receiving behavior are owned by [Music Player architecture 23](https://github.com/YoungLionOrganization/Music-Player/blob/main/ARCHITECTURE.md#230-younglion-local-link-discovery-sharing-and-sync); keep shared fixtures in agreement. Prerequisites: 12 (durable job state), 13 (audio export/identity), 14/15/20 (existing same-user automation and security, not exposed to LAN), 16/17 (resource/portability) and 22.6 (feature freeze). Sequence: 23.1–23.4 scope/identity/events/trust; 23.5–23.6 publishing and authorized transfers; 23.7 UI; 23.8 joint validation. No release/version, feature-freeze override or inference change is implied.
+
+### 23.1 Preserve an isolated, opt-in Studio network boundary
+
+**Contract / acceptance:** YoungLion Local Link is the planned account-free LAN content-sharing capability; protocol authority is [Music Player architecture 23](https://github.com/YoungLionOrganization/Music-Player/blob/main/ARCHITECTURE.md#230-younglion-local-link-discovery-sharing-and-sync). A separately enabled, application-owned, narrowly scoped peer transport may advertise/accept/transfer authorized completed audio and collections on an approved LAN. It is not an HTTP/REST/browser server and must never expose same-user QLocalServer/CLI/MCP, private worker JSON Lines, inference, generation queue, models, prompts/lyrics, projects, runtime, arbitrary commands or filesystem. No required network listener at normal startup, account/cloud or Music Player installation; keep native standalone Studio and existing read-only local history intact. The documentation request does not lift v0.1.0 feature freeze or authorize a release; implement only when owner explicitly authorizes feature work and release gates allow.
+
+### 23.2 Export stable completed-audio collection identities
+
+**Contract / acceptance:** Inspect `src/audio_library.*`, `src/workspace_library.cpp`, `src/generation_controller.*` and actual history writer before selecting the minimal adapter. The publisher exposes user-selected completed history records or explicit export collections, stable origin/collection and per-occurrence IDs, committed monotonic collection revisions, ordered entries, user-approved title/metadata, digest/byte size/format and availability. Use persistent source IDs or a migration map; never expose raw history JSON, host paths, provider URIs, prompts, generation parameters, job diagnostics or model/checkpoint IDs, and do not mutate history solely for network state. Duplicate audio is deduplicated by verified digest without collapsing intentional occurrences. Same-device Music Player's existing manifest stays compatible; coordinate portable origin identifiers or verified digest recognition without breaking older readers.
+
+### 23.3 Publish only successful atomic completion events
+
+**Contract / acceptance:** New successful generation/export commits history and stable readable supported media before notice; subscribe to native completed/library-change events (or existing atomic history watcher), coalesce actual normalized changes and persist revision independent of inference worker lifetime. No partial/failed/cancelled/in-progress files, temporary outputs, recurring full scans or forced model load. Propagate authorized additions/renames/order/removals to linked Players; incomplete or missing history is not an empty snapshot; explicit collection removal produces a tombstone without deleting audio. Reopen Studio after offline edits and reconcile latest durable revision on paired peer reconnect; Player may also detect same-device history update on startup or watcher and publish selected smart collection to another Player. No duplicate event loop or competing origin publishers.
+
+### 23.4 Discover, pair and authorize compatible Music Players
+
+**Contract / acceptance:** Match Music Player 23.1–23.4; service-scoped mDNS/DNS-SD, explicit scan/advertise toggles, on-link approved interfaces, manual local endpoint fallback, no subnet scan or WAN/relay. Use identical version/capability and authenticated encrypted pairing profile and cross-repository fixtures; QR/fingerprint confirmation and durable protected trust, per-peer/per-collection metadata and separate media grants, reject mismatch/revoke immediately and redact diagnostics. No discovery of all devices, access based on mere LAN presence or widening of local-session permissions. Studio advertises publisher capability, only teaches supported operations; unsupported edit/generate/control requests fail without invoking worker or local API.
+
+### 23.5 Serve one-time sends and linked read-only Studio collections
+
+**Contract / acceptance:** Offer Send via Local Link (copy) and Share/Link collection (persistent owner→subscriber) for completed audio; grant specific paired Player metadata and separately audio. Same snapshots/revision notices, idempotent delivery, ack, offline reconciliation and tombstones as Music Player 23.5–23.8; owner stays Studio, generated/smart membership cannot be edited by remote Player. Link can display/disconnect/revoke selected peers, and remote copy or detach never changes Studio history. Incoming arbitrary playlists, imports that trigger inference, two-way Studio smart edits, remote playback/control and account sync are not part of first milestone. Preserve independent user-owned recordings and ordinary local export.
+
+### 23.6 Deliver media safely without competing with inference
+
+**Contract / acceptance:** Resolve only explicitly granted media ID to a validated completed local record under actual read permission, no arbitrary path or remote file writes. Stream bounded chunks/digest verification, cancel or resume exact digest, quota/rate limit concurrent transfers, protect keys and logs, no new automatic copies on same-device history integration. Honor inference/resource admission, preserve CPU/RAM/VRAM reserves, never start/interrupt worker, load models or change effective numerical settings for Local Link. Offload hash/I/O from GUI, lazy-start peer services, unload idle buffers/discovery on disable, bounded backoff and automatic budget adjustment; keep native Qt floor and use smallest reviewed dependency. Separate socket/file workers and library snapshots from authoritative generation queue.
+
+### 23.7 Provide native controls, consent and link status
+
+**Contract / acceptance:** Qt Widgets/QSS settings and completed library context actions use Local Link / Yerel Bağlantı with visibility/scan, friendly label, nearby and paired devices, confirm/reject trust, collection/media permissions, one-time send/link, last synced revision, offline/pending/transferring/complete/error states, cancel/retry/revoke. Use existing EN/TR/AZ catalogs, native accessibility, Light/Dark Gold/System, no mandatory sign-in or persistent background daemon. Explain only approved completed outputs are shared and never silently enable listener; indicate firewall/blocked multicast/network change; preserve ordinary export and local Music Player manifest integration.
+
+### 23.8 Verify Studio–Player compatibility and isolation
+
+**Contract / acceptance:** Joint version/schema fixtures with Music Player 23.4 and its 23.14 matrix, simulated native peers and actual Linux/Windows/macOS Studio to desktop and Android Player on the same LAN. Reproduce: complete a new generated track, atomically publish history, Player existing linked playlist updates once, other trusted Player receives latest metadata and auto-downloads missing authorized audio if enabled; offline peer reconnects, no duplicate audio/history, playback remains usable, no change to inference quality. Test denied/revoked trust, incompatible versions, malformed paths/frames, missing/partial outputs, wrong hash/out of space, disabled listener/network, multiple interfaces, permission failures, stopped Studio and independent same-device watcher. Verify local IPC/MCP/CLI remains same-user only and private worker unreachable over LAN, no model loads or secrets from a peer, no inference regressions; report actual vs simulated tests and measured host/resource cost. Development CI only; no release tag/package/publication or inferred freeze exception.
