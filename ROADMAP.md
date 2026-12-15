@@ -20,7 +20,7 @@ Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa18
 | Native user experience | 11–15 | Actual desktop/CLI/MCP tests and durable state; freeze restricts new features |
 | Later architecture | 21, 23, 24 and deferred P2 leaves | Owner-approved design after release qualification; optional Local Link publisher, published metadata/artwork/lyrics and interoperability; no promised dates |
 
-Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23; 10/11/12/13/16/20/22.6 before 24 and 23 interoperability gates before 24.7; explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
+Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23; 10/11/12/13/16/20/22.6 before 24, mandatory demand-only history lifetime 24.9 from the first metadata increment, and 23 interoperability gates before 24.7; explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
 
 ## Verification plan
 
@@ -331,6 +331,7 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [ ] 24.6 Export audio with optional portable published metadata — [Architecture L1055–L1057](ARCHITECTURE.md#L1055-L1057)
   - [ ] 24.7 Include approved metadata assets in Local Link publication — [Architecture L1059–L1061](ARCHITECTURE.md#L1059-L1061)
   - [ ] 24.8 Qualify published metadata, inference isolation and interoperability — [Architecture L1063–L1065](ARCHITECTURE.md#L1063-L1065)
+  - [ ] 24.9 Enforce demand-only published metadata and history unloading — [Architecture L1067–L1073](ARCHITECTURE.md#L1067-L1073)
 
 ## Issue coverage and evidence maintenance
 
