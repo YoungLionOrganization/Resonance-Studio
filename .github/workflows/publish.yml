@@ -20,6 +20,10 @@ on:
         type: choice
         default: validate
         options: [validate, sign, publish]
+      draft_id:
+        description: Optional ID of an inspected empty draft for this exact candidate
+        required: false
+        type: string
       sign_run_id:
         description: Successful protected signing run ID (required for publish)
         type: string
@@ -171,6 +175,7 @@ jobs:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_MODE: ${{ inputs.mode }}
       CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+      RELEASE_DRAFT_ID: ${{ inputs.draft_id }}
       SIGN_RUN_ID: ${{ inputs.sign_run_id }}
     steps:
       - name: Fetch exact event commit

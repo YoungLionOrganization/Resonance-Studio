@@ -396,7 +396,7 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
 
 
 def publish_verified_draft(candidate_dir: Path, *, meta: dict, notes: Path,
-                           manifest: dict, repository: str) -> None:
+                           manifest: dict, repository: str, draft_id: str = "") -> None:
     """Called only after authorization and signature verification.
 
     Never replace an existing tag or release. A failed upload/verification
@@ -407,15 +407,26 @@ def publish_verified_draft(candidate_dir: Path, *, meta: dict, notes: Path,
     tag = meta["tag"]
     tag_ref = run_command("gh", "api", f"repos/{repository}/git/ref/tags/{tag}", allow_missing=True)
     require(tag_ref is None, "Release tag already exists; refusing to replace it")
-    existing = run_command("gh", "api", "--paginate", f"repos/{repository}/releases?per_page=100",
-                           "--jq", ".[].tag_name") or ""
-    require(tag not in existing.splitlines(), "Release or draft already exists; inspect it manually")
     names = [item["name"] for item in manifest["assets"]] + [MANIFEST, CHECKSUMS, SBOM, SIGNATURE]
     expected = {name: sha256_file(candidate_dir / name) for name in names}
-    cmd = ["gh", "release", "create", tag, "--repo", repository, "--draft",
-           "--target", manifest["commit"], "--title", meta["title"], "--notes-file", str(notes)]
-    if meta["prerelease"]:
-        cmd.append("--prerelease")
+    if draft_id:
+        require(bool(re.fullmatch(r"[1-9][0-9]*", draft_id)), "Invalid draft ID")
+        draft = json.loads(run_command("gh", "api", f"repos/{repository}/releases/{draft_id}") or "{}")
+        require(draft.get("id") == int(draft_id) and draft.get("draft") is True
+                and draft.get("author", {}).get("login") in meta["publishers"]
+                and draft.get("tag_name") == tag and draft.get("name") == meta["title"]
+                and draft.get("prerelease") is meta["prerelease"]
+                and draft.get("target_commitish") == manifest["commit"] and draft.get("assets") == [],
+                "Expected an empty authorized draft for this exact candidate")
+        cmd = ["gh", "release", "upload", tag, "--repo", repository]
+    else:
+        existing = run_command("gh", "api", "--paginate", f"repos/{repository}/releases?per_page=100",
+                               "--jq", ".[].tag_name") or ""
+        require(tag not in existing.splitlines(), "Release or draft already exists; inspect it manually")
+        cmd = ["gh", "release", "create", tag, "--repo", repository, "--draft",
+               "--target", manifest["commit"], "--title", meta["title"], "--notes-file", str(notes)]
+        if meta["prerelease"]:
+            cmd.append("--prerelease")
     cmd.extend(str(candidate_dir / name) for name in names)
     run_command(*cmd)
     try:
@@ -521,7 +532,8 @@ def main() -> int:
 
     require(args.mode == "publish", "publish command requires RELEASE_MODE=publish")
     publish_verified_draft(args.candidate.resolve(), meta=meta, notes=notes, manifest=manifest,
-                           repository=os.environ.get("GITHUB_REPOSITORY", ""))
+                           repository=os.environ.get("GITHUB_REPOSITORY", ""),
+                           draft_id=os.environ.get("RELEASE_DRAFT_ID", ""))
     return 0
 
 

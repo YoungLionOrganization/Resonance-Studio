@@ -287,3 +287,41 @@ def test_sbom_records_licenses_and_platform_bootstrap():
     assert components["uv"]["properties"] == [{"name": "younglion:installer", "value": "linux.run"}]
     unknown = rel.build_sbom(meta, [], "3" * 64, "4" * 40)
     assert all("licenses" not in item for item in unknown["components"])
+
+
+@pytest.mark.parametrize("change", [{}, {"draft": False}, {"assets": [{"name": "old"}]},
+    {"target_commitish": "unknown"}, {"tag_name": "other"}, {"author": {"login": "other"}}])
+def test_resume_only_selected_empty_draft(tmp_path, monkeypatch, change):
+    import shutil
+    meta, _, out = full_candidate(tmp_path)
+    (out / rel.SIGNATURE).write_bytes(b"fixture")
+    manifest = json.loads((out / rel.MANIFEST).read_text())
+    draft = dict(id=42, draft=True, tag_name=meta["tag"], target_commitish=manifest["commit"],
+                 assets=[], author={"login": meta["publishers"][0]}, prerelease=False, name=meta["title"])
+    draft.update(change)
+    calls = []
+    def fake(*args, **kwargs):
+        calls.append(args)
+        if args[1] == "api":
+            if "/git/ref/" in args[-1]:
+                return None
+            assert args[-1].endswith("/releases/42")
+            return json.dumps(draft)
+        if args[2] == "view":
+            return json.dumps(dict(isDraft=True, tagName=meta["tag"], targetCommitish=manifest["commit"],
+                                   assets=[{"name": p.name} for p in out.iterdir()]))
+        if args[2] == "download":
+            shutil.copytree(out, args[args.index("--dir")+1], dirs_exist_ok=True)
+        return ""
+    monkeypatch.setattr(rel, "run_command", fake)
+    def resume():
+        rel.publish_verified_draft(out, meta=meta, notes=tmp_path/"notes", manifest=manifest,
+                                   repository="Owner/Repo", draft_id="42")
+    if change:
+        with pytest.raises(ValueError, match="draft"):
+            resume()
+        assert all(args[1] == "api" for args in calls)
+    else:
+        resume()
+        assert [args[2] for args in calls if args[1] == "release"] == ["upload", "view", "download", "edit"]
+        assert not any("--clobber" in args for args in calls)
