@@ -831,6 +831,7 @@ void Workspace::setupMenus()
             if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
     }));
     inputs->addAction(action("Source", [this] { showSource(); }));
+    inputs->addAction(action("Edit selection", [this] { editSelection(); }));
     auto *inputButton = new QToolButton(bar);
     bind("Input tools", [inputButton](const QString &s) { inputButton->setText(s); });
     inputButton->setMenu(inputs);

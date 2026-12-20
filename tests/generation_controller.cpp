@@ -28,7 +28,11 @@ int main(int argc, char **argv)
     first.insert("params",QJsonObject{{"seed",17}});
     CHECK(!queue.enqueue(first));
     CHECK(jobs["warm"].request.value("params").toObject().value("seed")==42);
-    CHECK(queue.enqueue(request("next")) && !queue.workerRunning());
+    auto preview=request("next");
+    preview.insert("editPreview",true);
+    int libraryAdds=0;
+    QObject::connect(&queue,&GenerationController::audioReady,&app,[&](QJsonObject){ ++libraryAdds; });
+    CHECK(queue.enqueue(preview) && !queue.workerRunning());
     CHECK(queue.enqueue(request("cancel")) && queue.cancelById("cancel"));
     CHECK(!queue.cancelById("cancel") && queue.retryJob("next",false).isEmpty());
     const auto retry=queue.retryJob("cancel",false);
@@ -56,6 +60,7 @@ int main(int argc, char **argv)
     CHECK(finished==QStringList({"Failed","Completed"}));
     CHECK(jobs["warm"].message=="first done" && jobs["next"].progress==100);
     CHECK(jobs["next"].outputs.size()==1 && !queue.busy());
+    CHECK(libraryAdds==0);
     queue.shutdown();
     CHECK(!queue.workerRunning() && !queue.enqueue(request("closed")));
     return 0;

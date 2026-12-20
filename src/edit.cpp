@@ -226,3 +226,22 @@ bool EditProject::move(int step) {
     next.insert("revision",revision()+1);
     return save(next);
 }
+
+QList<int> EditProject::peaks(const QString &path) const {
+    QFile f(path);
+    Wave wave;
+    if (!wave.read(f) || !f.seek(wave.offset)) return {};
+    QList<int> values(4096,0);
+    qint64 frame=0;
+    while (frame<wave.frames) {
+        const auto n=qMin<qint64>(block,(wave.frames-frame)*wave.stride);
+        const auto bytes=f.read(n);
+        if (bytes.size()!=n) return {};
+        for (int i=0;i<n;i+=2) {
+            auto &peak=values[(frame+i/wave.stride)*values.size()/wave.frames];
+            peak=qMax(peak,qAbs(int(qFromLittleEndian<qint16>(bytes.constData()+i))));
+        }
+        frame+=n/wave.stride;
+    }
+    return values;
+}

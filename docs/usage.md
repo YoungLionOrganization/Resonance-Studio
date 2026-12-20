@@ -32,3 +32,13 @@ resonance-cli queue list
 Closing Studio ends the session. See the [local API guide](local-api.md) before granting generation, control or result access to another application.
 
 In v0.1.0, keep a copy of the source. Choose a source file for repaint, specify start and end in seconds and inspect the entire output before using it. This version does not enforce exact preservation outside the interval. See [operation status](delivery.md).
+
+## Experimental selection editing (feature/audio-editing only)
+
+Open **Input tools → Edit selection**. Choose a library track or import a PCM16 mono/stereo WAV. Save a new .rse file beside writable storage. Keep the source and .rse.parts directory with the project. A modified or missing source will prevent rendering.
+
+Drag across the waveform or enter 00:00:42.000 and 00:00:58.000. Write a description and the revised full lyrics, or select Instrumental. Check the engine and seed in the generation workspace first. Queue repaint sends the current mix to ACE with an explicit mask, one WAV output and the full project duration. The range is authoritative. A text request alone does not locate the second chorus. A model may process the full song.
+
+Use Loop A and Loop B to compare at the player position. Accept to commit the preview. Undo and Redo move the project cursor. Open edit restores the accepted state. Export WAV writes only the accepted mix. Preview playback uses Qt media seeking and is not a sample-accurate monitoring clock. Cancel stops the owned job and may pause the queue. Close the dialog to resume the main queue.
+
+Only aligned, full-duration PCM16 with matching channels and sample rate is accepted. For now prepare matching WAV files before import. Preserve the original. A short, silent or incompatible result cannot be accepted. A 5 ms blend stays inside each edge. Actual timing and intelligibility need listening checks.

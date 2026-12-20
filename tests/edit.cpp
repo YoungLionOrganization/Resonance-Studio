@@ -37,6 +37,7 @@ int main() {
         auto original=read(src);
         EditProject p;
         CHECK(p.create(db,src));
+        CHECK(p.peaks(src).size()==4096);
         CHECK(p.frame(5)==(rate*5+500)/1000);
         CHECK(!p.propose(gen,-1,20,0,{}));
         CHECK(!p.propose(gen,20,19,0,{}));

@@ -51,6 +51,7 @@ signals:
     void progressChanged(int value);
     void statusMessage(QString message);
     void logMessage(QString message);
+    void previewReady(QString id, QJsonObject meta);
     void audioReady(QJsonObject audio);
     void jobFinished(QString state, QString message);
 

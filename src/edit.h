@@ -6,6 +6,7 @@
 // PCM16 mono/stereo. Project timestamps are integer milliseconds at the UI boundary.
 class EditProject {
 public:
+    QList<int> peaks(const QString &path) const;
     bool create(const QString &file, const QString &source);
     bool open(const QString &file);
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);

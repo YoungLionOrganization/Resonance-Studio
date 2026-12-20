@@ -82,6 +82,7 @@ private:
     void updateQueueActions();
     void appendAudio(const QJsonObject &audio);
     void setupLibrary();
+    void editSelection();
     void refreshLibrary();
     void filterLibrary();
     void importHistory();

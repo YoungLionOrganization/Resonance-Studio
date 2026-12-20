@@ -325,7 +325,8 @@ void GenerationController::workerEvent(quint64 epoch, const QJsonObject &event)
         for (const auto &entry : event.value("data").toArray()) {
             const auto audio = entry.toObject();
             if (!QFileInfo(audio.value("path").toString()).isFile()) continue;
-            emit audioReady(audio);
+            if (active.value("editPreview").toBool()) emit previewReady(id,audio.value("metas").toObject());
+            else emit audioReady(audio);
             if (!current()) return;
             any = true;
             // Only expose canonical files inside this job's output directory.
@@ -392,6 +393,7 @@ QString GenerationController::retryJob(const QString &id,bool resume)
     const auto record=jobs.constFind(id);
     if (record==jobs.cend() || (record->state!="Failed" && record->state!="Cancelled")) return {};
     auto job=record->request;
+    if (job.value("editPreview").toBool()) return {};
     const auto newId=QUuid::createUuid().toString(QUuid::WithoutBraces);
     job.insert("id",newId);
     job.insert("retry_of",id);

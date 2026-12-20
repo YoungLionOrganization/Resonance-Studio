@@ -1,0 +1,265 @@
+#include "workspace.h"
+#include "edit.h"
+#include "generation_request.h"
+#include <QtWidgets>
+#include <QMediaPlayer>
+#include <QAudioOutput>
+
+namespace {
+class Waveform final : public QWidget {
+public:
+    QList<int> peaks;
+    int duration=1, start=0, end=1;
+    std::function<void(int,int)> select;
+    explicit Waveform(QWidget *parent) : QWidget(parent) { setMinimumHeight(110); }
+private:
+    int anchor=0;
+    int timeAt(QMouseEvent *event) const {
+        return qBound(0,qRound(event->position().x()*duration/qMax(width(),1)),duration);
+    }
+    void mousePressEvent(QMouseEvent *event) override { anchor=timeAt(event); }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        const auto at=timeAt(event);
+        select(qMin(anchor,at),qMax(anchor,at));
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.fillRect(rect(),palette().base());
+        const double scale=double(width())/duration;
+        auto color=palette().highlight().color();
+        color.setAlpha(80);
+        painter.fillRect(QRectF(start*scale,0,(end-start)*scale,height()),color);
+        painter.setPen(palette().text().color());
+        if (peaks.isEmpty()) return;
+        const int y=height()/2;
+        for (int x=0;x<width();++x) {
+            int peak=0;
+            for (int j=x*peaks.size()/width(); j<((x+1)*peaks.size()+width()-1)/width();++j)
+                peak=qMax(peak,peaks.at(j));
+            int h=qMax(1,peak*y/32768);
+            painter.drawLine(x,y-h,x,y+h);
+        }
+    }
+};
+}
+
+void Workspace::editSelection() {
+    EditProject edit;
+    QTemporaryDir temp;
+    if (!temp.isValid()) return;
+    const auto selected=selectedAudio();
+    const auto track=selected.value("path").toString();
+    QMessageBox choose(QMessageBox::Question,trKey("Edit selection"),trKey("Choose edit source"),QMessageBox::Cancel,this);
+    auto *fromLibrary=choose.addButton(trKey("Selected track"),QMessageBox::AcceptRole);
+    fromLibrary->setEnabled(!track.isEmpty());
+    auto *browse=choose.addButton(trKey("Import WAV"),QMessageBox::ActionRole);
+    auto *open=choose.addButton(trKey("Open edit"),QMessageBox::ActionRole);
+    choose.exec();
+    auto failed=[&]{ QMessageBox::warning(this,windowTitle(),trKey("Edit unavailable")); };
+    if (choose.clickedButton()==open) {
+        auto path=QFileDialog::getOpenFileName(this,trKey("Open edit"),{},"*.rse");
+        if (path.isEmpty()) return;
+        if (!edit.open(path)) return failed();
+    } else {
+        if (choose.clickedButton()!=browse && choose.clickedButton()!=fromLibrary) return;
+        auto source=choose.clickedButton()==browse ?
+            QFileDialog::getOpenFileName(this,trKey("Import WAV"),{},"*.wav") : track;
+        if (source.isEmpty()) return;
+        auto path=QFileDialog::getSaveFileName(this,trKey("New edit"),{},"*.rse");
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".rse")) path+=".rse";
+        if (!edit.create(path,source)) return failed();
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(trKey("Edit selection")+" · "+QFileInfo(edit.source()).fileName());
+    dialog.resize(760,540);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *wave=new Waveform(&dialog);
+    const int duration=int((edit.frames()*1000+edit.rate()-1)/edit.rate());
+    wave->duration=duration;
+    layout->addWidget(wave);
+    auto *range=new QHBoxLayout;
+    layout->addLayout(range);
+    auto timeInput=[&](int ms) {
+        auto *w=new QTimeEdit;
+        w->setDisplayFormat("HH:mm:ss.zzz");
+        w->setMaximumTime(QTime(0,0).addMSecs(qMin(duration,86399999)));
+        w->setTime(QTime(0,0).addMSecs(ms));
+        range->addWidget(w);
+        return w;
+    };
+    auto *start=timeInput(duration>=58000?42000:0);
+    auto *end=timeInput(qMin(duration,58000));
+    auto *prompt=new QPlainTextEdit(caption->toPlainText());
+    auto *words=new QPlainTextEdit(lyrics->toPlainText());
+    auto *inst=new QCheckBox(trKey("Instrumental"));
+    inst->setChecked(instrumental->isChecked());
+    words->setDisabled(inst->isChecked());
+    connect(inst,&QCheckBox::toggled,words,&QWidget::setDisabled);
+    layout->addWidget(new QLabel(trKey("Edit instructions")));
+    layout->addWidget(prompt);
+    layout->addWidget(inst);
+    layout->addWidget(new QLabel(trKey("Revised lyrics")));
+    layout->addWidget(words);
+    auto *actions=new QHBoxLayout;
+    layout->addLayout(actions);
+    auto button=[&](QString text) {
+        auto *b=new QPushButton(trKey(text));
+        b->setAutoDefault(false);
+        actions->addWidget(b);
+        return b;
+    };
+    auto *run=button("Queue repaint");
+    auto *cancel=button("Cancel");
+    auto *a=button("Loop A");
+    auto *b=button("Loop B");
+    auto *stop=button("Stop");
+    actions=new QHBoxLayout;
+    layout->addLayout(actions);
+    auto *accept=button("Accept edit");
+    auto *undo=button("Undo");
+    auto *redo=button("Redo");
+    auto *exportWav=button("Export WAV");
+    auto *status=new QLabel(trKey("Edit format"));
+    status->setWordWrap(true);
+    status->setTextFormat(Qt::PlainText);
+    layout->addWidget(status);
+    const auto before=temp.filePath("before.wav"), after=temp.filePath("after.wav");
+    QAudioOutput output;
+    QMediaPlayer player;
+    player.setAudioOutput(&output);
+    auto reset=[&] {
+        player.stop();
+        player.setSource({});
+        b->setEnabled(false);
+        accept->setEnabled(false);
+    };
+    auto refresh=[&] {
+        reset();
+        if (!edit.render(before)) return false;
+        wave->peaks=edit.peaks(before);
+        wave->update();
+        return true;
+    };
+    if (!refresh()) return failed();
+    auto updateRange=[&] {
+        reset();
+        wave->start=start->time().msecsSinceStartOfDay();
+        wave->end=end->time().msecsSinceStartOfDay();
+        wave->update();
+    };
+    connect(start,&QTimeEdit::timeChanged,&dialog,updateRange);
+    connect(end,&QTimeEdit::timeChanged,&dialog,updateRange);
+    wave->select=[&](int left,int right) {
+        start->setTime(QTime(0,0).addMSecs(left));
+        end->setTime(QTime(0,0).addMSecs(right));
+    };
+    updateRange();
+    auto play=[&](const QString &file) {
+        if (wave->end<=wave->start) return;
+        const auto pos=player.position();
+        const auto seek=player.isPlaying() && pos>=wave->start && pos<wave->end ? pos : wave->start;
+        player.setSource(QUrl::fromLocalFile(file));
+        player.setPosition(seek);
+        player.play();
+    };
+    connect(a,&QPushButton::clicked,&dialog,[&]{ play(before); });
+    connect(b,&QPushButton::clicked,&dialog,[&]{ play(after); });
+    connect(stop,&QPushButton::clicked,&player,&QMediaPlayer::stop);
+    connect(&player,&QMediaPlayer::positionChanged,&dialog,[&](qint64 t) {
+        if (player.isPlaying() && t>=wave->end && wave->start<wave->end) player.setPosition(wave->start);
+    });
+    connect(&player,&QMediaPlayer::mediaStatusChanged,&dialog,[&](QMediaPlayer::MediaStatus s) {
+        if (s==QMediaPlayer::EndOfMedia && wave->start<wave->end) {
+            player.setPosition(wave->start);
+            player.play();
+        }
+    });
+    QString job;
+    QJsonObject resultMeta;
+    connect(&controller,&GenerationController::previewReady,&dialog,[&](const QString &id,const QJsonObject &meta) {
+        if (id==job) resultMeta=meta;
+    });
+    qint64 base=0;
+    auto busy=[&](bool active) {
+        for (QWidget *widget : QList<QWidget*>{start,end,wave,run,undo,redo,prompt,words,inst})
+            widget->setDisabled(active);
+        words->setDisabled(active || inst->isChecked());
+        cancel->setEnabled(active);
+    };
+    busy(false);
+    connect(cancel,&QPushButton::clicked,&dialog,[&]{ controller.cancelById(job); });
+    connect(run,&QPushButton::clicked,&dialog,[&] {
+        if (!job.isEmpty() || controller.isPaused() || wave->end<=wave->start ||
+            wave->end-wave->start<10 || duration>3600000) {
+            status->setText(trKey("Check selection and queue"));
+            return;
+        }
+        reset();
+        auto snapshot=project();
+        snapshot["input_mode"]="manual";
+        snapshot["task_type"]="repaint";
+        snapshot["source"]=before;
+        snapshot["caption"]=prompt->toPlainText();
+        snapshot["lyrics"]=words->toPlainText();
+        snapshot["instrumental"]=inst->isChecked();
+        snapshot["audio_format"]="wav";
+        snapshot["batch_size"]=1;
+        snapshot["use_format"]=false;
+        snapshot["chunk_mask_mode"]="explicit";
+        snapshot["audio_duration"]=double(edit.frames())/edit.rate();
+        snapshot["repainting_start"]=wave->start/1000.;
+        snapshot["repainting_end"]=wave->end/1000.;
+        QString error;
+        auto request=generationRequest(snapshot,schema,engineSettings(),temp.path(),&error);
+        if (request.isEmpty()) { status->setText(trKey(error)); return; }
+        request["editPreview"]=true;
+        resultMeta={};
+        base=edit.revision();
+        job=request["id"].toString();
+        busy(true);
+        status->setText(trKey("Queue repaint"));
+        if (!controller.enqueue(request)) { job.clear(); busy(false); status->setText(trKey("Failed")); }
+    });
+    connect(&controller,&GenerationController::stateChanged,&dialog,[&](int row,QString state,QString message) {
+        if (job.isEmpty() || controller.order().value(row)!=job) return;
+        if (state!="Completed" && state!="Cancelled" && state!="Failed") return;
+        const auto record=controller.records().value(job);
+        job.clear();
+        busy(false);
+        if (state!="Completed") { status->setText(message.isEmpty()?trKey(state):message); return; }
+        auto recipe=record.request["params"].toObject();
+        recipe["checkpoint"]=recipe.value("model").toString(record.request["engine"].toObject()["config"].toString());
+        if (resultMeta.contains("seed")) recipe["effective_seed"]=resultMeta.value("seed");
+        recipe["job"]=record.request["id"];
+        recipe["target"]="mix";
+        const auto path=record.outputs.at(0).toObject()["path"].toString();
+        if (path.isEmpty() || !edit.propose(path,edit.frame(wave->start),
+            wave->end==duration?edit.frames():edit.frame(wave->end),base,recipe) || !edit.render(after,true)) {
+            status->setText(trKey("Edit unavailable"));
+            return;
+        }
+        b->setEnabled(true);
+        accept->setEnabled(true);
+        status->setText(trKey("Compare the variant"));
+    });
+    auto commit=[&](int step) {
+        if (!(step ? edit.move(step) : edit.accept())) { status->setText(trKey("Edit unavailable")); return; }
+        if (!refresh()) { failed(); dialog.reject(); return; }
+        status->setText(trKey("Edit saved"));
+    };
+    connect(accept,&QPushButton::clicked,&dialog,[&]{ commit(0); });
+    connect(undo,&QPushButton::clicked,&dialog,[&]{ commit(-1); });
+    connect(redo,&QPushButton::clicked,&dialog,[&]{ commit(1); });
+    connect(exportWav,&QPushButton::clicked,&dialog,[&] {
+        auto path=QFileDialog::getSaveFileName(&dialog,trKey("Export WAV"),{},"*.wav");
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".wav",Qt::CaseInsensitive)) path+=".wav";
+        if (!edit.render(path)) failed();
+        else status->setText(trKey("Edit saved"));
+    });
+    dialog.exec();
+    disconnect(&controller,nullptr,&dialog,nullptr);
+    if (!job.isEmpty()) controller.cancelById(job);
+}
