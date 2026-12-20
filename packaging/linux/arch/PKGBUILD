@@ -1,0 +1,20 @@
+pkgname=younglion-resonance-studio
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Local Qt music studio and session CLI for an external ACE-Step environment'
+arch=('x86_64')
+url='https://github.com/YoungLionOrganization/Resonance-Studio'
+license=('GPL-3.0-only')
+depends=('gcc-libs' 'glibc' 'python' 'qt6-base' 'qt6-multimedia' 'qt6-multimedia-ffmpeg')
+makedepends=('cmake' 'ninja')
+source=("$url/releases/download/v$pkgver/$pkgname-v$pkgver-source.zip")
+sha256sums=('27df342d0b01556ed951c130e3b2b00fe5a51064e1c997a0170e646b13c2c5e1')
+
+build() {
+  cmake -S "$pkgname-v$pkgver" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+  cmake --build build --parallel 2
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

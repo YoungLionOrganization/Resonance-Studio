@@ -1,0 +1,33 @@
+pkgname=younglion-resonance-studio-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Local Qt music studio and session CLI with prebuilt worker'
+arch=('x86_64')
+url='https://github.com/YoungLionOrganization/Resonance-Studio'
+license=('GPL-3.0-only')
+provides=("younglion-resonance-studio=$pkgver")
+conflicts=('younglion-resonance-studio')
+options=('!strip' '!debug')
+depends=('glibc' 'gcc-libs' 'dbus' 'fontconfig' 'freetype2' 'glib2' 'libglvnd' 'libpulse'
+         'libxkbcommon-x11' 'libxrandr' 'libx11' 'libxcb' 'libxrender' 'libdrm' 'wayland'
+         'xcb-util-cursor' 'xcb-util-wm' 'xcb-util-keysyms' 'openssl' 'python' 'zlib' 'zstd')
+_setup="YoungLion-Resonance-Studio-$pkgver-Linux-x86_64-setup.run"
+source=("$url/releases/download/v$pkgver/$_setup")
+noextract=("$_setup")
+sha256sums=('67aa63d74373db0eebbaa19f3937a072b699da9d117d7a94e9cf23061dc2b229')
+
+build() {
+  install -Dm755 "$_setup" setup.run
+  mkdir -p "$srcdir/home"
+  HOME="$srcdir/home" QT_QPA_PLATFORM=offscreen ./setup.run --accept-licenses --default-answer \
+    --confirm-command --cp "$srcdir/cache" --root "$srcdir/prefix" install xyz.younglion.resonancestudio.{studio,runtime,mcp}
+}
+
+package() {
+  local root="$pkgdir/opt/younglion-resonance-studio"
+  install -d "$root" "$pkgdir/usr/bin"
+  cp -a prefix/{bin,lib,plugins,share,translations} "$root/"
+  for name in resonance-cli resonance-studio; do
+    ln -s "/opt/younglion-resonance-studio/bin/$name" "$pkgdir/usr/bin/$name"
+  done
+}

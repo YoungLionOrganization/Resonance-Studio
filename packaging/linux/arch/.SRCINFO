@@ -1,0 +1,19 @@
+pkgbase = younglion-resonance-studio
+	pkgdesc = Local Qt music studio and session CLI for an external ACE-Step environment
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/YoungLionOrganization/Resonance-Studio
+	arch = x86_64
+	license = GPL-3.0-only
+	makedepends = cmake
+	makedepends = ninja
+	depends = gcc-libs
+	depends = glibc
+	depends = python
+	depends = qt6-base
+	depends = qt6-multimedia
+	depends = qt6-multimedia-ffmpeg
+	source = https://github.com/YoungLionOrganization/Resonance-Studio/releases/download/v0.1.0/younglion-resonance-studio-v0.1.0-source.zip
+	sha256sums = 27df342d0b01556ed951c130e3b2b00fe5a51064e1c997a0170e646b13c2c5e1
+
+pkgname = younglion-resonance-studio
