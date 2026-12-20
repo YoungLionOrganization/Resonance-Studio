@@ -35,3 +35,11 @@ Downloaded the Linux setup from the indexed GitHub URL on Debian 13 x86_64. SHA-
 ### 10.9 and 28.14 · Maintenance
 
 6be8703 fixes invalid repaint input. At e56173c native_core accepted a negative start with the end sentinel, and Runtime.handle reached engine initialization with an invalid interval. Added tests in tests/native_core.cpp and tests/test_core.py. GCC 14.2, Qt 6.8.2 and Python 3.12 on Debian passed 12 CTest cases and 207 pytest cases with four skipped. Preserve -1 as the end sentinel. Next qualify the patch independently of editing.
+
+### 25.1–25.6 · First feature increment
+
+At 9766264, tests/edit.cpp covered PCM16 WAV 44.1/48 kHz mono and stereo, first/last samples, one-frame rejection, malformed ranges, stale writers, overlapping edits, changed source, undo, reopen and redo. At 5ea93a7 Studio gained Input tools → Edit selection in EN/TR/AZ. On Debian 13 Qt 6.8.2 offscreen, 13 CTest cases passed including preview isolation in the controlled subprocess. 207 Python tests passed and four skipped. No recorded hardware or listening pass.
+
+Build with BUILD_TESTING=ON. Use `python3 scripts/verify_repaint.py input.wav --verifier build/verify_edit --replacement aligned.wav` for a PCM-only test. The first 60 s synthetic 330 Hz and 440 Hz stereo trial at 48 kHz changed 767933 samples per channel in [2016000,2784000), zero exterior differences. Undo restored the source hash and redo survived reopen. The source and replacement are synthetic, with no model involved.
+
+For a separate real trial, use the selected ACE environment, a trusted checkout with installed checkpoints and a licensed PCM16 recording. Replace --replacement with `--ace CHECKOUT --device cuda --prompt-file DESCRIPTION --lyrics-file LYRICS`. Omit --lyrics-file for instrumental. Inspect the private gpu-validation/repaint-* directory locally. Keep reports and recordings out of commits. Verify exact checkpoint, timing, resource and listening evidence before closing 25.1. The worker is offline and existing admission remains in force.
