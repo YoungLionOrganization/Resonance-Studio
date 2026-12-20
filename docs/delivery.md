@@ -35,3 +35,9 @@ Downloaded the Linux setup from the indexed GitHub URL on Debian 13 x86_64. SHA-
 ### 10.9 and 28.14 · Maintenance
 
 6be8703 fixes invalid repaint input. At e56173c native_core accepted a negative start with the end sentinel, and Runtime.handle reached engine initialization with an invalid interval. Added tests in tests/native_core.cpp and tests/test_core.py. GCC 14.2, Qt 6.8.2 and Python 3.12 on Debian passed 12 CTest cases and 207 pytest cases with four skipped. Preserve -1 as the end sentinel. Next qualify the patch independently of editing.
+
+### 28.2 · Local portable build
+
+On Debian 13 x86_64, run `python3 packaging/linux/portable.py RELEASE_DIR NEW_OUTPUT` with a verified release directory containing the public manifest, detached signature and Linux installer. Requires GNU tar, zstd, gpgv and Python 3.10–3.14. Use a disposable build environment. The script accepts the existing setup license prompts, extracts only the portable directories, omits IFW management and tests a fresh extraction under another path.
+
+The v0.1.0 trial produced 74,415,468 bytes, SHA-256 1d92487b2c0637ef9207fef1c5a87bb4fdcd2d27e30b7f0102ef2007966cafb3. Offscreen GUI, CLI and ABI3 worker startup passed. PulseAudio could not connect. This derivative has no distribution signature. Independent redistribution review, install and upgrade on clean distributions, playback, signed repository metadata and publication remain open. Do not append it to v0.1.0.
