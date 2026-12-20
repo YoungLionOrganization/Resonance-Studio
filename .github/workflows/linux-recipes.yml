@@ -1,0 +1,62 @@
+name: Test Linux package recipes
+on:
+  push:
+    branches: [packaging/linux]
+    paths: ['packaging/linux/**', '.github/workflows/linux-recipes.yml']
+  pull_request:
+    paths: ['packaging/linux/**', '.github/workflows/linux-recipes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [arch, deb, rpm, appimage]
+    steps:
+      - name: Fetch exact recipe revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          format=sha1
+          if [[ ${#GITHUB_SHA} == 64 ]]; then format=sha256; fi
+          git init --object-format="$format" .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+      - name: Get immutable public inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir assets out
+          gh release download v0.1.0 --repo YoungLionOrganization/Resonance-Studio --dir assets -p '*.run' -p '*-source.zip' -p 'manifest.json*'
+          gpgv --keyring "$PWD/releases/trusted-release-keys.gpg" assets/manifest.json.sig assets/manifest.json
+      - name: Build and exercise locally
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          run() {
+            docker run --rm -v "$PWD/packaging/linux:/recipes:ro" -v "$PWD/assets:/assets:ro" -v "$PWD/out:/out" "$@"
+          }
+          case "$CHANNEL" in
+            arch) run archlinux:base-devel bash /recipes/check-arch.sh ;;
+            deb)
+              run debian:13-slim bash -ec 'apt-get update && apt-get install -y --no-install-recommends cmake ninja-build g++ dpkg-dev unzip qt6-base-dev qt6-multimedia-dev && bash /recipes/build-deb.sh /assets/*.zip /out'
+              run debian:13-slim bash -ec 'bash /recipes/check-deb.sh /out/*.deb'
+              ;;
+            rpm) run fedora:44 bash /recipes/check-rpm.sh ;;
+            appimage)
+              sudo apt-get update
+              sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxcb-cursor0 libopengl0 libxkbcommon-x11-0
+              python3 packaging/linux/portable.py assets out
+              curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime
+              bash packaging/linux/appimage/build.sh out/*.tar.zst runtime out/Studio.AppImage
+              ;;
+          esac
+          find out -type f -exec sha256sum {} +
