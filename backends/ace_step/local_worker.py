@@ -9,6 +9,7 @@ import sys
 import time
 
 if __package__:
+    from .config import validate_repaint
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
     from .hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads, checkpoint_cache_geometry
@@ -20,6 +21,7 @@ if __package__:
     from .sequential import SequentialDispatch
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
+    from config import validate_repaint
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
     from hardware import system_memory, workload, adapt_profile, ram_required, cap_vae_chunks, staged_ram_required, lm_load_ram_required, warm_ram_required, desktop_admission, select_lm_loader, placement_candidates, lm_cuda_budget, dit_cuda_budget, isolated_dit_ram_required, weight_gib, settled_ram, settled_vram, memory_profile, attempt_profile, cold_profile, cpu_thread_budget, validate_cpu_threads, checkpoint_cache_geometry
@@ -331,6 +333,7 @@ class Runtime:
             return {}
         if op not in ('generate', 'sample', 'format', 'load', 'diagnose'):
             raise ValueError('Unknown operation')
+        validate_repaint(request.get('params', {}))
         settings = dict(request['engine'])
         validate_cpu_threads(settings.get('cpu_threads',0))
         self.repository = bind_repository(settings['repo'], self.repository)

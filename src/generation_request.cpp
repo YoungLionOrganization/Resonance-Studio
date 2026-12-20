@@ -48,10 +48,17 @@ QJsonObject generationRequest(const QJsonObject &snapshot, const QJsonArray &sch
         params.insert("guidance_scale",1.0);params.insert("use_adg",false);
         params.insert("cfg_interval_start",0);params.insert("cfg_interval_end",1);
     }
+    // Missing fields in older snapshots use the ACE defaults. Reject malformed
+    // fields instead of letting QJsonValue convert them to zero.
+    const double start = params.value("repainting_start").toDouble(
+        params.contains("repainting_start") ? -2 : 0);
+    const double end = params.value("repainting_end").toDouble(
+        params.contains("repainting_end") ? -2 : -1);
+    const bool validRange = start >= 0 && start <= 3600 &&
+                            (end == -1 || (end > start && end <= 3600));
     if (params.value("cfg_interval_start").toDouble() > params.value("cfg_interval_end").toDouble() ||
         (!params.value("use_random_seed").toBool() && params.value("seed").toInt() < 0) ||
-        (task == "repaint" && params.value("repainting_end").toDouble() != -1 &&
-         params.value("repainting_end").toDouble() <= params.value("repainting_start").toDouble())) {
+        (task == "repaint" && !validRange)) {
         fail("Invalid duration, BPM, seed, CFG range or repaint range.");
         return {};
     }

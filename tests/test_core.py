@@ -13,3 +13,16 @@ def test_repaint(tmp_path):
     p=tmp_path/'src.wav';p.touch()
     assert not payload({'task_type':'repaint'},'music','',False,str(p))['thinking']
     with pytest.raises(ValueError):payload({'task_type':'repaint','repainting_start':5,'repainting_end':3},'music','',False,str(p))
+
+
+@pytest.mark.parametrize("start,end", [(-1, 10), (0, -0.5), (1, 1), (2, 1),
+                                       (float("nan"), 1), (0, float("inf")), ("0", 5), (False, -1), (3601, -1), (0, 3601)])
+def test_invalid_repaint_rejected_before_model_loading(tmp_path, start, end):
+    from backends.ace_step.local_worker import Runtime
+    source = tmp_path / "source.wav"
+    source.touch()
+    params = dict(task_type="repaint", repainting_start=start, repainting_end=end)
+    with pytest.raises(ValueError, match="repaint"):
+        Runtime(lambda *args: None).handle(dict(op="generate", params=params, engine={}))
+    with pytest.raises(ValueError):
+        payload(params, "", "", True, str(source))
