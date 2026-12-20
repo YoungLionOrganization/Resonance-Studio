@@ -1,0 +1,78 @@
+#include "edit.h"
+#include <QTemporaryDir>
+#include <QFile>
+#include <QDebug>
+#include <QtEndian>
+
+#define CHECK(x) do { if (!(x)) { qCritical() << #x << __LINE__; return 1; } } while (false)
+
+static void fixture(const QString &path, int rate, int channels, int frames, int bias) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) qFatal("fixture");
+    QDataStream out(&f);
+    out.setByteOrder(QDataStream::LittleEndian);
+    const int size = frames * channels * 2;
+    f.write("RIFF");
+    out << quint32(36 + size);
+    f.write("WAVEfmt ");
+    out << quint32(16) << quint16(1) << quint16(channels) << quint32(rate)
+        << quint32(rate * channels * 2) << quint16(channels * 2) << quint16(16);
+    f.write("data");
+    out << quint32(size);
+    for (int i=0; i<frames*channels; ++i) out << qint16(i%8191 + bias);
+}
+static QByteArray read(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) qFatal("read");
+    return f.readAll();
+}
+
+int main() {
+    for (int rate : {44100,48000}) for (int channels : {1,2}) {
+        QTemporaryDir dir;
+        const auto src=dir.filePath("src.wav"), gen=dir.filePath("gen.wav");
+        const auto db=dir.filePath("test.rse"), dest=dir.filePath("master.wav");
+        fixture(src,rate,channels,rate,1);
+        fixture(gen,rate,channels,rate,2000);
+        auto original=read(src);
+        EditProject p;
+        CHECK(p.create(db,src));
+        CHECK(p.frame(5)==(rate*5+500)/1000);
+        CHECK(!p.propose(gen,-1,20,0,{}));
+        CHECK(!p.propose(gen,20,19,0,{}));
+        CHECK(!p.propose(gen,0,rate+1,0,{}));
+        CHECK(!p.propose(gen,0,1,0,{}));
+        CHECK(!p.propose(src,0,rate,0,{}));
+        CHECK(p.propose(gen,0,rate/2,0,{}));
+        EditProject stale;
+        CHECK(stale.open(db));
+        CHECK(stale.propose(gen,0,rate,0,{}));
+        CHECK(p.accept());
+        CHECK(!stale.accept());
+        CHECK(!p.propose(gen,0,rate,0,{}));
+        CHECK(!p.render(src));
+        CHECK(p.render(dest));
+        auto first=read(dest);
+        CHECK(first.size()==original.size());
+        CHECK(first.mid(44+rate*channels)==original.mid(44+rate*channels));
+        CHECK(first.mid(44,rate*channels)!=original.mid(44,rate*channels));
+        CHECK(first.mid(44+rate*channels/2,16)==read(gen).mid(44+rate*channels/2,16));
+        fixture(gen,rate,channels,rate-1,3000);
+        CHECK(!p.propose(gen,rate/4,rate,p.revision(),{}));
+        fixture(gen,rate,channels,rate,3000);
+        CHECK(p.propose(gen,rate/4,rate,p.revision(),{}));
+        CHECK(p.accept());
+        CHECK(p.render(dest));
+        auto second=read(dest);
+        CHECK(second.left(44+rate*channels/2)==first.left(44+rate*channels/2));
+        CHECK(second!=first);
+        CHECK(p.move(-1) && p.render(dest) && read(dest)==first);
+        EditProject reopened;
+        CHECK(reopened.open(db) && reopened.move(1) && reopened.render(dest));
+        CHECK(read(dest)==second && read(src)==original);
+        CHECK(reopened.move(-1) && reopened.move(-1));
+        CHECK(reopened.render(dest) && read(dest)==original);
+        fixture(src,rate,channels,rate,10);
+        CHECK(!reopened.render(dest) && !p.open(db));
+    }
+}

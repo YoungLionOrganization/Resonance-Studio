@@ -1,0 +1,228 @@
+#include "edit.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QLockFile>
+#include <QtEndian>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
+
+namespace {
+using Hash = QCryptographicHash;
+constexpr int block=65536;
+
+struct Wave {
+    int rate=0, stride=0;
+    qint64 offset=0, frames=0;
+
+    bool read(QFile &f) {
+        if (!f.open(QIODevice::ReadOnly) || f.size()<44 || f.size()>0xffffffffLL) return false;
+        const auto header=f.read(12);
+        if (!header.startsWith("RIFF") || !header.endsWith("WAVE") ||
+            qFromLittleEndian<quint32>(header.constData()+4)!=f.size()-8) return false;
+        while (!f.atEnd()) {
+            const auto tag=f.read(8);
+            if (tag.size()!=8) return false;
+            const qint64 n=qFromLittleEndian<quint32>(tag.constData()+4);
+            if (n>f.size()-f.pos()) return false;
+            if (tag.startsWith("fmt ")) {
+                if (rate || n<16 || n>64) return false;
+                const auto fmt=f.peek(16);
+                if (fmt.size()!=16) return false;
+                const auto word=[&](int i){ return qFromLittleEndian<quint16>(fmt.constData()+i); };
+                rate=qFromLittleEndian<quint32>(fmt.constData()+4);
+                stride=word(12);
+                if (word(0)!=1 || word(14)!=16 || word(2)<1 || word(2)>2 ||
+                    stride!=2*word(2) || rate<8000 || rate>192000) return false;
+            } else if (tag.startsWith("data")) {
+                if (!stride || !n || n%stride || offset) return false;
+                frames=n/stride;
+                offset=f.pos();
+            }
+            if (!f.seek(f.pos()+n+(n%2))) return false;
+        }
+        return offset>0 && f.pos()==f.size();
+    }
+};
+
+QString digest(QFile &f) {
+    Hash hash(Hash::Sha256);
+    if (!f.seek(0) || !hash.addData(&f)) return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+bool matches(const Wave &w, QFile &f, const QJsonObject &doc) {
+    return w.rate==doc["rate"].toInt() && w.frames==doc["frames"].toInteger() &&
+        w.stride==doc["stride"].toInt() && doc["hash"].toString().size()==64 &&
+        digest(f)==doc["hash"].toString();
+}
+}
+
+QString EditProject::chunk(const QString &key) const {
+    return file+".parts/"+key;
+}
+
+bool EditProject::save(QJsonObject next) {
+    QLockFile lock(file+".lock");
+    if (!lock.tryLock(0) || QFileInfo(file).isSymLink()) return false;
+    if (doc.isEmpty()) {
+        if (QFileInfo::exists(file)) return false;
+    } else {
+        QFile previous(file);
+        if (!previous.open(QIODevice::ReadOnly) || previous.size()>16*1024*1024 ||
+            QJsonDocument::fromJson(previous.readAll()).object()!=doc) return false;
+    }
+    QSaveFile out(file);
+    const auto bytes=QJsonDocument(next).toJson(QJsonDocument::Compact);
+    if (bytes.size()>16*1024*1024 || !out.open(QIODevice::WriteOnly) ||
+        out.write(bytes)!=bytes.size() || !out.commit()) return false;
+    doc=next;
+    pending={};
+    return true;
+}
+
+bool EditProject::create(const QString &path, const QString &input) {
+    QFile f(input);
+    Wave w;
+    if (path.isEmpty() || QFileInfo::exists(path) || !w.read(f)) return false;
+    const auto hash=digest(f);
+    if (hash.isEmpty()) return false;
+    EditProject next;
+    next.file=QFileInfo(path).absoluteFilePath();
+    if (!next.save({{"version",1},{"source",QFileInfo(input).canonicalFilePath()},
+                    {"hash",hash},{"frames",w.frames},{"rate",w.rate},{"stride",w.stride},
+                    {"history",QJsonArray{}},{"head",0},{"revision",0}})) return false;
+    *this=next;
+    return true;
+}
+
+bool EditProject::open(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size()>16*1024*1024) return false;
+    const auto next=QJsonDocument::fromJson(f.readAll()).object();
+    QFile input(next["source"].toString());
+    Wave w;
+    auto head=next["head"].toInt(-1);
+    if (next["version"]!=1 || !next["history"].isArray() || head<0 ||
+        head>next["history"].toArray().size() || next["revision"].toInteger(-1)<0 ||
+        !QFileInfo(input).isFile() || !w.read(input) || !matches(w,input,next)) return false;
+    file=QFileInfo(path).absoluteFilePath();
+    doc=next;
+    pending={};
+    return true;
+}
+
+bool EditProject::render(const QString &dest, bool preview) const {
+    const auto target=QFileInfo(dest).absoluteFilePath();
+    if (!target.endsWith(".wav",Qt::CaseInsensitive) || QFileInfo(dest)==QFileInfo(source()) ||
+        QFileInfo(dest)==QFileInfo(file) || target==file || target==source() || target.startsWith(file+".parts/") ||
+        QFileInfo(dest).isSymLink() || (preview && pending.isEmpty())) return false;
+    QFile f(source());
+    Wave w;
+    if (!w.read(f) || !matches(w,f,doc) || !f.seek(0)) return false;
+    QSaveFile out(dest);
+    if (!out.open(QIODevice::WriteOnly)) return false;
+    Hash check(Hash::Sha256);
+    while (!f.atEnd()) {
+        const auto bytes=f.read(block);
+        if (bytes.isEmpty() || out.write(bytes)!=bytes.size()) return false;
+        check.addData(bytes);
+    }
+    if (check.result().toHex()!=doc["hash"].toString().toLatin1()) return false;
+    const auto history=doc["history"].toArray();
+    const int head=doc["head"].toInt();
+    for (int i=0; i<head+int(preview); ++i) {
+        const auto patch=i==head ? pending : history.at(i).toObject();
+        const auto a=patch["a"].toInteger(-1), b=patch["b"].toInteger(-1);
+        const auto key=patch["chunk"].toString();
+        if (a<0 || b<=a || b>w.frames || key.size()!=64 ||
+            QByteArray::fromHex(key.toLatin1()).toHex()!=key.toLatin1()) return false;
+        QFile data(chunk(key));
+        if (!data.open(QIODevice::ReadOnly) || data.size()!=(b-a)*w.stride ||
+            !out.seek(w.offset+a*w.stride)) return false;
+        Hash hash(Hash::Sha256);
+        while (!data.atEnd()) {
+            auto bytes=data.read(block);
+            if (bytes.isEmpty() || out.write(bytes)!=bytes.size()) return false;
+            hash.addData(bytes);
+        }
+        if (hash.result().toHex()!=key.toLatin1()) return false;
+    }
+    return out.commit();
+}
+
+bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe) {
+    if (revision()!=expected || a<0 || b>frames() || b<=a || b-a<rate()/100) return false;
+    pending={};
+    QFile generated(audio);
+    Wave w;
+    if (!w.read(generated) || w.rate!=rate() || w.frames!=frames() ||
+        w.stride!=doc["stride"].toInt() || !generated.seek(w.offset+a*w.stride)) return false;
+    if (QFileInfo(file+".parts").isSymLink() || !QDir().mkpath(file+".parts")) return false;
+    QTemporaryDir temp;
+    if (!temp.isValid() || !render(temp.filePath("base.wav"))) return false;
+    QFile base(temp.filePath("base.wav"));
+    Wave original;
+    if (!original.read(base) || !base.seek(original.offset+a*w.stride)) return false;
+    QTemporaryFile data(chunk("pending-XXXXXX"));
+    if (!data.open()) return false;
+    Hash hash(Hash::Sha256);
+    bool changed=false, audible=false;
+    const qint64 fade=rate()/200;
+    for (qint64 frame=a; frame<b;) {
+        const int n=int(qMin<qint64>(block,(b-frame)*w.stride));
+        auto bytes=generated.read(n);
+        const auto previous=base.read(n);
+        if (bytes.size()!=n || previous.size()!=n) return false;
+        for (int i=0; i<n; i+=2) {
+            auto sample=bytes.data()+i;
+            const auto value=qFromLittleEndian<qint16>(sample);
+            const auto before=qFromLittleEndian<qint16>(previous.constData()+i);
+            const qint64 pos=frame+i/w.stride;
+            const auto weight=qMin(fade,qMin(pos-a,b-1-pos));
+            const auto mixed=qint16((before*(fade-weight)+value*weight)/fade);
+            qToLittleEndian(mixed,sample);
+            changed |= mixed!=before;
+            audible |= mixed!=0 && weight==fade;
+        }
+        if (data.write(bytes)!=n) return false;
+        hash.addData(bytes);
+        frame+=n/w.stride;
+    }
+    if (!changed || !audible || !data.flush()) return false;
+    const auto key=QString::fromLatin1(hash.result().toHex());
+    if (!QFileInfo::exists(chunk(key))) {
+        if (!data.rename(chunk(key))) return false;
+        data.setAutoRemove(false);
+    } else {
+        QFile existing(chunk(key));
+        if (!existing.open(QIODevice::ReadOnly) || digest(existing)!=key) return false;
+    }
+    pending={{"a",a},{"b",b},{"chunk",key},{"recipe",recipe},{"base",revision()}};
+    return true;
+}
+
+bool EditProject::accept() {
+    if (pending.isEmpty() || pending["base"].toInteger()!=revision()) return false;
+    QTemporaryDir temp;
+    if (!temp.isValid() || !render(temp.filePath("verify.wav"),true)) return false;
+    auto history=doc["history"].toArray();
+    while (history.size()>doc["head"].toInt()) history.removeLast();
+    history.append(pending);
+    auto next=doc;
+    next.insert("history",history);
+    next.insert("head",int(history.size()));
+    next.insert("revision",revision()+1);
+    return save(next);
+}
+
+bool EditProject::move(int step) {
+    const auto head=doc["head"].toInt()+step;
+    if ((step!=1 && step!=-1) || head<0 || head>doc["history"].toArray().size()) return false;
+    auto next=doc;
+    next.insert("head",head);
+    next.insert("revision",revision()+1);
+    return save(next);
+}

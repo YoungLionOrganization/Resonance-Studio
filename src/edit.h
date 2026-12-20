@@ -1,0 +1,26 @@
+#pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+// PCM16 mono/stereo. Project timestamps are integer milliseconds at the UI boundary.
+class EditProject {
+public:
+    bool create(const QString &file, const QString &source);
+    bool open(const QString &file);
+    bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
+    bool accept();
+    bool move(int step);
+    bool render(const QString &dest, bool preview=false) const;
+    qint64 revision() const { return doc["revision"].toInteger(); }
+    qint64 frame(qint64 ms) const { return (ms*rate()+500)/1000; }
+    int rate() const { return doc["rate"].toInt(); }
+    qint64 frames() const { return doc["frames"].toInteger(); }
+    QString source() const { return doc["source"].toString(); }
+    QString filename() const { return file; }
+private:
+    bool save(QJsonObject next);
+    QString chunk(const QString &key) const;
+    QString file;
+    QJsonObject doc, pending;
+};
