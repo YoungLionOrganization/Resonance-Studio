@@ -2,9 +2,9 @@ name: Development CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, maintenance/0.1, feature/audio-editing]
   pull_request:
-    branches: [main]
+    branches: [main, maintenance/0.1, feature/audio-editing]
   workflow_dispatch:
 
 permissions:
