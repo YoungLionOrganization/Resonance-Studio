@@ -25,3 +25,13 @@ Trace at baseline: resources/parameters.json populates Workspace controls. src/g
 Linux x86_64 Qt IFW setup is 91,851,140 bytes (87.60 MiB), below 200 MiB. Windows x64 and macOS arm64 setup are also public. Native installer CI is documented in release readiness. Clean upgrade across releases remains open. Portable, Arch/CachyOS, AUR, Debian/Ubuntu, RPM, COPR, AppImage, Flatpak, Flathub and Snap have no verified publication here. Require separate rows of evidence for each ID in 28 before advertising support.
 
 28.13 · Initial HTTPS checks returned 404 for packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/{releases/v0.1.0,latest}.json. Shared workflow e5b432a7 uses generator 3af5dba8. Dry run 50639463103 returned eight GitHub URLs, sizes, digests and the correct source SHA. Archive SHA-256 8dd45abc9e6fd017b798c3364e60b4b337ea6a055c6c039356a2404d353329eb. Repository variable and secret listing returned 403. Manual promotion 50639730143 is independent of automatic indexing. Check external resolution after completion.
+
+### 28.1 and 28.13 · 2026-12-20
+
+[Manual index run](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/50639730143) succeeded. The [immutable record](https://packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/releases/v0.1.0.json) and [stable pointer](https://packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/latest.json) both returned HTTP 200 with the exact dry-run bytes. Cache-Control was public max-age 31536000 immutable and no-cache respectively. Both responses reported DYNAMIC. This verifies metadata only. No binary mirroring, store listing or native repository is implied.
+
+Downloaded the Linux setup from the indexed GitHub URL on Debian 13 x86_64. SHA-256 67aa63d74373db0eebbaa19f3937a072b699da9d117d7a94e9cf23061dc2b229. Installed studio, runtime and MCP in an empty temporary prefix with an isolated home. Studio --smoke-test under offscreen Qt exited 0, CLI help worked and the installed ABI3 worker returned ready protocol 1. XCB, Wayland, FFmpeg and OpenSSL plugins are present. A live audio device, desktop and upgrade remain untested.
+
+### 10.9 and 28.14 · Maintenance
+
+6be8703 fixes invalid repaint input. At e56173c native_core accepted a negative start with the end sentinel, and Runtime.handle reached engine initialization with an invalid interval. Added tests in tests/native_core.cpp and tests/test_core.py. GCC 14.2, Qt 6.8.2 and Python 3.12 on Debian passed 12 CTest cases and 207 pytest cases with four skipped. Preserve -1 as the end sentinel. Next qualify the patch independently of editing.
