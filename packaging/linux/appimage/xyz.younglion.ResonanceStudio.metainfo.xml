@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.younglion.ResonanceStudio</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>YoungLion Resonance Studio</name>
+  <summary>Create music with local audio models</summary>
+  <description><p>Write lyrics and prompts, queue local music generation jobs, and listen to tracks from your library. Generation requires a separately installed inference environment and model files.</p></description>
+  <launchable type="desktop-id">xyz.younglion.ResonanceStudio.desktop</launchable>
+  <url type="homepage">https://github.com/YoungLionOrganization/Resonance-Studio</url>
+  <releases><release version="0.1.0" date="2026-12-20"/></releases>
+</component>

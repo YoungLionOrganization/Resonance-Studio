@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=YoungLion Resonance Studio
+Comment=Create music with local audio models
+Exec=resonance-studio
+Icon=xyz.younglion.ResonanceStudio
+Categories=AudioVideo;Audio;Music;Qt;
+Terminal=false
