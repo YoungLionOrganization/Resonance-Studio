@@ -160,8 +160,7 @@ hardware/runtime compatibility remain unqualified. Auto is preferred
 when it fits; use streaming for VRAM-constrained workloads.
 
 A passing CPU CI run only verifies policy and mock control-flow tests.
-The physical GPU evidence above is separate. The project is still
-unreleased.
+The physical GPU evidence above is separate. This measurement predates the public release.
 
 
 ## Stage-level measurement (development)

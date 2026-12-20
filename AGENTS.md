@@ -17,11 +17,15 @@
 
 ## Release gate
 
-v0.1.0 is unreleased. Do not create release tags, GitHub Releases, published packages or automated publication triggers for it until the project maintainer explicitly authorizes publication. CI may build and test development commits without publishing them.
+v0.1.0 is public and immutable. Keep compatible fixes and packaging in maintenance/0.1. Develop editing and additional adapters in feature/audio-editing with separate build, test and cache directories. Never point development builds at production update feeds. Before work and after each feature increment inspect issues, CI, setup, upgrades, playback and generation. Reproduce regressions on maintenance, add a failing test, ship the smallest compatible fix and port it forward.
+
+Release authority is task-specific. Require explicit scope, an unused patch with a user-visible fix, trusted maintenance SHA, passed checks, protected approvals, manifest signature and exact uploaded hashes. Check the existing index before promotion. Never infer permission for another version, keys, publisher, store agreement or production channel. Do not create v0.2.0 under the current task.
+
+For audio edits compare changed, non-silent selection and exact exterior PCM against the previous accepted mix. Test cancellation, stale revisions, recovery and locked stems. Keep optional adapters isolated behind one queue. Check pinned code and weight licenses separately and require permission for downloads and voices. Record branch, revision, fixture rights, device, commands, metrics, known gaps and next open ID. Separate listening, model execution, package installation and public access.
 
 ## Repository contract
 
-The existing rules above remain binding. Read the runtime ledger before changing admission or placement. Preserve numerical settings and distinguish measured hardware results from estimates. Keep v0.1.0 publication blocked until explicit maintainer authorization.
+Read the runtime ledger before changing admission or placement. Preserve numerical settings and distinguish measured hardware results from estimates.
 
 Read the applicable local sources before editing — [docs/runtime-priorities.md](docs/runtime-priorities.md), [docs/architecture.md](docs/architecture.md), [LICENSE](LICENSE), [README.md](README.md).
 
@@ -45,7 +49,7 @@ Read the [architecture](ARCHITECTURE.md) preamble once. Pick the smallest releva
 - One authoritative queue, immutable jobs, one owned worker shared by GUI/CLI/headless/MCP. Private QProcess protocol is distinct from opt-in local socket/named-pipe API; no TCP/HTTP, arbitrary shell, silent new session or widened permission. Same-user access is not a security sandbox. Cancel only owned processes, bound inputs/outputs, preserve user data and redacted diagnostics.
 - Runtime and model downloads require explicit user approval, pinned identity, verified hashes, bounded staging, clear progress, safe resume and recoverable atomic migration. External Python, checkpoints, user audio and settings are not installer-owned. Preserve thin setup and optional offline runtime; measure current installer size and qualify native Linux/Windows/macOS separately. No silent system Python downgrade or dependency installation.
 - Maintain local-first and ad-free operation, separate QSS, Light/Dark Gold/System and EN/TR/AZ. Never translate machine keys, paths, checkpoint IDs, prompts or lyrics. Keep quality, resource safeguards, accessibility and licensing intact. No weights, generated audio, private reports, credentials or virtual environments in commits.
-- v0.1.0 is unreleased and feature freeze active. CI and read-only candidate preparation may run; no tag, GitHub Release, public package/channel, production feed, signing authorization or publisher change without explicit maintainer approval. Exact candidate qualification and approval are separate. No speculative post-release feature work should displace release blockers.
+- Keep signed releases immutable. A public installer is not evidence of platform trust or real inference.
 
 ## End-of-conversation runtime handoff
 

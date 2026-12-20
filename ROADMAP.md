@@ -1,6 +1,6 @@
 # YoungLion Resonance Studio — Granular Delivery Roadmap
 
-Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa182` (2026-12-13). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Current feature freeze and v0.1.0 release gates remain binding. This is not a release authorization.
+Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa182` (2026-12-13). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). v0.1.0 is public. Keep maintenance isolated from feature work. This is not a release authorization.
 
 ## Rules for agents and maintainers
 
@@ -9,15 +9,15 @@ Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa18
 - Before completing an implementation leaf record exact revision, source paths, fixture/test, environment, command and observed result. Include ACE/checkpoint, Python/torch, device, artifact digest where relevant. Reopen contradicted items; parent checked only if all children checked.
 - After architecture edits run `python3 scripts/sync_roadmap_refs.py` and `python3 scripts/sync_roadmap_refs.py --check`. Never guess stale ranges; select stable ID and regenerate.
 - No open issues returned by GitHub search and list at baseline. Use the runtime ledger and release readiness as backlog sources. Link future issues to existing briefs or new children; do not create/close issues solely for documentation.
-- Preserve existing runtime ledger and specialized docs. No automatic publication, altered quality, weakened admission or new feature scope during freeze. Use English Atomic & Incremental Conventional Commits.
+- Preserve existing runtime ledger and specialized docs. No automatic publication, altered quality, weakened admission or new feature scope on maintenance. Use English Atomic & Incremental Conventional Commits.
 
 ## Proposed delivery order
 
 | Gate | Briefs | Exit condition |
 | --- | --- | --- |
-| Current release blockers | 1–4, 8–10, 12, 14, 16–20, 22 | Exact candidate builds, compatible public ACE inference, clean setup/model acquisition and safety gates; signing and explicit owner approval |
+| Patch qualification | 1–4, 8–10, 12, 14, 16–20, 22 | Exact candidate builds, compatible public ACE inference, clean setup/model acquisition and safety gates; signing and explicit owner approval |
 | Resource and numerical qualification | 2, 4–7, 16–17 | Controlled parity and memory evidence; 260 s SFT fallback, codec, GPU cache, direct GPU lazy, CPU and warm worker |
-| Native user experience | 11–15 | Actual desktop/CLI/MCP tests and durable state; freeze restricts new features |
+| Native user experience | 11–15 | Actual desktop/CLI/MCP tests and durable state; features stay on the editor branch |
 | Later architecture | 21, 23, 24 and deferred P2 leaves | Owner-approved design after release qualification; optional Local Link publisher, published metadata/artwork/lyrics and interoperability; no promised dates |
 
 Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before load; 10/12 before automation generation; 14 before 15; 3/17/18 before 19; 16/20/22 throughout; 12/13/14/15/20/22.6 before 23; 10/11/12/13/16/20/22.6 before 24, mandatory demand-only history lifetime 24.9 from the first metadata increment, and 23 interoperability gates before 24.7; explicit feature authorization required. Preserve all historical evidence and do not substitute historical local ACE pin for current hosted pin.
@@ -156,7 +156,7 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [ ] 10.7 Validate LM controls — [Architecture L481–L483](ARCHITECTURE.md#L481-L483)
   - [ ] 10.8 Validate duration, batch, seed and audio format — [Architecture L485–L487](ARCHITECTURE.md#L485-L487)
   - [ ] 10.9 Reconcile frontend and backend validation — [Architecture L489–L491](ARCHITECTURE.md#L489-L491)
-  - [ ] 10.10 Add presets/project templates after freeze — [Architecture L493–L495](ARCHITECTURE.md#L493-L495)
+  - [ ] 10.10 Add presets/project templates on the feature branch — [Architecture L493–L495](ARCHITECTURE.md#L493-L495)
 
 ### 11. Workspace, themes and localization (P1)
 
@@ -261,7 +261,7 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
 ### 19. Release integrity, signing and distribution (P0)
 
 - [ ] 19.0 Release integrity, signing and distribution — [Architecture L827–L831](ARCHITECTURE.md#L827-L831)
-  - [x] 19.1 Document unreleased version and gate — baseline: releases/release.json; AGENTS.md — [Architecture L833–L837](ARCHITECTURE.md#L833-L837)
+  - [x] 19.1 Record v0.1.0 release identity — docs/release-readiness.md — [Architecture L833–L837](ARCHITECTURE.md#L833-L837)
   - [ ] 19.2 Collect complete immutable candidate — [Architecture L839–L841](ARCHITECTURE.md#L839-L841)
   - [ ] 19.3 Verify independent signing — [Architecture L843–L845](ARCHITECTURE.md#L843-L845)
   - [ ] 19.4 Qualify platform signing and notarization — [Architecture L847–L849](ARCHITECTURE.md#L847-L849)
@@ -304,7 +304,7 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
   - [ ] 22.3 Reconcile open issue and ledger sources — [Architecture L967–L969](ARCHITECTURE.md#L967-L969)
   - [ ] 22.4 Separate historical and current evidence — [Architecture L971–L973](ARCHITECTURE.md#L971-L973)
   - [ ] 22.5 Maintain fixed validation output root — [Architecture L975–L977](ARCHITECTURE.md#L975-L977)
-  - [ ] 22.6 Enforce release feature freeze — [Architecture L979–L981](ARCHITECTURE.md#L979-L981)
+  - [ ] 22.6 Isolate release maintenance — [Architecture L979–L981](ARCHITECTURE.md#L979-L981)
   - [ ] 22.7 Maintain incremental commits and review — [Architecture L983–L985](ARCHITECTURE.md#L983-L985)
   - [ ] 22.8 End each development conversation with runtime priorities — [Architecture L987–L989](ARCHITECTURE.md#L987-L989)
 
@@ -338,3 +338,56 @@ Dependencies: 1/9 before new inference mechanisms; 2/4 before 5–7; 8 before lo
 GitHub returned zero open issues on 2026-12-13. Reconcile on each planning refresh; link new issue IDs to relevant leaves without renumbering. No issue mutation is implied.
 
 Record new results in docs/runtime-priorities.md (measurements and open work), docs/release-readiness.md (exact release gates) and the relevant brief. Keep validation output under gpu-validation, with per-run subdirectories. Only evidence changes status.
+
+- [ ] 25.0 Audio project and edit transactions — [Architecture L1075–L1079](ARCHITECTURE.md#L1075-L1079)
+  - [ ] 25.1 Repaint a chorus — [Architecture L1081–L1083](ARCHITECTURE.md#L1081-L1083)
+  - [ ] 25.2 Repaint an instrumental bridge — [Architecture L1085–L1087](ARCHITECTURE.md#L1085-L1087)
+  - [ ] 25.3 Preserve PCM — [Architecture L1089–L1091](ARCHITECTURE.md#L1089-L1091)
+  - [ ] 25.4 Reject bad alignment — [Architecture L1093–L1095](ARCHITECTURE.md#L1093-L1095)
+  - [ ] 25.5 Decode lossy input once — [Architecture L1097–L1099](ARCHITECTURE.md#L1097-L1099)
+  - [ ] 25.6 Recover transactions — [Architecture L1101–L1103](ARCHITECTURE.md#L1101-L1103)
+  - [ ] 25.7 Edit named sections — [Architecture L1105–L1107](ARCHITECTURE.md#L1105-L1107)
+  - [ ] 25.8 Mix real stems — [Architecture L1109–L1111](ARCHITECTURE.md#L1109-L1111)
+  - [ ] 25.9 Navigate the timeline — [Architecture L1113–L1115](ARCHITECTURE.md#L1113-L1115)
+
+- [ ] 26.0 Local model execution — [Architecture L1117–L1121](ARCHITECTURE.md#L1117-L1121)
+  - [ ] 26.1 ACE-Step 1.5 Turbo — [Architecture L1123–L1125](ARCHITECTURE.md#L1123-L1125)
+  - [ ] 26.2 ACE-Step 1.5 SFT — [Architecture L1127–L1129](ARCHITECTURE.md#L1127-L1129)
+  - [ ] 26.3 ACE-Step 1.5 Base — [Architecture L1131–L1133](ARCHITECTURE.md#L1131-L1133)
+  - [ ] 26.4 Demucs — [Architecture L1135–L1137](ARCHITECTURE.md#L1135-L1137)
+  - [ ] 26.5 Whisper large-v3-turbo — [Architecture L1139–L1141](ARCHITECTURE.md#L1139-L1141)
+  - [ ] 26.6 Qwen3-ASR 1.7B — [Architecture L1143–L1145](ARCHITECTURE.md#L1143-L1145)
+  - [ ] 26.7 DeepFilterNet — [Architecture L1147–L1149](ARCHITECTURE.md#L1147-L1149)
+  - [ ] 26.8 Stable Audio Open Small — [Architecture L1151–L1153](ARCHITECTURE.md#L1151-L1153)
+  - [ ] 26.9 Stable Audio Open 1.0 — [Architecture L1155–L1157](ARCHITECTURE.md#L1155-L1157)
+  - [ ] 26.10 Qwen3-TTS — [Architecture L1159–L1161](ARCHITECTURE.md#L1159-L1161)
+  - [ ] 26.11 VoxCPM2 — [Architecture L1163–L1165](ARCHITECTURE.md#L1163-L1165)
+  - [ ] 26.12 Azerbaijani Zenfira — [Architecture L1167–L1169](ARCHITECTURE.md#L1167-L1169)
+  - [ ] 26.13 RVC — [Architecture L1171–L1173](ARCHITECTURE.md#L1171-L1173)
+  - [ ] 26.14 Manage models and chained jobs — [Architecture L1175–L1177](ARCHITECTURE.md#L1175-L1177)
+
+- [ ] 27.0 Creative operations — [Architecture L1179–L1181](ARCHITECTURE.md#L1179-L1181)
+  - [ ] 27.1 Arrange around reference — [Architecture L1183–L1185](ARCHITECTURE.md#L1183-L1185)
+  - [ ] 27.2 Map humming to instrument — [Architecture L1187–L1189](ARCHITECTURE.md#L1187-L1189)
+  - [ ] 27.3 Add a layer — [Architecture L1191–L1193](ARCHITECTURE.md#L1191-L1193)
+  - [ ] 27.4 Extend a song — [Architecture L1195–L1197](ARCHITECTURE.md#L1195-L1197)
+  - [ ] 27.5 Change genre — [Architecture L1199–L1201](ARCHITECTURE.md#L1199-L1201)
+  - [ ] 27.6 Resing selected lines — [Architecture L1203–L1205](ARCHITECTURE.md#L1203-L1205)
+  - [ ] 27.7 Translate sung lyrics — [Architecture L1207–L1209](ARCHITECTURE.md#L1207-L1209)
+  - [ ] 27.8 Replace backing — [Architecture L1211–L1213](ARCHITECTURE.md#L1211-L1213)
+
+- [ ] 28.0 Maintenance and Linux delivery — [Architecture L1215–L1217](ARCHITECTURE.md#L1215-L1217)
+  - [ ] 28.1 Qt IFW Linux x86_64 — [Architecture L1219–L1221](ARCHITECTURE.md#L1219-L1221)
+  - [ ] 28.2 Portable tar.zst — [Architecture L1223–L1225](ARCHITECTURE.md#L1223-L1225)
+  - [ ] 28.3 Arch and CachyOS signed Pacman — [Architecture L1227–L1229](ARCHITECTURE.md#L1227-L1229)
+  - [ ] 28.4 AUR source — [Architecture L1231–L1233](ARCHITECTURE.md#L1231-L1233)
+  - [ ] 28.5 AUR binary — [Architecture L1235–L1237](ARCHITECTURE.md#L1235-L1237)
+  - [ ] 28.6 Debian and Ubuntu signed APT — [Architecture L1239–L1241](ARCHITECTURE.md#L1239-L1241)
+  - [ ] 28.7 Fedora signed RPM — [Architecture L1243–L1245](ARCHITECTURE.md#L1243-L1245)
+  - [ ] 28.8 COPR — [Architecture L1247–L1249](ARCHITECTURE.md#L1247-L1249)
+  - [ ] 28.9 AppImage FUSE and extraction — [Architecture L1251–L1253](ARCHITECTURE.md#L1251-L1253)
+  - [ ] 28.10 Flatpak portal runtime — [Architecture L1255–L1257](ARCHITECTURE.md#L1255-L1257)
+  - [ ] 28.11 Flathub review — [Architecture L1259–L1261](ARCHITECTURE.md#L1259-L1261)
+  - [ ] 28.12 Snap confined runtime — [Architecture L1263–L1265](ARCHITECTURE.md#L1263-L1265)
+  - [ ] 28.13 Index stable release — [Architecture L1267–L1269](ARCHITECTURE.md#L1267-L1269)
+  - [ ] 28.14 Qualify next patch — [Architecture L1271–L1273](ARCHITECTURE.md#L1271-L1273)

@@ -6,7 +6,7 @@
 
 Create music on your computer with a native Qt desktop, an audio library and a shared generation queue. Studio runs ACE-Step 1.5 in a separate local process. Once the runtime and models are installed, generation needs no cloud API.
 
-**v0.1.0 is in testing.** Check [release readiness](docs/release-readiness.md) before using a build. Public installers will appear under [Releases](https://github.com/YoungLionOrganization/Resonance-Studio/releases).
+[v0.1.0](https://github.com/YoungLionOrganization/Resonance-Studio/releases/tag/v0.1.0) is available for Linux x86-64, Windows x64 and Apple silicon. Read the [verification limits](docs/release-readiness.md) and [support matrix](docs/delivery.md) before installing.
 
 [Install Studio](docs/getting-started.md) · [Generate a track](docs/usage.md) · [Use the CLI and MCP](docs/local-api.md) · [Review licensing](docs/licensing.md)
 

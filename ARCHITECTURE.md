@@ -1,6 +1,6 @@
 # YoungLion Resonance Studio — Architecture and engineering requirements
 
-Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa182` (main, 2026-12-13). Development CI [#264](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49031753365) succeeded at this baseline; [Prepare Release Candidate #8](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808) failed at an older SHA. Neither certifies physical inference or public release. v0.1.0 remains unreleased and feature freeze remains active.
+Audit baseline: `71c5c2ed7e66c9652c5df3503b5eb391f0b103d858eeb8c994e393c61c4fa182` (main, 2026-12-13). Development CI [#264](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/49031753365) succeeded at this baseline; [Prepare Release Candidate #8](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/48788171808) failed at an older SHA. Neither certifies physical inference or public release. v0.1.0 is now public. See 19 and 25–28.
 
 ## Shared preamble
 
@@ -36,7 +36,7 @@ flowchart TD
 
 ### Delivery policy and evidence
 
-- P0 = safety, compatibility and exact v0.1.0 qualification. P1 = quality/efficiency, prioritize only gate-critical items during freeze. P2 = post-release design, no implementation without appropriate approval.
+- P0 covers data safety, compatibility and patch qualification. P1 covers feature work on the isolated editor branch. P2 experiments require separate evidence.
 - Order: 1–4 and 9 (contracts, admission and ownership), 5–8/10 (inference and model validation), 12/14/15/20 (shared queue and security), 16–19/3 (qualification and release), 11/13 (quality), 21 (future). 22 applies throughout.
 - Model choice, precision, seed, duration, CFG, layers and token count are not silently altered. Native codec and zero layer cache remain defaults until evidence and approval change them.
 - Historical local ACE `f36ff660abc7b03aba2d88524f42638e2826793b` and hosted public ACE v0.1.8 `dce621408bee8c31b4fcf4811682eb9359e1bc94` differ. The latter needs real inference qualification. ABI3 import compatibility is not upstream runtime compatibility.
@@ -146,7 +146,7 @@ Admission is a safety contract: live host available RAM, usable VRAM, actual mod
 
 ### 2.10 Consolidate legacy modes only after approval
 
-**Contract / acceptance:** Inventory six user modes and migrations, preserve explicit settings and fallback semantics; no forced UI/default change during feature freeze.
+**Contract / acceptance:** Inventory six user modes and migrations, preserve explicit settings and fallback semantics; no forced UI/default change on maintenance.
 
 ## 3.0 Managed installation and runtime setup
 
@@ -284,7 +284,7 @@ Preserve every decoder block and original dtype. Streaming is synchronous bounde
 
 ### 5.9 Evaluate async prefetch after profiling
 
-**Contract / acceptance:** Only if transfer bottleneck established; bound pinned host memory and in-flight groups, preserve ordering, error cleanup and parity. Post-freeze.
+**Contract / acceptance:** Only if transfer bottleneck established; bound pinned host memory and in-flight groups, preserve ordering, error cleanup and parity. Feature branch.
 
 ## 6.0 Language model and KV-cache architecture
 
@@ -490,7 +490,7 @@ Parameter keys, ranges and effective model defaults are language-neutral. Job sn
 
 **Contract / acceptance:** Use single documented contract and regression fixtures; resolve test-only Turkish errors without leaking translated wire keys.
 
-### 10.10 Add presets/project templates after freeze
+### 10.10 Add presets/project templates on the feature branch
 
 **Contract / acceptance:** Version and migrate user presets, preserve advanced controls and source paths, no automatic overwrite or invented defaults.
 
@@ -604,7 +604,7 @@ Library is local user data; Qt Multimedia handles playback independently from in
 
 ### 13.6 Improve waveform and editing later
 
-**Contract / acceptance:** Optional waveform, trim/markers and lightweight project arrangement only after freeze and profiling; no premature full DAW rewrite.
+**Contract / acceptance:** Optional waveform, trim/markers and lightweight project arrangement only on the feature branch and profiling; no premature full DAW rewrite.
 
 ### 13.7 Integrate YoungLion Music Player later
 
@@ -688,7 +688,7 @@ MCP is optional zero-dependency stdio JSON-RPC adapter to CLI, not an inference 
 
 ### 15.7 Consider subscriptions only after need
 
-**Contract / acceptance:** Bound event buffers, backpressure, per-client permissions and lifecycle; current polling remains valid, defer during feature freeze.
+**Contract / acceptance:** Bound event buffers, backpressure, per-client permissions and lifecycle; current polling remains valid, defer on maintenance.
 
 ## 16.0 Performance measurement and evidence ledger
 
@@ -768,11 +768,11 @@ Source floor Qt 6.4, installer floor Qt 6.7, C++23; Linux/Windows/macOS build qu
 
 ### 17.6 Evaluate AMD ROCm
 
-**Contract / acceptance:** Post-freeze explicit device support matrix, PyTorch compatibility, placement/precision/telemetry and parity; CUDA hooks must not accidentally run.
+**Contract / acceptance:** Feature branch explicit device support matrix, PyTorch compatibility, placement/precision/telemetry and parity; CUDA hooks must not accidentally run.
 
 ### 17.7 Evaluate Intel XPU and other accelerators
 
-**Contract / acceptance:** Post-freeze capability probe, device-specific execution/metrics and fallback policy; unsupported devices fail honestly.
+**Contract / acceptance:** Feature branch capability probe, device-specific execution/metrics and fallback policy; unsupported devices fail honestly.
 
 ### 17.8 Test host-probe portability
 
@@ -828,13 +828,13 @@ Development source and compiled installer payload are distinct. ABI3 compiles fi
 
 **Priority:** P0. **Ownership / inspection:** releases/release.json; releases/assets.json; releases/release.py; .github/workflows/release.yml; .github/workflows/publish.yml; .github/workflows/update-repository.yml; .github/workflows/package-index.yml; docs/distribution.md; docs/release-readiness.md.
 
-v0.1.0 is unreleased, feature freeze active. No tag, GitHub Release, public package or production feed until exact candidate qualification and explicit maintainer authorization.
+v0.1.0 is public. Protect existing releases and evaluate each maintenance patch independently.
 
-### 19.1 Document unreleased version and gate
+### 19.1 Record release identity and gate
 
-**Contract / acceptance:** releases/release.json declares 0.1.0 and empty publishers; AGENTS.md requires explicit authorization.
+**Contract / acceptance:** Match tag, public stable release, approved publisher and signed bytes. Verify the distribution index separately.
 
-**Baseline evidence only:** releases/release.json; AGENTS.md. No fresh execution is asserted.
+**Evidence:** See docs/release-readiness.md for v0.1.0 and open platform checks.
 
 ### 19.2 Collect complete immutable candidate
 
@@ -914,7 +914,7 @@ Local-first and ad-free. Trust boundaries include downloaded checkpoints/source,
 
 **Priority:** P2. **Ownership / inspection:** README.md; docs/architecture.md; docs/runtime-priorities.md; docs/release-readiness.md.
 
-Feature freeze and v0.1.0 qualification precede new features. Future designs are proposals, not approved commitments; independent local studio is primary.
+Evaluate new adapters on the feature branch. Preserve independent local operation.
 
 ### 21.1 Define v0.1.x stability backlog
 
@@ -976,9 +976,9 @@ Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English 
 
 **Contract / acceptance:** Use gpu-validation with unique child run directories; keep local reports out of source, preserve previous evidence and update ledger when verified.
 
-### 22.6 Enforce release feature freeze
+### 22.6 Isolate release maintenance
 
-**Contract / acceptance:** Focus P0 qualification and scoped regressions; defer speculative P1/P2 work unless needed for gate; no new release authority.
+**Contract / acceptance:** Check for editor dependencies in the maintenance build and stable feed writes from feature jobs. Reject both.
 
 ### 22.7 Maintain incremental commits and review
 
@@ -990,7 +990,7 @@ Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English 
 
 ## 23.0 YoungLion Local Link Studio publisher
 
-**Priority:** P2 (planned post-freeze integration; security/data-integrity is P0 before any future listener). **Ownership / inspection:** src/audio_library.cpp; src/audio_library.h; src/workspace_library.cpp; src/generation_controller.cpp; src/local_session.h (isolation checks only); docs/architecture.md; docs/local-api.md; native CMake and tests. New peer transport paths are proposed.
+**Priority:** P2 (planned feature branch integration; security/data-integrity is P0 before any future listener). **Ownership / inspection:** src/audio_library.cpp; src/audio_library.h; src/workspace_library.cpp; src/generation_controller.cpp; src/local_session.h (isolation checks only); docs/architecture.md; docs/local-api.md; native CMake and tests. New peer transport paths are proposed.
 
 **Owner request (2026-12-15) — planned, not implemented.** Support user-authorized LAN publishing of completed music and durable collection updates to compatible YoungLion Music Players without account or Internet. The interoperable protocol and receiving behavior are owned by [Music Player architecture 23](https://github.com/YoungLionOrganization/Music-Player/blob/main/ARCHITECTURE.md#230-younglion-local-link-discovery-sharing-and-sync); keep shared fixtures in agreement. Prerequisites: 12 (durable job state), 13 (audio export/identity), 14/15/20 (existing same-user automation and security, not exposed to LAN), 16/17 (resource/portability) and 22.6 (feature freeze). Sequence: 23.1–23.4 scope/identity/events/trust; 23.5–23.6 publishing and authorized transfers; 23.7 UI; 23.8 joint validation. No release/version, feature-freeze override or inference change is implied.
 
@@ -1028,7 +1028,7 @@ Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English 
 
 ## 24.0 Published track metadata and lyrics
 
-**Priority:** P2 (planned post-freeze feature; privacy, file integrity and backward compatibility P0 before any future delivery). **Ownership / inspection:** src/audio_library.h; src/audio_library.cpp; src/workspace_library.cpp; src/generation_controller.h; src/audio_player.cpp; existing project/history schema and resources/translation catalogs; docs/architecture.md; native tests. New published projection/editor/sidecar paths are proposals.
+**Priority:** P2 (planned feature branch feature; privacy, file integrity and backward compatibility P0 before any future delivery). **Ownership / inspection:** src/audio_library.h; src/audio_library.cpp; src/workspace_library.cpp; src/generation_controller.h; src/audio_player.cpp; existing project/history schema and resources/translation catalogs; docs/architecture.md; native tests. New published projection/editor/sidecar paths are proposals.
 
 **Owner request (2026-12-15) — planned, not implemented.** Keep the existing private project and inference result metadata, but provide clean optional song details, artwork and lyrics for completed output in Studio and a portable published projection for Music Player. [Music Player architecture 24](https://github.com/YoungLionOrganization/Music-Player/blob/main/ARCHITECTURE.md#240-rich-track-metadata-artwork-and-lyrics) owns shared format/fixtures. Prerequisites: 10/12/13 (request snapshots, history, export), 11 (native UX), 16/20 (performance/privacy), 22.6 (feature freeze); local projection and UI/export 24.1–24.6 after explicit approved feature work with mandatory demand-only record lifetime 24.9 from the first increment, Local Link metadata 24.7 after corresponding 23.x gates and Music Player 24.10, joint evidence 24.8/24.9. No required model loads, cloud account, API server or release/version authorization.
 
@@ -1071,3 +1071,203 @@ Permanent IDs and precise ranges, narrow evidence, Atomic & Incremental English 
 **Lifetime/state contract:** Demand-load only current playback display subset and explicitly opened selected Track details/Lyrics/artwork/Restore Project or publication/export operation, not all history records. Each operation has a short-lived record ID/revision/generation/consumer lease; close panel, switch selected/playing track, cancel export, stop, suspend or leave screen releases that consumer, clears full record/lyrics/timing/art/decode buffers/table roles and cancels late work; default now-playing panel follows new track, old data releases on final consumer, explicit still-open separate detail view may hold only one required record. Reopen loads persisted data on demand; no previous-track rich-cache or hidden retained full QJsonObject/QVariantMap rows, do not carry private generation snapshot in public projection/model. Bound visible thumbnails/summary pages separately; explicit Restore Project may load one immutable snapshot and transfer ownership to current editable draft, then release transient record; preserve draft and active job ownership. Offload reads/parse/image work and publish/send via bounded record/chunk processing, release after durable commit or transmission; no forced model load or extra competing GUI/CPU/RAM/VRAM reservation. Disk records, original audio and approved persistent assets are retained; do not confuse app memory release with OS allocator/page-cache RSS or deletion of history/files.
 
 **Acceptance / instrumentation:** Launch/reopen large history with no full-rich eager parse/materialization and bounded summary rows, private fields not present in UI table/published projection. Open and close track details/lyrics, switch A→B, rapidly reselect with delayed A result, multiple explicit consumers and last lease, restore selected project (draft survives), edit/publish metadata with no full library materialization, authorized Local Link export/transfer/cancel, actual playback while generation active. Test zero retired-record app-owned rich payload after final lease and bounded jobs/counters, repeat 100+ switches and measure host memory plateau, GUI timings, retained draft/queue and unchanged audio/inference resource admission; old history import/export, restart, corrupt record and missing asset remain functional. Source tests and actual desktop/inference qualification separated. No automatic widening of current v0.1.0 feature freeze, no publication or inference behavior change from documentation.
+
+## 25.0 Audio project and edit transactions
+
+Target design. Keep manual markers independent of inference. An immutable decoded PCM source belongs to a project with a digest, rate and channel order. Convert decimal seconds once by rounding half up to integer frames. Each [a,b) covers all channels. A child revision points to its parent and a content-addressed replacement plus stem, source hash, recipe, checkpoint revision, seed and variant. Read context without write authority. Compensate documented latency and padding, convert only generated material, reject ambiguous alignment and short results. Preserve N, layout and format. Crossfade inside the selection. Require explicit modes for duration or global changes. Never normalize the full mix.
+
+Snapshot the accepted revision at enqueue. Only an explicit acceptance can move the head after a revision check. Stage chunks before atomic metadata replacement. Keep a recovery journal. Undo moves a pointer. Relink by hash and migrate copies before retiring old schemas. Collect unreachable chunks only after checking all retained branches. Export completed masters atomically to the library. Keep previews, rejected variants and transient stems private. Preserve player discovery and the content-only boundary in 23.
+
+### 25.1 Repaint a chorus
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver repaint a chorus. Select 42–58 s, edit two lines of chorus two and loop A/B at matched position. Accept, undo, redo, reopen and export WAV. Verify lyrics and beat on licensed audio. Evidence pending in docs/delivery.md under 25.1. ACE weights and listening.
+
+### 25.2 Repaint an instrumental bridge
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver repaint an instrumental bridge. Repeat 25.1 without vocals and listen for boundary clicks. Evidence pending in docs/delivery.md under 25.2. ACE weights and listening.
+
+### 25.3 Preserve PCM
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver preserve pcm. Compare each channel outside against the previous revision at 44100/48000 Hz mono/stereo. Require nonzero changed interior, edge and overlapping edits. Evidence pending in docs/delivery.md under 25.3.
+
+### 25.4 Reject bad alignment
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver reject bad alignment. Test negative, reversed, overflowing, one-frame, model minimum, delay and short output with no mutation. Evidence pending in docs/delivery.md under 25.4.
+
+### 25.5 Decode lossy input once
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver decode lossy input once. Reopen MP3/AAC projects and compare lossless export to decoded PCM. Evidence pending in docs/delivery.md under 25.5.
+
+### 25.6 Recover transactions
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver recover transactions. Kill worker, cancel, exhaust disk, deliver stale results, migrate old format, relink and prune without losing accepted edits. Evidence pending in docs/delivery.md under 25.6.
+
+### 25.7 Edit named sections
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver edit named sections. Repeat verse and chorus IDs, adjust timing, lyric lines, tempo, meter, key, instruments, style and locks. Preview ambiguous commands. Evidence pending in docs/delivery.md under 25.7.
+
+### 25.8 Mix real stems
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver mix real stems. Import aligned stems, solo/mute/gain, renew only drums, null-test locked vocals and export aligned WAVs. Check phase, clipping and leakage for mix + new − old. Evidence pending in docs/delivery.md under 25.8.
+
+### 25.9 Navigate the timeline
+
+P0 · feature · Requires 1, 9, 10.3–10.5, 10.9, 11, 12, 23. Deliver navigate the timeline. Test waveform pyramid, zoom, time entry, beat snap, keyboard, A/B, selection retention, locales, DPI and narrow themes. Evidence pending in docs/delivery.md under 25.9.
+
+## 26.0 Local model execution
+
+Extend the shared immutable queue and local session validation across GUI, CLI, headless and MCP. Dispatch typed capabilities via private QProcess JSON Lines. One manager serializes incompatible environments and releases unneeded resources between stages. No arbitrary commands or network listener. Bind intermediate outputs to revision and input digests. Retry only failed nodes, cascade cancellation and invalidate descendants on changes. Show missing, incompatible, license pending, untested, ready and error separately. Probe only user-selected roots, validate pinned provenance, language, license, size and free space before approved resumable staging. Repair and remove only owned files. Keep private content out of logs.
+
+Separate resident/staged/stream/hybrid/sequential/cpu from offloading/unloading/lazy/unloading_lazy. Explain automatic placement with measured reserves. Keep native codec and zero layer cache. Never alter musical settings. Use distinct gpu-validation subdirectories for cold/warm/repeat measurements on 14 GiB CachyOS KDE Wayland and separate platform runs. Record wall, CPU, RAM, swap, VRAM, disk and both transfer directions. Unknown stays unknown.
+
+### 26.1 ACE-Step 1.5 Turbo
+
+P0 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver ace-step 1.5 turbo. Generate and repaint with exact checkpoint, verify 25.1–2. Evidence pending in docs/delivery.md under 26.1. Local checkpoint, rights and device evidence pending.
+
+### 26.2 ACE-Step 1.5 SFT
+
+P0 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver ace-step 1.5 sft. Compare real generation and interval support, check 260 s + 1.7B fallback. Evidence pending in docs/delivery.md under 26.2. Local checkpoint, rights and device evidence pending.
+
+### 26.3 ACE-Step 1.5 Base
+
+P0 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver ace-step 1.5 base. Test cover, lego, extract and complete independently with instrument instruction. Evidence pending in docs/delivery.md under 26.3. Local checkpoint, rights and device evidence pending.
+
+### 26.4 Demucs
+
+P0 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver demucs. Separate a real mix, listen and export aligned stems through 25.8. Evidence pending in docs/delivery.md under 26.4. Local checkpoint, rights and device evidence pending.
+
+### 26.5 Whisper large-v3-turbo
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver whisper large-v3-turbo. Edit AZ/TR/EN speech and song transcripts, export TXT and timed SRT/VTT. Evidence pending in docs/delivery.md under 26.5. Local checkpoint, rights and device evidence pending.
+
+### 26.6 Qwen3-ASR 1.7B
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver qwen3-asr 1.7b. Repeat 26.5 with supported timestamps or explicit plain text. Evidence pending in docs/delivery.md under 26.6. Local checkpoint, rights and device evidence pending.
+
+### 26.7 DeepFilterNet
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver deepfilternet. Measure delay and A/B speech cleanup before transcription and subtitles. Evidence pending in docs/delivery.md under 26.7. Local checkpoint, rights and device evidence pending.
+
+### 26.8 Stable Audio Open Small
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver stable audio open small. Render a short licensed effect and place at cursor. Evidence pending in docs/delivery.md under 26.8. Local checkpoint, rights and device evidence pending.
+
+### 26.9 Stable Audio Open 1.0
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver stable audio open 1.0. Test duration limits and preview loop on a new layer. Evidence pending in docs/delivery.md under 26.9. Local checkpoint, rights and device evidence pending.
+
+### 26.10 Qwen3-TTS
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver qwen3-tts. Regenerate a line and place speech on timeline. Evidence pending in docs/delivery.md under 26.10. Local checkpoint, rights and device evidence pending.
+
+### 26.11 VoxCPM2
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver voxcpm2. Test line replacement and language limits separately. Evidence pending in docs/delivery.md under 26.11. Local checkpoint, rights and device evidence pending.
+
+### 26.12 Azerbaijani Zenfira
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver azerbaijani zenfira. Identify local checkpoint and rights before AZ speech test. Evidence pending in docs/delivery.md under 26.12. Local checkpoint, rights and device evidence pending.
+
+### 26.13 RVC
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver rvc. Separate, convert authorized vocal with pitch/index settings and remix as a new layer. Evidence pending in docs/delivery.md under 26.13. Local checkpoint, rights and device evidence pending.
+
+### 26.14 Manage models and chained jobs
+
+P1 · feature · Requires 1, 3, 9, 21.4, 25.3. Deliver manage models and chained jobs. Test missing model, environment switching, retry, cancellation, verified resume, update, repair and safe removal across task layouts. Evidence pending in docs/delivery.md under 26.14.
+
+## 27.0 Creative operations
+
+Use local processing only. Compare the requested change, boundaries, timing, melody, timbre and language with a licensed reference. Speech and transcription do not prove singing or translation.
+
+### 27.1 Arrange around reference
+
+P1 · feature · Requires 25, 26. Deliver arrange around reference. Render a separate revision and listen for rhythm and guitar alignment. Evidence pending in docs/delivery.md under 27.1. Model and listener evidence pending.
+
+### 27.2 Map humming to instrument
+
+P1 · feature · Requires 25, 26. Deliver map humming to instrument. Render a separate revision and listen for pitch and phrasing. Evidence pending in docs/delivery.md under 27.2. Model and listener evidence pending.
+
+### 27.3 Add a layer
+
+P1 · feature · Requires 25, 26. Deliver add a layer. Render a separate revision and listen for sync and leakage. Evidence pending in docs/delivery.md under 27.3. Model and listener evidence pending.
+
+### 27.4 Extend a song
+
+P1 · feature · Requires 25, 26. Deliver extend a song. Render a separate revision and listen for continuity across the explicit duration change. Evidence pending in docs/delivery.md under 27.4. Model and listener evidence pending.
+
+### 27.5 Change genre
+
+P1 · feature · Requires 25, 26. Deliver change genre. Render a separate revision and listen for arrangement and identity. Evidence pending in docs/delivery.md under 27.5. Model and listener evidence pending.
+
+### 27.6 Resing selected lines
+
+P1 · feature · Requires 25, 26. Deliver resing selected lines. Render a separate revision and listen for intelligibility, syllables and rhythm. Evidence pending in docs/delivery.md under 27.6. Model and listener evidence pending.
+
+### 27.7 Translate sung lyrics
+
+P1 · feature · Requires 25, 26. Deliver translate sung lyrics. Render a separate revision and listen for meaning, melody and vocal identity. Evidence pending in docs/delivery.md under 27.7. Model and listener evidence pending.
+
+### 27.8 Replace backing
+
+P1 · feature · Requires 25, 26. Deliver replace backing. Render a separate revision and listen for unchanged locked vocal. Evidence pending in docs/delivery.md under 27.8. Model and listener evidence pending.
+
+## 28.0 Maintenance and Linux delivery
+
+Promote only signed, hash-matched immutable assets after protected review. Keep large bytes on GitHub and use the pinned index with stable semver checks. Never overwrite a newer latest. Record submission, store review, HTTPS resolution and installation separately. Never let the updater mutate package-owned files. On failure preserve user state and the last trusted version. Roll back via a verified earlier package or issue a new patch.
+
+### 28.1 Qt IFW Linux x86_64
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver qt ifw linux x86_64. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.1. Clean client and publication proof pending.
+
+### 28.2 Portable tar.zst
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver portable tar.zst. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.2. Clean client and publication proof pending.
+
+### 28.3 Arch and CachyOS signed Pacman
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver arch and cachyos signed pacman. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.3. Clean client and publication proof pending.
+
+### 28.4 AUR source
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver aur source. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.4. Clean client and publication proof pending.
+
+### 28.5 AUR binary
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver aur binary. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.5. Clean client and publication proof pending.
+
+### 28.6 Debian and Ubuntu signed APT
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver debian and ubuntu signed apt. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.6. Clean client and publication proof pending.
+
+### 28.7 Fedora signed RPM
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver fedora signed rpm. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.7. Clean client and publication proof pending.
+
+### 28.8 COPR
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver copr. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.8. Clean client and publication proof pending.
+
+### 28.9 AppImage FUSE and extraction
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver appimage fuse and extraction. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.9. Clean client and publication proof pending.
+
+### 28.10 Flatpak portal runtime
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver flatpak portal runtime. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.10. Clean client and publication proof pending.
+
+### 28.11 Flathub review
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver flathub review. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.11. Clean client and publication proof pending.
+
+### 28.12 Snap confined runtime
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver snap confined runtime. Build recipe in clean CI, resolve signed metadata, install, launch, locate worker, upgrade, uninstall, verify user data, roll back and verify public download. Evidence pending in docs/delivery.md under 28.12. Clean client and publication proof pending.
+
+### 28.13 Index stable release
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver index stable release. Inspect dry run, compare hashes, check immutable and latest HTTPS metadata and cache headers. Evidence pending in docs/delivery.md under 28.13.
+
+### 28.14 Qualify next patch
+
+P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver qualify next patch. Reproduce a real regression, add test, forward-port, check unused semver and exact candidate before release. Evidence pending in docs/delivery.md under 28.14.

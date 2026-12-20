@@ -1,7 +1,7 @@
 # v0.1.0 release readiness
 
-**Verdict: NOT_READY_RELEASE_BLOCKERS_REMAIN.** Feature freeze remains active.
-The maintainer placed v0.1.0 on hold until the outstanding release conditions are met.
+**Published** on 2026-12-20. [v0.1.0](https://github.com/YoungLionOrganization/Resonance-Studio/releases/tag/v0.1.0) is public, stable and points to `b9ad9c13a2dea5af7a1545479df42bf3a05e8317635a7b05c2ed81ac9c69b9b3`. [Protected publication](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/50506013874) followed inspection of an empty draft after run 50375096966 failed. All eight asset hashes match the candidate. The signed manifest SHA-256 is `9f5e539f5939608e5b1cea43faf1756fa2a9543b611988ad820fa4fd8ae6abc0`. See [channel status](delivery.md).
+The previous hold is historical. Keep platform trust, license review and physical inference open independently.
 
 ## v0.1.0 qualification changes on 2026-12-14
 

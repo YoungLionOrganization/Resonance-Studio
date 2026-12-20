@@ -128,3 +128,5 @@ open work and release blockers.
 Cold diagnosis and execution use the same candidate selection function and
 resource snapshot; execution retains compatible warm caches when admission
 allows. A diagnostic plan is not a reservation or guarantee of later fit.
+
+The [editing contracts](../ARCHITECTURE.md#250-audio-project-and-edit-transactions) describe feature work. The [support matrix](delivery.md) separates released behavior from proposed capabilities.

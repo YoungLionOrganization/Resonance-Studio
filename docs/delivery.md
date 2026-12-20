@@ -1,0 +1,27 @@
+# Delivery and support matrix
+
+## Baseline on 2026-12-20
+
+YoungLionOrganization/Resonance-Studio main at `338ab1f2bb9d7c1246ee7bdbd0bb3d4d0d3b64291385a5f7dc0f9b551a7accbb` was clean. No open issues or PRs returned. CI 50639093447 was queued. Its application tree matches [the signed candidate](release-readiness.md). Later commits changed release controls, tests and documentation. Use this policy baseline for maintenance/0.1 and feature/audio-editing with separate builds. No 0.1.1 tag or release found. Reserve no number until a compatible fix passes.
+
+## Released paths and proposed edits
+
+Reviewed [DeepMind](https://blog.google/innovation-and-ai/models-and-research/google-deepmind/lyria-4/), [prompt guide](https://deepmind.google/models/lyria/prompt-guide/) and [Flow Music](https://blog.google/innovation-and-ai/models-and-research/google-labs/introducing-lyria-4/) on 2026-12-20. These are interaction references. Local work requires no Google account or upload. No quality equivalence is claimed.
+
+| Operation | v0.1.0 local path | Evidence gap |
+| --- | --- | --- |
+| Timestamped plan | Lyrics and manual parameters only | No structured repeated sections |
+| Selected region | Experimental ACE repaint with start/end seconds | No frame-safe merge or A/B history |
+| Swap a stem | Experimental Base extract + lego/complete | No validated separation or aligned remix |
+| Reference audio | Direct source/reference request and cover | Checkpoint and hardware test pending |
+| Humming to instrument | Unsupported | No pitch or melody transfer evidence |
+| Genre transfer | Experimental cover + prompt | No identity or timing guarantee |
+| Translate sung lyrics | Unsupported | Manual lyrics are not translation |
+
+Trace at baseline: resources/parameters.json populates Workspace controls. src/generation_request.cpp validates source existence and interval order, then GenerationController queues a snapshot. backends/ace_step/config.py handles defaults. local_worker.py forwards src_audio and parameters, disables thinking on cover/repaint/extract, checks Base and instruction for lego/extract/complete, invokes generate_music and accepts nonempty result.audios files. Those checks do not establish decoded duration or audible changes. No installed ACE or user checkpoints identified in this workspace. Hosted v0.1.8 dce621408 differs from historical f36ff660. No physical run or listening result recorded here.
+
+## 28 · Distribution
+
+Linux x86_64 Qt IFW setup is 91,851,140 bytes (87.60 MiB), below 200 MiB. Windows x64 and macOS arm64 setup are also public. Native installer CI is documented in release readiness. Clean upgrade across releases remains open. Portable, Arch/CachyOS, AUR, Debian/Ubuntu, RPM, COPR, AppImage, Flatpak, Flathub and Snap have no verified publication here. Require separate rows of evidence for each ID in 28 before advertising support.
+
+28.13 · Initial HTTPS checks returned 404 for packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/{releases/v0.1.0,latest}.json. Shared workflow e5b432a7 uses generator 3af5dba8. Dry run 50639463103 returned eight GitHub URLs, sizes, digests and the correct source SHA. Archive SHA-256 8dd45abc9e6fd017b798c3364e60b4b337ea6a055c6c039356a2404d353329eb. Repository variable and secret listing returned 403. Manual promotion 50639730143 is independent of automatic indexing. Check external resolution after completion.

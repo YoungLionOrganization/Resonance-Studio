@@ -1,8 +1,8 @@
 # Release notes
 
-## Unreleased — toward v0.1.0
+## v0.1.0 · 2026-12-20
 
-**No release tag, GitHub Release, or published package has been created.** Track [candidate checks and release blockers](docs/release-readiness.md).
+Download [v0.1.0](https://github.com/YoungLionOrganization/Resonance-Studio/releases/tag/v0.1.0). Check [asset verification](docs/release-readiness.md) and [channel status](docs/delivery.md). The notes below include earlier development measurements. The public Linux installer is 91,851,140 bytes.
 
 ### Verified in development
 
@@ -13,8 +13,8 @@
 - **Release & distribution workflows:** added `releases/` validator/collector (`manifest.json`, `SHA256SUMS.txt`, CycloneDX `sbom.json`), dry-run modular `.github/workflows/{installer,release,publish,update-repository}.yml` supporting SHA-1/SHA-256 repos, and package channel matrix in [distribution docs](docs/distribution.md).
 - **Model Manager & official downloader:** byte-progress reporting without double-counting `.incomplete` blobs, non-retry of permanent IO/permission errors, LFS SHA-256 + atomic staging, checkpoint-stationary journaled ACE updates, and EN/TR/AZ Model Manager + Runtime Setup dialogs.
 
-### Remaining before public release
+### Open qualification work
 
-- Protected signing, publisher configuration and final artifact validation.
+- Platform signing, notarization and third-party inventory review.
 - Clean-machine and real-inference qualification on Windows, macOS and non-NVIDIA accelerators.
 - Live Hugging Face checkpoint download/resume qualification, signed IFW update repository verification, and controlled multi-run quality/benchmark matrix.

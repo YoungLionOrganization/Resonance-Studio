@@ -30,3 +30,5 @@ resonance-cli queue list
 ```
 
 Closing Studio ends the session. See the [local API guide](local-api.md) before granting generation, control or result access to another application.
+
+In v0.1.0, keep a copy of the source. Choose a source file for repaint, specify start and end in seconds and inspect the entire output before using it. This version does not enforce exact preservation outside the interval. See [operation status](delivery.md).

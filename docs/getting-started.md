@@ -1,6 +1,6 @@
 # Install YoungLion Resonance Studio
 
-v0.1.0 is under qualification. For a public build, use the [official Releases page](https://github.com/YoungLionOrganization/Resonance-Studio/releases). If the version is absent, there is no public installer for it. Developers can [build from source](../README.md#build-and-test). An Actions artifact is an unsigned test build.
+Download [v0.1.0](https://github.com/YoungLionOrganization/Resonance-Studio/releases/tag/v0.1.0) and verify its signed manifest. Developers can [build from source](../README.md#build-and-test). Keep projects, audio and external model environments backed up separately.
 
 ## Choose the installer
 

@@ -834,3 +834,5 @@ this revision. The follow-up `7d272ea89332f7c221bd72550905a0f7c843302368e57cc410
 uses QFileInfo for native file identity. See the subsequent CI run for
 platform results. The fixture writes silence without PyTorch or ACE
 weights. Real ACE/checkpoint comparison remains open under 1.1.2.
+
+2026-12-20 · [v0.1.0 publication evidence](release-readiness.md) supersedes the candidate status. Physical qualification remains open. Next measure a licensed 42–58 s repaint with hosted ACE, including frame alignment, memory and listening evidence under 25.1.
