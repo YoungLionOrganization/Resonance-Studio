@@ -313,5 +313,11 @@
   "Replace stem": "Qatı dəyiş",
   "Current aligned stem": "Miksdəki cari sinxron qat",
   "Replacement aligned stem": "Yeni sinxron qat",
-  "Stem mix rejected": "Qatlar əlavə edilmədi. Sinxronluğu, seçimin müddətini və kəsilmə riskini yoxla."
+  "Stem mix rejected": "Qatlar əlavə edilmədi. Sinxronluğu, seçimin müddətini və kəsilmə riskini yoxla.",
+  "Save section": "Bölməni yadda saxla",
+  "New section": "Yeni bölmə",
+  "Locked": "Kilidli",
+  "Section name": "Bölmə adı",
+  "Lyrics and music notes": "Mahnı sözləri və musiqi qeydləri",
+  "Check range and section locks": "Aralığı və bölmə kilidlərini yoxlayın"
 }

@@ -91,6 +91,13 @@ void Workspace::editSelection() {
     };
     auto *start=timeInput(duration>=58000?42000:0);
     auto *end=timeInput(qMin(duration,58000));
+    auto *markers=new QComboBox;
+    markers->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    markers->setMinimumContentsLength(12);
+    range->addWidget(markers,1);
+    auto *saveMarker=new QPushButton(trKey("Save section"));
+    saveMarker->setAutoDefault(false);
+    range->addWidget(saveMarker);
     auto *prompt=new QPlainTextEdit(caption->toPlainText());
     auto *words=new QPlainTextEdit(lyrics->toPlainText());
     auto *inst=new QCheckBox(trKey("Instrumental"));
@@ -157,6 +164,53 @@ void Workspace::editSelection() {
         end->setTime(QTime(0,0).addMSecs(right));
     };
     updateRange();
+    auto populate=[&] {
+        QSignalBlocker block(markers);
+        markers->clear();
+        markers->addItem(trKey("New section"));
+        for (const auto &value : edit.sections()) {
+            const auto item=value.toObject();
+            markers->addItem(QString("%1. %2 %3").arg(markers->count()).arg(item["name"].toString(),
+                item["locked"].toBool()?trKey("Locked"):QString()),item["id"].toString());
+        }
+    };
+    populate();
+    connect(markers,&QComboBox::activated,&dialog,[&](int row) {
+        if (!row) return;
+        const auto item=edit.sections().at(row-1).toObject();
+        auto ms=[&](qint64 frame) {
+            return frame==edit.frames()?duration:int((frame*1000+edit.rate()/2)/edit.rate());
+        };
+        wave->select(ms(item["a"].toInteger()),ms(item["b"].toInteger()));
+    });
+    connect(saveMarker,&QPushButton::clicked,&dialog,[&] {
+        const int row=markers->currentIndex();
+        const auto item=row?edit.sections().at(row-1).toObject():QJsonObject{};
+        QDialog form(&dialog);
+        form.setWindowTitle(trKey("Save section"));
+        QFormLayout fields(&form);
+        QLineEdit name(item["name"].toString());
+        QPlainTextEdit notes(item["notes"].toString());
+        QCheckBox lock(trKey("Locked"));
+        lock.setChecked(item["locked"].toBool());
+        fields.addRow(trKey("Section name"),&name);
+        fields.addRow(trKey("Lyrics and music notes"),&notes);
+        fields.addRow(&lock);
+        QDialogButtonBox buttons(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
+        fields.addRow(&buttons);
+        connect(&buttons,&QDialogButtonBox::accepted,&form,&QDialog::accept);
+        connect(&buttons,&QDialogButtonBox::rejected,&form,&QDialog::reject);
+        if (form.exec()!=QDialog::Accepted) return;
+        if (!edit.setSection(markers->currentData().toString(),name.text(),edit.frame(wave->start),
+                wave->end==duration?edit.frames():edit.frame(wave->end),lock.isChecked(),notes.toPlainText())) {
+            status->setText(trKey("Edit unavailable"));
+            return;
+        }
+        reset();
+        populate();
+        markers->setCurrentIndex(row?row:markers->count()-1);
+        status->setText(trKey("Edit saved"));
+    });
     auto play=[&](const QString &file) {
         if (wave->end<=wave->start) return;
         const auto pos=player.position();
@@ -184,7 +238,7 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{start,end,wave,run,undo,redo,prompt,words,inst,stem})
+        for (QWidget *widget : QList<QWidget*>{markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
@@ -192,6 +246,10 @@ void Workspace::editSelection() {
     busy(false);
     connect(cancel,&QPushButton::clicked,&dialog,[&]{ controller.cancelById(job); });
     connect(run,&QPushButton::clicked,&dialog,[&] {
+        if (!edit.writable(edit.frame(wave->start),wave->end==duration?edit.frames():edit.frame(wave->end))) {
+            status->setText(trKey("Check range and section locks"));
+            return;
+        }
         if (!job.isEmpty() || controller.isPaused() || wave->end<=wave->start ||
             wave->end-wave->start<10 || duration>3600000) {
             status->setText(trKey("Check selection and queue"));

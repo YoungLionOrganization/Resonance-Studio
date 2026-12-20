@@ -313,5 +313,11 @@
   "Replace stem": "Replace stem",
   "Current aligned stem": "Current aligned stem",
   "Replacement aligned stem": "Replacement aligned stem",
-  "Stem mix rejected": "Check stem alignment, selection length and available headroom. Clipping is rejected."
+  "Stem mix rejected": "Check stem alignment, selection length and available headroom. Clipping is rejected.",
+  "Save section": "Save section",
+  "New section": "New section",
+  "Locked": "Locked",
+  "Section name": "Section name",
+  "Lyrics and music notes": "Lyrics and music notes",
+  "Check range and section locks": "Check range and section locks"
 }

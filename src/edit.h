@@ -9,6 +9,9 @@ public:
     QList<int> peaks(const QString &path) const;
     bool create(const QString &file, const QString &source);
     bool open(const QString &file);
+    QJsonArray sections() const { return doc["sections"].toArray(); }
+    bool setSection(QString id, QString name, qint64 a, qint64 b, bool locked, QString notes);
+    bool writable(qint64 a, qint64 b) const;
     bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked);
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
     bool accept();

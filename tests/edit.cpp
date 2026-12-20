@@ -88,6 +88,17 @@ int main() {
         CHECK(read(dest)==second && read(src)==original);
         CHECK(reopened.move(-1) && reopened.move(-1));
         CHECK(reopened.render(dest) && read(dest)==original);
+        CHECK(reopened.setSection({},"Chorus",0,rate/2,true,"first"));
+        CHECK(reopened.setSection({},"Chorus",rate/2,rate,false,"second"));
+        const auto firstSection=reopened.sections().first();
+        auto id=reopened.sections().last().toObject()["id"].toString();
+        CHECK(reopened.setSection(id,"Chorus",rate/2,rate,false,"revised"));
+        CHECK(reopened.open(db) && reopened.sections().size()==2);
+        CHECK(reopened.sections().first()==firstSection && !reopened.move(1));
+        CHECK(!reopened.propose(gen,rate/2-1,rate,reopened.revision(),{}));
+        CHECK(reopened.propose(gen,rate/2,rate,reopened.revision(),{}));
+        CHECK(reopened.accept() && reopened.render(dest));
+        CHECK(read(dest).left(44+rate*channels)==original.left(44+rate*channels));
         fixture(src,rate,channels,rate,10);
         CHECK(!reopened.render(dest) && !p.open(db));
     }

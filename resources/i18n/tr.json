@@ -313,5 +313,11 @@
   "Replace stem": "Katmanı değiştir",
   "Current aligned stem": "Miksteki mevcut hizalı katman",
   "Replacement aligned stem": "Yeni hizalı katman",
-  "Stem mix rejected": "Katmanlar eklenemedi. Hizalamayı, seçim süresini ve kırpılma riskini kontrol et."
+  "Stem mix rejected": "Katmanlar eklenemedi. Hizalamayı, seçim süresini ve kırpılma riskini kontrol et.",
+  "Save section": "Bölümü kaydet",
+  "New section": "Yeni bölüm",
+  "Locked": "Kilitli",
+  "Section name": "Bölüm adı",
+  "Lyrics and music notes": "Şarkı sözleri ve müzik notları",
+  "Check range and section locks": "Aralığı ve bölüm kilitlerini kontrol edin"
 }

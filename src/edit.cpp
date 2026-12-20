@@ -1,3 +1,5 @@
+#include <QUuid>
+#include <QSet>
 #include "edit.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -105,12 +107,48 @@ bool EditProject::open(const QString &path) {
     QFile input(next["source"].toString());
     Wave w;
     auto head=next["head"].toInt(-1);
-    if (next["version"]!=1 || !next["history"].isArray() || head<0 ||
+    if ((next["version"]!=1 && next["version"]!=2) || !next["history"].isArray() || head<0 ||
         head>next["history"].toArray().size() || next["revision"].toInteger(-1)<0 ||
         !QFileInfo(input).isFile() || !w.read(input) || !matches(w,input,next)) return false;
+    if (next.contains("sections") && !next["sections"].isArray()) return false;
+    QSet<QString> ids;
+    for (const auto &value : next["sections"].toArray()) {
+        const auto item=value.toObject();
+        const auto id=item["id"].toString();
+        const auto a=item["a"].toInteger(-1), b=item["b"].toInteger(-1);
+        if (QUuid(id).isNull() || ids.contains(id) || a<0 || b<=a || b>w.frames ||
+            item["name"].toString().trimmed().isEmpty() || !item["locked"].isBool()) return false;
+        ids.insert(id);
+    }
     file=QFileInfo(path).absoluteFilePath();
     doc=next;
     pending={};
+    return true;
+}
+
+bool EditProject::setSection(QString id, QString name, qint64 a, qint64 b, bool locked, QString notes) {
+    if (name.trimmed().isEmpty() || a<0 || b<=a || b>frames()) return false;
+    auto list=sections();
+    int index=0;
+    while (index<list.size() && list.at(index).toObject()["id"]!=id) ++index;
+    if (id.isEmpty()) id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    else if (index==list.size()) return false;
+    QJsonObject item{{"id",id},{"name",name.trimmed()},{"a",a},{"b",b},{"locked",locked},{"notes",notes}};
+    if (index==list.size()) list.append(item);
+    else list.replace(index,item);
+    auto next=doc;
+    next["sections"]=list;
+    next["version"]=2;
+    next["revision"]=revision()+1;
+    return save(next);
+}
+
+bool EditProject::writable(qint64 a, qint64 b) const {
+    if (a<0 || b<=a || b>frames()) return false;
+    for (const auto &value : sections()) {
+        const auto item=value.toObject();
+        if (item["locked"].toBool() && a<item["b"].toInteger() && b>item["a"].toInteger()) return false;
+    }
     return true;
 }
 
@@ -154,8 +192,8 @@ bool EditProject::render(const QString &dest, bool preview) const {
 }
 
 bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe) {
-    if (revision()!=expected || a<0 || b>frames() || b<=a || b-a<rate()/100) return false;
     pending={};
+    if (revision()!=expected || !writable(a,b) || b-a<rate()/100) return false;
     QFile generated(audio);
     Wave w;
     if (!w.read(generated) || w.rate!=rate() || w.frames!=frames() ||
@@ -221,6 +259,8 @@ bool EditProject::accept() {
 bool EditProject::move(int step) {
     const auto head=doc["head"].toInt()+step;
     if ((step!=1 && step!=-1) || head<0 || head>doc["history"].toArray().size()) return false;
+    const auto patch=doc["history"].toArray().at(qMin(head,head-step)).toObject();
+    if (!writable(patch["a"].toInteger(-1),patch["b"].toInteger(-1))) return false;
     auto next=doc;
     next.insert("head",head);
     next.insert("revision",revision()+1);
