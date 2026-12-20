@@ -52,7 +52,7 @@ All release workflows support **SHA-1 (40-hex) and SHA-256 (64-hex)** Git commit
 - **Windows:** Requires EV/OV Authenticode code signing (`signtool.exe`) for `resonance-studio.exe`, `resonance-cli.exe`, `ResonanceMaintenanceTool.exe`, and the `.exe` setup binary in a protected signing environment.
 - **macOS:** Requires Developer ID Application + Installer signing (`codesign --options runtime`), `xcrun notarytool`, and `xcrun stapler` before DMG/Homebrew Cask distribution.
 
-Publication requires an explicit `candidate_commit` and `build_run_id`. The trusted current main checkout supplies publication policy and approved keys; the candidate must be a successful release run of an ancestor of that checkout. Changing publisher authorization does not change candidate identity. No publisher or production key is configured automatically.
+Publication requires an explicit `candidate_commit` and `build_run_id`. The trusted current main checkout supplies publication policy and approved keys; validation accepts a successful candidate built at an ancestor of that checkout. For signing or publication of a stable 0.1.x patch above 0.1.0, releases/patch_gate.py additionally requires the dispatch, main and maintenance/0.1 heads to match the candidate, with a successful ci.yml main push at that commit. Changing publisher authorization does not change candidate identity. No publisher or production key is configured automatically.
 
 
 ### Protected signing procedure
