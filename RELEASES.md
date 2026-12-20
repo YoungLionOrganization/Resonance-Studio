@@ -2,7 +2,7 @@
 
 ## v0.1.1 candidate
 
-Reject invalid repaint intervals before model loading. [Upgrade, rollback and verification](releases/notes/v0.1.1.md).
+Reject invalid repaint intervals before model loading and incompatible ACE repaint parameters before inference. [Upgrade, rollback and verification](releases/notes/v0.1.1.md).
 
 ## v0.1.0 · 2026-12-20
 
