@@ -309,5 +309,9 @@
   "Edit format": "PCM16 WAV · Drag to select. ACE receives the full mix. One WAV variant, explicit mask, project duration.",
   "Check selection and queue": "Resume the queue. Select at least 10 ms in a track up to one hour long.",
   "Compare the variant": "Compare A and B. Accept the edit to save it.",
-  "Edit saved": "Edit saved"
+  "Edit saved": "Edit saved",
+  "Replace stem": "Replace stem",
+  "Current aligned stem": "Current aligned stem",
+  "Replacement aligned stem": "Replacement aligned stem",
+  "Stem mix rejected": "Check stem alignment, selection length and available headroom. Clipping is rejected."
 }

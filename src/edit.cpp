@@ -245,3 +245,43 @@ QList<int> EditProject::peaks(const QString &path) const {
     }
     return values;
 }
+
+bool EditProject::proposeStem(const QString &oldStem,const QString &newStem,
+                              qint64 a,qint64 b,qint64 expected,bool locked) {
+    if (locked || expected!=revision() || a<0 || b>frames() || b<=a) return false;
+    pending={};
+    QTemporaryDir dir;
+    const auto path=dir.filePath("delta.wav");
+    if (!dir.isValid() || !render(path)) return false;
+    QFile old(oldStem), replacement(newStem), mix(path);
+    Wave left,right,master;
+    if (!left.read(old) || !right.read(replacement) || !master.read(mix)) return false;
+    for (auto *w : {&left,&right})
+        if (w->rate!=master.rate || w->stride!=master.stride || w->frames!=master.frames)
+            return false;
+    auto previous=digest(old), next=digest(replacement);
+    if (previous.isEmpty() || next.isEmpty() || previous==next) return false;
+    mix.close();
+    if (!mix.open(QIODevice::ReadWrite) || !mix.seek(master.offset+a*master.stride) ||
+        !old.seek(left.offset+a*left.stride) || !replacement.seek(right.offset+a*right.stride))
+        return false;
+    for (qint64 remaining=(b-a)*master.stride;remaining>0;) {
+        const auto n=qMin<qint64>(block,remaining);
+        const auto pos=mix.pos();
+        auto data=mix.read(n);
+        const auto removed=old.read(n), added=replacement.read(n);
+        if (data.size()!=n || removed.size()!=n || added.size()!=n) return false;
+        for (int i=0;i<n;i+=2) {
+            const int value=int(qFromLittleEndian<qint16>(data.constData()+i))
+                           +qFromLittleEndian<qint16>(added.constData()+i)
+                           -qFromLittleEndian<qint16>(removed.constData()+i);
+            if (value<-32768 || value>32767) return false;
+            qToLittleEndian(qint16(value),data.data()+i);
+        }
+        if (!mix.seek(pos) || mix.write(data)!=n) return false;
+        remaining-=n;
+    }
+    if (!mix.flush() || digest(old)!=previous || digest(replacement)!=next) return false;
+    mix.close();
+    return propose(path,a,b,expected,{{"target",previous},{"replacement",next},{"operation","stem_delta"}});
+}

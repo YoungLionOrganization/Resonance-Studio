@@ -309,5 +309,9 @@
   "Edit format": "16 bit PCM WAV · Seçmek için sürükle. ACE tam miks üzerinde çalışır. Tek WAV varyantı, açık maske, proje süresi.",
   "Check selection and queue": "Kuyruğu sürdür. En az 10 ms seç. Kaynak en fazla 1 saat olabilir.",
   "Compare the variant": "A ve B’yi karşılaştır. Kaydetmek için düzenlemeyi kabul et.",
-  "Edit saved": "Düzenleme kaydedildi"
+  "Edit saved": "Düzenleme kaydedildi",
+  "Replace stem": "Katmanı değiştir",
+  "Current aligned stem": "Miksteki mevcut hizalı katman",
+  "Replacement aligned stem": "Yeni hizalı katman",
+  "Stem mix rejected": "Katmanlar eklenemedi. Hizalamayı, seçim süresini ve kırpılma riskini kontrol et."
 }

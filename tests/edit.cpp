@@ -38,6 +38,21 @@ int main() {
         EditProject p;
         CHECK(p.create(db,src));
         CHECK(p.peaks(src).size()==4096);
+        const auto drums=dir.filePath("drums.wav"), replacement=dir.filePath("new.wav");
+        fixture(drums,rate,channels,rate,0);
+        fixture(replacement,rate,channels,rate,300);
+        CHECK(!p.proposeStem(drums,replacement,0,rate,0,true));
+        CHECK(p.proposeStem(drums,replacement,0,rate,0,false));
+        CHECK(p.render(dest,true));
+        const auto preview=read(dest);
+        const int center=44+rate*channels;
+        CHECK(qFromLittleEndian<qint16>(preview.constData()+center)
+              ==qFromLittleEndian<qint16>(original.constData()+center)+300);
+        CHECK(preview.left(44+channels*2)==original.left(44+channels*2));
+        CHECK(read(src)==original);
+        fixture(drums,rate,channels,rate,-20000);
+        fixture(replacement,rate,channels,rate,20000);
+        CHECK(!p.proposeStem(drums,replacement,0,rate,0,false));
         CHECK(p.frame(5)==(rate*5+500)/1000);
         CHECK(!p.propose(gen,-1,20,0,{}));
         CHECK(!p.propose(gen,20,19,0,{}));

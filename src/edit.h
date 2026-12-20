@@ -9,6 +9,7 @@ public:
     QList<int> peaks(const QString &path) const;
     bool create(const QString &file, const QString &source);
     bool open(const QString &file);
+    bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked);
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
     bool accept();
     bool move(int step);

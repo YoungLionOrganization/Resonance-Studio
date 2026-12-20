@@ -117,6 +117,7 @@ void Workspace::editSelection() {
     auto *stop=button("Stop");
     actions=new QHBoxLayout;
     layout->addLayout(actions);
+    auto *stem=button("Replace stem");
     auto *accept=button("Accept edit");
     auto *undo=button("Undo");
     auto *redo=button("Redo");
@@ -159,7 +160,7 @@ void Workspace::editSelection() {
     auto play=[&](const QString &file) {
         if (wave->end<=wave->start) return;
         const auto pos=player.position();
-        const auto seek=player.isPlaying() && pos>=wave->start && pos<wave->end ? pos : wave->start;
+        const auto seek=player.playbackState()==QMediaPlayer::PlayingState && pos>=wave->start && pos<wave->end ? pos : wave->start;
         player.setSource(QUrl::fromLocalFile(file));
         player.setPosition(seek);
         player.play();
@@ -168,7 +169,7 @@ void Workspace::editSelection() {
     connect(b,&QPushButton::clicked,&dialog,[&]{ play(after); });
     connect(stop,&QPushButton::clicked,&player,&QMediaPlayer::stop);
     connect(&player,&QMediaPlayer::positionChanged,&dialog,[&](qint64 t) {
-        if (player.isPlaying() && t>=wave->end && wave->start<wave->end) player.setPosition(wave->start);
+        if (player.playbackState()==QMediaPlayer::PlayingState && t>=wave->end && wave->start<wave->end) player.setPosition(wave->start);
     });
     connect(&player,&QMediaPlayer::mediaStatusChanged,&dialog,[&](QMediaPlayer::MediaStatus s) {
         if (s==QMediaPlayer::EndOfMedia && wave->start<wave->end) {
@@ -183,7 +184,7 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{start,end,wave,run,undo,redo,prompt,words,inst})
+        for (QWidget *widget : QList<QWidget*>{start,end,wave,run,undo,redo,prompt,words,inst,stem})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
@@ -238,6 +239,22 @@ void Workspace::editSelection() {
         if (path.isEmpty() || !edit.propose(path,edit.frame(wave->start),
             wave->end==duration?edit.frames():edit.frame(wave->end),base,recipe) || !edit.render(after,true)) {
             status->setText(trKey("Edit unavailable"));
+            return;
+        }
+        b->setEnabled(true);
+        accept->setEnabled(true);
+        status->setText(trKey("Compare the variant"));
+    });
+    connect(stem,&QPushButton::clicked,&dialog,[&] {
+        const auto oldStem=QFileDialog::getOpenFileName(&dialog,trKey("Current aligned stem"),{},"*.wav");
+        if (oldStem.isEmpty()) return;
+        const auto newStem=QFileDialog::getOpenFileName(&dialog,trKey("Replacement aligned stem"),{},"*.wav");
+        if (newStem.isEmpty()) return;
+        reset();
+        const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+        if (!edit.proposeStem(oldStem,newStem,edit.frame(wave->start),right,edit.revision(),false)
+            || !edit.render(after,true)) {
+            status->setText(trKey("Stem mix rejected"));
             return;
         }
         b->setEnabled(true);
