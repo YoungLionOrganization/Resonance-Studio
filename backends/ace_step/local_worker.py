@@ -698,7 +698,10 @@ class Runtime:
             params.update(thinking=False, use_cot_caption=False, use_cot_language=False, use_cot_metas=False)
         if raw.get('lm_repetition_penalty', 1.) != 1. and not (raw.get('sample_mode') or raw.get('use_format')):
             self.warn('LM repetition penalty only applies to draft/format operations')
-        p = supported_call(GenerationParams, params, self.warn, ('caption','lyrics','task_type','src_audio','reference_audio','duration','timesteps','instrumental'))
+        required = ('caption','lyrics','task_type','src_audio','reference_audio','duration','timesteps','instrumental')
+        if params.get('task_type') == 'repaint':
+            required += ('repainting_start', 'repainting_end', 'chunk_mask_mode')
+        p = supported_call(GenerationParams, params, self.warn, required)
         job_id = request['id']
         if not isinstance(job_id, str) or not job_id or Path(job_id).name != job_id or job_id in ('.', '..'):
             raise ValueError('Invalid job identifier')
@@ -709,7 +712,7 @@ class Runtime:
             folder = out / f'attempt-{attempt+1:02d}-variant-{i+1:02d}'
             folder.mkdir(parents=True, exist_ok=True)
             if batch.get('seeds'):
-                p = supported_call(GenerationParams, dict(params, seed=batch['seeds'][0]), self.warn, ('caption', 'lyrics'))
+                p = supported_call(GenerationParams, dict(params, seed=batch['seeds'][0]), self.warn, required)
             c = supported_call(GenerationConfig, batch, self.warn, ('batch_size','audio_format','seeds','use_random_seed'))
             self.status(f'Generating music {i+1}/{len(batches)}')
             started = time.monotonic()

@@ -279,3 +279,25 @@ def test_worker_rejects_invalid_frames_and_recovers():
     assert 'UTF-8' in events[1]['message']
     assert 'exceeds' in events[2]['message']
     assert 'newline' in events[-1]['message']
+
+
+def test_repaint_requires_compatible_ace_boundaries(fake_engine, tmp_path):
+    module = Path(fake_engine["repo"]) / "acestep/inference.py"
+    module.write_text(module.read_text().replace(
+        "class GenerationConfig(GenerationParams): pass",
+        """class GenerationConfig(GenerationParams): pass
+class GenerationParams:
+    def __init__(self, caption, lyrics, src_audio, task_type, instrumental, duration, seed):
+        self.caption, self.seed = caption, seed
+"""))
+    source = tmp_path / "source.wav"
+    source.touch()
+    raw = payload(dict(task_type="repaint", repainting_start=42, repainting_end=58,
+                       chunk_mask_mode="explicit", seed=2, use_random_seed=False),
+                  "bridge", "", True, str(source))
+    req = dict(op="generate", id="patch", engine=fake_engine, params=raw,
+               project=dict(source=str(source), instrumental=True), output=str(tmp_path / "out"))
+    events = run_worker(fake_engine, [req, dict(op="shutdown")]).stdout.splitlines()
+    replies = [json.loads(line) for line in events]
+    assert any(e["event"]=="error" and "repainting_start" in e["message"] for e in replies)
+    assert not any(e["event"]=="result" for e in replies)
