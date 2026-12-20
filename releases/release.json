@@ -1,11 +1,11 @@
 {
   "name": "younglion-resonance-studio",
   "product": "YoungLion Resonance Studio",
-  "version": "0.1.0",
-  "tag": "v0.1.0",
-  "title": "YoungLion Resonance Studio v0.1.0",
+  "version": "0.1.1",
+  "tag": "v0.1.1",
+  "title": "YoungLion Resonance Studio v0.1.1",
   "branch": "main",
-  "notes": "notes/v0.1.0.md",
+  "notes": "notes/v0.1.1.md",
   "prerelease": false,
   "publishers": ["Cavanshirpro"]
 }

@@ -11,7 +11,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setOrganizationName("YoungLion");
     app.setApplicationName("Resonance Studio");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.1.1");
     app.setStyle("Fusion");
     const auto arguments=app.arguments();
     const bool smoke=arguments.contains("--smoke-test");

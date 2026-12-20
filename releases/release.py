@@ -365,7 +365,7 @@ def preflight(candidate_dir: Path, *, meta: dict, allowed: set[str], mode: str, 
     require(set(checksum_map) == names, "Checksum inventory differs from manifest")
     if mode == "publish":
         publishers = meta.get("publishers", [])
-        require(bool(publishers), "Publication blocked: publishers list in release.json is empty (v0.1.0 is unreleased)")
+        require(bool(publishers), "Publication blocked: publishers list in release.json is empty")
         require(actor in publishers, f"Publication blocked: actor {actor!r} is not in authorized publishers")
         require(expected_commit is not None, "Publication blocked: expected commit required")
     if require_all or mode == "publish":

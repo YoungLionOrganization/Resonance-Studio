@@ -9,12 +9,12 @@ from releases import release as rel
 def test_load_metadata_validates_repo_files():
     meta, notes, allowed = rel.load_metadata()
     assert meta["name"] == "younglion-resonance-studio"
-    assert meta["version"] == "0.1.0"
-    assert meta["tag"] == "v0.1.0"
+    assert meta["version"] == "0.1.1"
+    assert meta["tag"] == "v0.1.1"
     assert meta["publishers"] == ["Cavanshirpro"]
     assert notes.is_file()
-    assert "YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run" in allowed
-    assert "younglion-resonance-studio-v0.1.0-source.zip" in allowed
+    assert "YoungLion-Resonance-Studio-0.1.1-Linux-x86_64-setup.run" in allowed
+    assert "younglion-resonance-studio-v0.1.1-source.zip" in allowed
 
 
 def test_collect_and_preflight_support_sha256_commits_and_sbom(tmp_path):
@@ -22,7 +22,7 @@ def test_collect_and_preflight_support_sha256_commits_and_sbom(tmp_path):
     incoming = tmp_path / "incoming"
     nested = incoming / "linux-artifact"
     nested.mkdir(parents=True)
-    asset = nested / "YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run"
+    asset = nested / "YoungLion-Resonance-Studio-0.1.1-Linux-x86_64-setup.run"
     asset.write_bytes(b"setup-payload-bytes")
 
     out = tmp_path / "candidate"
@@ -48,7 +48,7 @@ def test_publish_mode_blocked_when_publishers_empty(tmp_path):
     meta["publishers"] = []
     incoming = tmp_path / "in"
     incoming.mkdir()
-    (incoming / "younglion-resonance-studio-v0.1.0-source.zip").write_bytes(b"zip")
+    (incoming / "younglion-resonance-studio-v0.1.1-source.zip").write_bytes(b"zip")
     out = tmp_path / "cand"
     rel.collect(incoming, out, meta=meta, allowed=allowed, commit="a" * 40)
 

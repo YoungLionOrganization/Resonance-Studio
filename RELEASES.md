@@ -1,5 +1,9 @@
 # Release notes
 
+## v0.1.1 candidate
+
+Reject invalid repaint intervals before model loading. [Upgrade, rollback and verification](releases/notes/v0.1.1.md).
+
 ## v0.1.0 · 2026-12-20
 
 Download [v0.1.0](https://github.com/YoungLionOrganization/Resonance-Studio/releases/tag/v0.1.0). Check [asset verification](docs/release-readiness.md) and [channel status](docs/delivery.md). The notes below include earlier development measurements. The public Linux installer is 91,851,140 bytes.
