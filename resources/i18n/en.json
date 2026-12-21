@@ -319,5 +319,10 @@
   "Locked": "Locked",
   "Section name": "Section name",
   "Lyrics and music notes": "Lyrics and music notes",
-  "Check range and section locks": "Check range and section locks"
+  "Check range and section locks": "Check range and section locks",
+  "Local analysis": "Local analysis",
+  "Full mix on CPU": "Full mix on CPU",
+  "Local checkpoint": "Local checkpoint",
+  "Export analysis": "Export analysis",
+  "Correct transcript": "Correct transcript"
 }

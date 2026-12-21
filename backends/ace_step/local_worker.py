@@ -328,6 +328,16 @@ class Runtime:
 
     def handle(self, request):
         op = request['op']
+        if op == 'audio_task':
+            if __package__:
+                from .audio_tasks import run_task
+            else:
+                from audio_tasks import run_task
+            self.unload()
+            try:
+                return run_task(request, self.emit)
+            finally:
+                self.unload()
         if op == 'unload':
             self.unload()
             return {}

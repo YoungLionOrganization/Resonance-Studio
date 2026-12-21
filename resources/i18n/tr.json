@@ -319,5 +319,10 @@
   "Locked": "Kilitli",
   "Section name": "Bölüm adı",
   "Lyrics and music notes": "Şarkı sözleri ve müzik notları",
-  "Check range and section locks": "Aralığı ve bölüm kilitlerini kontrol edin"
+  "Check range and section locks": "Aralığı ve bölüm kilitlerini kontrol edin",
+  "Local analysis": "Yerel analiz",
+  "Full mix on CPU": "Tüm miks CPU üzerinde",
+  "Local checkpoint": "Yerel model klasörü",
+  "Export analysis": "Analizi dışa aktar",
+  "Correct transcript": "Dökümü düzelt"
 }

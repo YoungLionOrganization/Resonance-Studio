@@ -117,6 +117,7 @@ void Workspace::editSelection() {
         actions->addWidget(b);
         return b;
     };
+    auto *analysis=button("Local analysis");
     auto *run=button("Queue repaint");
     auto *cancel=button("Cancel");
     auto *a=button("Loop A");
@@ -238,13 +239,39 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
+        for (QWidget *widget : QList<QWidget*>{analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
     };
     busy(false);
     connect(cancel,&QPushButton::clicked,&dialog,[&]{ controller.cancelById(job); });
+    connect(analysis,&QPushButton::clicked,&dialog,[&] {
+        if (!job.isEmpty() || controller.isPaused()) {
+            status->setText(trKey("Check selection and queue"));
+            return;
+        }
+        const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
+            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B"},0,false);
+        if (model.isEmpty()) return;
+        const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"));
+        if (directory.isEmpty()) return;
+        QJsonObject params{{"model",model},{"directory",directory},{"source",before},{"revision",edit.revision()}};
+        if (model=="hdemucs_high_trained") {
+            const auto digest=QInputDialog::getText(&dialog,model,"SHA-256").trimmed().toLower();
+            if (!QRegularExpression("^[0-9a-f]{64}$").match(digest).hasMatch()) return;
+            params["sha256"]=digest;
+        }
+        const auto folder=QFileDialog::getExistingDirectory(&dialog,trKey("Export analysis"));
+        if (folder.isEmpty()) return;
+        reset();
+        job=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QJsonObject request{{"id",job},{"op","audio_task"},{"editPreview",true},{"engine",engineSettings()},
+                            {"output",folder},{"params",params}};
+        busy(true);
+        status->setText(trKey("Full mix on CPU"));
+        if (!controller.enqueue(request)) { job.clear(); busy(false); status->setText(trKey("Failed")); }
+    });
     connect(run,&QPushButton::clicked,&dialog,[&] {
         if (!edit.writable(edit.frame(wave->start),wave->end==duration?edit.frames():edit.frame(wave->end))) {
             status->setText(trKey("Check range and section locks"));
@@ -288,6 +315,22 @@ void Workspace::editSelection() {
         job.clear();
         busy(false);
         if (state!="Completed") { status->setText(message.isEmpty()?trKey(state):message); return; }
+        if (record.request["op"]=="audio_task") {
+            const auto folder=QDir(record.request["output"].toString()).filePath(record.request["id"].toString());
+            status->setText(trKey("Export analysis")+" — "+folder);
+            QFile text(QDir(folder).filePath("transcript.txt"));
+            if (text.open(QIODevice::ReadOnly) && text.size()<1024*1024) {
+                bool ok=false;
+                const auto corrected=QInputDialog::getMultiLineText(&dialog,trKey("Correct transcript"),
+                    "TXT",QString::fromUtf8(text.readAll()),&ok).toUtf8();
+                if (ok && !corrected.trimmed().isEmpty()) {
+                    QSaveFile out(QDir(folder).filePath("corrected.txt"));
+                    if (!out.open(QIODevice::WriteOnly) || out.write(corrected)!=corrected.size() || !out.commit())
+                        status->setText(trKey("Edit unavailable"));
+                }
+            }
+            return;
+        }
         auto recipe=record.request["params"].toObject();
         recipe["checkpoint"]=recipe.value("model").toString(record.request["engine"].toObject()["config"].toString());
         if (resultMeta.contains("seed")) recipe["effective_seed"]=resultMeta.value("seed");
