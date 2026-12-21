@@ -42,3 +42,16 @@ def test_missing_checkpoint_before_import(tmp_path, model):
         Runtime(lambda *a, **kw: None).handle(request)
     assert str(tmp_path) not in str(error.value)
     assert not (tmp_path / 'test').exists()
+
+
+def test_analysis_report_rejects_duplicate_stems(tmp_path):
+    from scripts.verify_analysis import inspect_output, STEMS
+    source = tmp_path/'input.wav'
+    for index, path in enumerate([source] + [tmp_path/(name+'.wav') for name in STEMS]):
+        with wave.open(str(path), 'wb') as f:
+            f.setparams((1, 2, 44100, 44100, 'NONE', ''))
+            f.writeframes(bytes([index, 0])*44100)
+    assert inspect_output(source, tmp_path, DEMUCS)['distinct_stems'] == 4
+    (tmp_path/'bass.wav').write_bytes((tmp_path/'other.wav').read_bytes())
+    with pytest.raises(ValueError, match='Duplicate'):
+        inspect_output(source, tmp_path, DEMUCS)
