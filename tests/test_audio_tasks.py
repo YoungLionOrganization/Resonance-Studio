@@ -78,3 +78,16 @@ def test_pinned_speech_download(tmp_path, monkeypatch):
     assert (target/'model.safetensors').read_bytes() == b'fixture'
     with pytest.raises(FileExistsError):
         manager.download(tmp_path, name, None, None)
+
+
+def test_cleanup_requires_pinned_archive_and_changed_output(tmp_path):
+    from scripts.verify_analysis import CLEAN, inspect_output
+    path = tmp_path / 'clean.wav'
+    with wave.open(str(path), 'wb') as f:
+        f.setparams((1, 2, 48000, 48000, 'NONE', ''))
+        f.writeframes(b'\x01\0'*48000)
+    (tmp_path/'DeepFilterNet3.zip').write_bytes(b'unverified')
+    with pytest.raises(ValueError, match='revision mismatch'):
+        execute(dict(id='test', params=dict(model=CLEAN, directory=str(tmp_path), source=str(path))), None)
+    with pytest.raises(ValueError, match='Invalid output'):
+        inspect_output(path, tmp_path, CLEAN)

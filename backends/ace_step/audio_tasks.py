@@ -13,6 +13,8 @@ else:
 
 STEMS = ('drums', 'bass', 'other', 'vocals')
 DEMUCS = 'hdemucs_high_trained'
+CLEAN = 'DeepFilterNet3'
+CLEAN_BLOB = 'ea53bac00d064378451d0201d573f44f05f1d746'
 
 
 def verify(directory, files):
@@ -97,6 +99,42 @@ def separate(audio, rate, folder, checkpoint, emit):
             stream.writeframes(data.T.contiguous().numpy().astype('<i2').tobytes())
 
 
+def clean_speech(audio, folder, directory):
+    import zipfile
+    import torch
+    from df.enhance import enhance, init_df
+
+    if torch.cuda.is_available() or torch.backends.mps.is_available():
+        raise ValueError('Use a CPU-only environment for speech cleanup')
+    version = tuple(int(piece) for piece in torch.__version__.split('.')[:2])
+    if version < (2, 6):
+        raise ValueError('A current weights-only PyTorch loader is required')
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        with zipfile.ZipFile(directory / (CLEAN + '.zip')) as archive:
+            archive.extractall(tmp)
+        config, = Path(tmp).rglob('config.ini')
+        previous = os.environ.get('TORCH_FORCE_WEIGHTS_ONLY_LOAD')
+        os.environ['TORCH_FORCE_WEIGHTS_ONLY_LOAD'] = '1'
+        try:
+            model, state, *_ = init_df(str(config.parent), log_file=None, log_level='ERROR')
+        finally:
+            if previous is None:
+                os.environ.pop('TORCH_FORCE_WEIGHTS_ONLY_LOAD', None)
+            else:
+                os.environ['TORCH_FORCE_WEIGHTS_ONLY_LOAD'] = previous
+        if state.sr() != 48000:
+            raise ValueError('Unexpected cleanup model rate')
+        with torch.inference_mode():
+            cleaned = enhance(model, state, audio, pad=True)
+    data = (cleaned * 32768).round()
+    if (data.shape != audio.shape or not data.isfinite().all() or data.max() > 32767
+            or data.min() < -32768 or not data.any() or torch.equal(data, audio * 32768)):
+        raise ValueError('Invalid denoised speech')
+    with wave.open(str(folder / 'clean.wav'), 'wb') as stream:
+        stream.setparams((audio.shape[0], 2, 48000, audio.shape[1], 'NONE', ''))
+        stream.writeframes(data.T.contiguous().numpy().astype('<i2').tobytes())
+
+
 def speech(audio, rate, folder, model, directory):
     import torch
     from torchaudio.functional import resample
@@ -121,7 +159,7 @@ def execute(request, emit):
     params = request['params']
     model = params['model']
     job = request['id']
-    if model not in (*PINS, DEMUCS) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
+    if model not in (*PINS, DEMUCS, CLEAN) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
         raise ValueError('Unknown model or job')
     directory = Path(params['directory'])
     if not directory.is_absolute() or not directory.is_dir():
@@ -134,7 +172,11 @@ def execute(request, emit):
         raw = bytearray(src.readframes(n))
         if len(raw) != n * channels * 2:
             raise ValueError('Truncated input')
-    if model == DEMUCS:
+    if model == CLEAN:
+        if rate != 48000:
+            raise ValueError('Use 48 kHz speech')
+        verify(directory, {CLEAN + '.zip': CLEAN_BLOB})
+    elif model == DEMUCS:
         checksum = params.get('sha256', '')
         if not re.fullmatch('[0-9a-f]{64}', checksum):
             raise ValueError('Expected trusted safetensors SHA-256')
@@ -152,7 +194,9 @@ def execute(request, emit):
         os.environ['TRANSFORMERS_OFFLINE'] = '1'
         import torch
         audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
-        if model == DEMUCS:
+        if model == CLEAN:
+            clean_speech(audio, stage, directory)
+        elif model == DEMUCS:
             separate(audio, rate, stage, directory / (model + '.safetensors'), emit)
         else:
             speech(audio, rate, stage, model, directory)
@@ -169,7 +213,7 @@ def run_task(request, emit):
         from .system_probe import system_memory
     else:
         from system_probe import system_memory
-    required = {DEMUCS: 4, 'whisper-large-v3-turbo': 7, 'Qwen3-ASR-1.7B': 12}
+    required = {CLEAN: 4, DEMUCS: 4, 'whisper-large-v3-turbo': 7, 'Qwen3-ASR-1.7B': 12}
     model = request.get('params', {}).get('model')
     if model not in required:
         raise ValueError('Unsupported local model')
@@ -189,5 +233,5 @@ def run_task(request, emit):
             return execute(request, emit)
     except ImportError:
         raise RuntimeError('Missing local CPU analysis dependencies') from None
-    except Exception:
+    except (Exception, SystemExit):
         raise RuntimeError('Check the pinned local model, PCM input and output storage') from None

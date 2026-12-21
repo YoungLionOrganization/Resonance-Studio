@@ -313,7 +313,7 @@ void Workspace::editSelection() {
             return;
         }
         const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
-            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B"},0,false);
+            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3"},0,false);
         if (model.isEmpty()) return;
         const auto suggested=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model);
         const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
@@ -380,6 +380,18 @@ void Workspace::editSelection() {
         if (record.request["op"]=="audio_task") {
             const auto folder=QDir(record.request["output"].toString()).filePath(record.request["id"].toString());
             status->setText(trKey("Export analysis")+" — "+folder);
+            if (record.request["params"].toObject()["model"]=="DeepFilterNet3") {
+                const auto path=QDir(folder).filePath("clean.wav");
+                if (edit.propose(path,edit.frame(wave->start),
+                        wave->end==duration?edit.frames():edit.frame(wave->end),
+                        record.request["params"].toObject()["revision"].toInteger(),
+                        {{"model","DeepFilterNet3"},{"target","speech"},{"job",record.request["id"]}})
+                        && edit.render(after,true)) {
+                    b->setEnabled(true);
+                    accept->setEnabled(true);
+                }
+                return;
+            }
             QFile text(QDir(folder).filePath("transcript.txt"));
             if (text.open(QIODevice::ReadOnly) && text.size()<1024*1024) {
                 bool ok=false;

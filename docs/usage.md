@@ -61,3 +61,7 @@ With Studio idle, run `python3 scripts/verify_analysis.py MODEL CHECKPOINT_DIREC
 Use **Model manager → Speech models** to review the exact repository revision, license, download size, free space and local destination before opting in. Cancel and repeat to reuse verified staged files. Existing model directories are never overwritten. Local analysis suggests the managed folder and verifies it before loading. A present folder does not prove that inference works.
 
 Focus the waveform and use Left or Right to move the start by 1 ms. Hold Shift to move the end. Zoom selection changes only the displayed range. Snap to beat rounds pointer selections to the stated tempo from time zero. It does not estimate the first downbeat or change the generation BPM.
+
+### Speech cleanup (26.7, experimental)
+
+Choose DeepFilterNet3 explicitly under Local analysis for 48 kHz speech in a compatible CPU-only environment with a current PyTorch weights-only loader and DeepFilterNet installed. Point it to a folder containing the unmodified [DeepFilterNet3.zip](https://github.com/Rikorose/DeepFilterNet/tree/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/models) from that revision. The adapter checks the Git blob ID before extraction. No model redistribution. Audio is processed with the upstream delay compensation and must retain its shape. Audition the selected part in Loop B before accepting. The exported full clean.wav can also serve as a separate transcription source. Actual model quality, residual delay and weight license review remain open.

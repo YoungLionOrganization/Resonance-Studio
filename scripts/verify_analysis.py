@@ -11,10 +11,24 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from backends.ace_step.audio_tasks import DEMUCS, PINS, STEMS
+from backends.ace_step.audio_tasks import DEMUCS, PINS, STEMS, CLEAN, CLEAN_BLOB
 
 
 def inspect_output(source, directory, model):
+    if model == CLEAN:
+        with wave.open(str(source)) as a, wave.open(str(directory/'clean.wav')) as b:
+            if a.getparams() != b.getparams():
+                raise ValueError('Speech alignment mismatch')
+            changed = audible = False
+            while original := a.readframes(65536):
+                result = b.readframes(65536)
+                if len(result) != len(original):
+                    raise ValueError('Truncated output')
+                changed |= original != result
+                audible |= any(result)
+            if not changed or not audible:
+                raise ValueError('Invalid output')
+            return {'frames': b.getnframes(), 'rate': b.getframerate(), 'channels': b.getnchannels()}
     if model != DEMUCS:
         text = (directory/'transcript.txt').read_text(encoding='utf-8').strip()
         if not text:
@@ -44,7 +58,7 @@ def inspect_output(source, directory, model):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('model', choices=[DEMUCS, *PINS])
+    parser.add_argument('model', choices=[DEMUCS, CLEAN, *PINS])
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('audio', type=Path)
     parser.add_argument('--sha256', default='')
@@ -63,7 +77,7 @@ def main():
     events = [json.loads(line) for line in process.stdout.splitlines()]
     if not any(e.get('event') == 'result' and e.get('request_id') == 'result' for e in events):
         raise SystemExit('Worker did not return a result. Check model pins, dependencies and memory.')
-    report = dict(model=args.model, revision=PINS.get(args.model, {}).get('revision', args.sha256),
+    report = dict(model=args.model, revision=CLEAN_BLOB if args.model == CLEAN else PINS.get(args.model, {}).get('revision', args.sha256),
                   device='cpu', seconds=time.monotonic()-started,
                   quality='human review pending', **inspect_output(args.audio, base/'result', args.model))
     (base/'metrics.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
