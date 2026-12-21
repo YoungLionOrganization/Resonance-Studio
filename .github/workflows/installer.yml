@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-26]
+        os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -118,7 +118,7 @@ jobs:
               fi
             done
           fi
-      - name: Preserve the macOS 15 deployment target on the new ARM64 runner
+      - name: Keep the macOS 15 deployment target for Qt 6.8.3
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
       - name: Clone pinned ACE-Step source and build IFW installer

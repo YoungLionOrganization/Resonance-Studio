@@ -154,3 +154,11 @@ def test_production_notices_must_match_sources(tmp_path):
     with pytest.raises(RuntimeError, match="notice"):
         bi.verify_notices(data, seed, bootstrap)
     bi.verify_notices(data, seed, None)
+
+
+def test_ifw_qt683_uses_qualified_macos_sdk():
+    from pathlib import Path
+    workflow = (Path(__file__).parents[1] / '.github/workflows/installer.yml').read_text()
+    if "QT_VERSION: '6.8.3'" in workflow:
+        assert 'windows-2022, macos-15]' in workflow
+        assert 'MACOSX_DEPLOYMENT_TARGET=15.0' in workflow
