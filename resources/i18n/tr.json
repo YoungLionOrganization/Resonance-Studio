@@ -342,5 +342,9 @@
   "Check audio rights": "1–47 saniye seçin. Stable Audio 1.0 topluluk lisansı kapsamında bu kullanım için yetkiniz var mı?",
   "Stock voice": "Hazır ses",
   "New layer text": "Yeni katman metni (1–500 karakter)",
-  "Layer level": "Katman düzeyi (%)"
+  "Layer level": "Katman düzeyi (%)",
+  "Variants": "Varyantlar",
+  "Keep variant": "Varyantı sakla",
+  "Clean unused patches": "Kullanılmayan ses parçalarını temizle",
+  "Name": "Ad"
 }

@@ -15,6 +15,10 @@ public:
     bool writable(qint64 a, qint64 b) const;
     bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked);
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
+    bool saveVariant(QString label);
+    QJsonArray variants(qint64 a, qint64 b) const;
+    bool recallVariant(const QString &id, qint64 a, qint64 b);
+    bool cleanUnused();
     bool accept();
     bool move(int step);
     bool render(const QString &dest, bool preview=false) const;

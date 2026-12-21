@@ -1,3 +1,4 @@
+#include <QDir>
 #include "timeline.h"
 #include <QProcess>
 #include <QStandardPaths>
@@ -49,6 +50,22 @@ int main() {
         EditProject p;
         CHECK(p.create(db,src));
         CHECK(p.peaks(src).size()==4096);
+        EditProject variants;
+        const auto another=dir.filePath("variants.rse");
+        CHECK(variants.create(another,src) && variants.propose(gen,0,rate,0,{}));
+        CHECK(variants.saveVariant("Take 1"));
+        CHECK(variants.open(another) && variants.variants(1,rate).isEmpty());
+        const auto saved=variants.variants(0,rate);
+        CHECK(saved.size()==1);
+        CHECK(variants.propose(gen,rate/2,rate,0,{}));
+        CHECK(variants.open(another));
+        auto files=QDir(another+".parts");
+        CHECK(files.entryList(QDir::Files).size()==2);
+        CHECK(variants.cleanUnused() && files.entryList(QDir::Files).size()==1);
+        auto id1=saved.first().toObject()["id"].toString();
+        CHECK(variants.recallVariant(id1,0,rate) && variants.accept());
+        CHECK(variants.variants(0,rate).isEmpty() && !variants.recallVariant(id1,0,rate));
+        CHECK(variants.move(-1) && variants.cleanUnused() && variants.move(1));
         const auto drums=dir.filePath("drums.wav"), replacement=dir.filePath("new.wav");
         fixture(drums,rate,channels,rate,0);
         fixture(replacement,rate,channels,rate,300);

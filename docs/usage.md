@@ -75,3 +75,5 @@ Use Local analysis on an accepted 1–120 second PCM project. Select the destina
 - **VoxCPM2** uses voxcpm, CPU, ten steps and guidance 2.0. Voice references and denoiser downloads are disabled. Neither speech operation is singing or translation.
 
 Enter one short line, a seed and level. Only the generated clip is resampled to the project rate. Overlong, silent or clipping layers fail. Each successful job exports layer.wav and a full mix.wav in its own folder. Loop B previews the selection with in-range fades. Accept explicitly or leave the project untouched. The standalone mix export precedes the editor's additional selection edge fades.
+
+Use **Variants → Keep variant** to name a preview before generating another. Reopen the saved project and select the same interval to compare takes. A different project revision hides older takes to prevent stale edits. **Clean unused patches** removes unreferenced, hash-matching audio chunks in this project only. Keep the project closed in other windows while cleaning. Saved takes and redo history are retained.

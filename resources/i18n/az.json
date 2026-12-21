@@ -342,5 +342,9 @@
   "Check audio rights": "1–47 saniyə seçin. Stable Audio 1.0 icma lisenziyası üzrə bu istifadəyə icazəniz varmı?",
   "Stock voice": "Hazır səs",
   "New layer text": "Yeni qat mətni (1–500 simvol)",
-  "Layer level": "Qat səviyyəsi (%)"
+  "Layer level": "Qat səviyyəsi (%)",
+  "Variants": "Variantlar",
+  "Keep variant": "Variantı saxla",
+  "Clean unused patches": "İstifadəsiz səs parçalarını təmizlə",
+  "Name": "Ad"
 }

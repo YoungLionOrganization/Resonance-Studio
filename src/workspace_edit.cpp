@@ -189,6 +189,9 @@ void Workspace::editSelection() {
     auto *undo=button("Undo");
     auto *redo=button("Redo");
     auto *exportWav=button("Export WAV");
+    auto *variants=new QPushButton(trKey("Variants"));
+    navigation->addWidget(variants);
+    variants->setAutoDefault(false);
     auto *status=new QLabel(trKey("Edit format"));
     status->setWordWrap(true);
     status->setTextFormat(Qt::PlainText);
@@ -300,7 +303,7 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
+        for (QWidget *widget : QList<QWidget*>{variants,analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
@@ -472,6 +475,36 @@ void Workspace::editSelection() {
         b->setEnabled(true);
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
+    });
+    connect(variants,&QPushButton::clicked,&dialog,[&] {
+        const auto left=edit.frame(wave->start);
+        const auto right=wave->end==duration?edit.frames():edit.frame(wave->end);
+        const auto list=edit.variants(left,right);
+        QMenu menu(&dialog);
+        auto *keep=menu.addAction(trKey("Keep variant"));
+        keep->setEnabled(accept->isEnabled());
+        auto *clean=menu.addAction(trKey("Clean unused patches"));
+        menu.addSeparator();
+        for (const auto &value : list) {
+            const auto item=value.toObject();
+            auto *action=menu.addAction(item["label"].toString().replace("&","&&"));
+            action->setData(item["id"].toString());
+        }
+        auto *choice=menu.exec(variants->mapToGlobal(variants->rect().bottomLeft()));
+        if (!choice) return;
+        if (choice==keep) {
+            const auto label=QInputDialog::getText(&dialog,trKey("Keep variant"),trKey("Name"));
+            if (!label.isEmpty() && !edit.saveVariant(label)) failed();
+        } else if (choice==clean) {
+            if (QMessageBox::question(&dialog,windowTitle(),trKey("Clean unused patches"),
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes && !edit.cleanUnused()) failed();
+        } else {
+            reset();
+            if (!edit.recallVariant(choice->data().toString(),left,right) || !edit.render(after,true)) return failed();
+            b->setEnabled(true);
+            accept->setEnabled(true);
+            status->setText(choice->text());
+        }
     });
     auto commit=[&](int step) {
         if (!(step ? edit.move(step) : edit.accept())) { status->setText(trKey("Edit unavailable")); return; }

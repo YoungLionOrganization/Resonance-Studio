@@ -342,5 +342,9 @@
   "Check audio rights": "Select 1–47 seconds. Are you authorized for this use under the Stable Audio 1.0 Community License?",
   "Stock voice": "Stock voice",
   "New layer text": "New layer text (1–500 characters)",
-  "Layer level": "Layer level (%)"
+  "Layer level": "Layer level (%)",
+  "Variants": "Variants",
+  "Keep variant": "Keep variant",
+  "Clean unused patches": "Clean unused patches",
+  "Name": "Name"
 }

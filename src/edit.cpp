@@ -132,12 +132,14 @@ bool EditProject::open(const QString &path, const QString &relocate) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size()>16*1024*1024) return false;
     const auto next=QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
     QFile input(relocate.isEmpty()?next["source"].toString():relocate);
     Wave w;
     auto head=next["head"].toInt(-1);
     if ((next["version"]!=1 && next["version"]!=2) || !next["history"].isArray() || head<0 ||
         head>next["history"].toArray().size() || next["revision"].toInteger(-1)<0 ||
         !QFileInfo(input).isFile() || !w.read(input) || !matches(w,input,next)) return false;
+    if (next.contains("variants") && !next["variants"].isArray()) return false;
     if (next.contains("sections") && !next["sections"].isArray()) return false;
     QSet<QString> ids;
     for (const auto &value : next["sections"].toArray()) {
@@ -239,6 +241,8 @@ bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expec
     QFile base(temp.filePath("base.wav"));
     Wave original;
     if (!original.read(base) || !base.seek(original.offset+a*w.stride)) return false;
+    QLockFile lock(file+".lock");
+    if (!lock.tryLock(0)) return false;
     QTemporaryFile data(chunk("pending-XXXXXX"));
     if (!data.open()) return false;
     Hash hash(Hash::Sha256);
@@ -274,6 +278,67 @@ bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expec
         if (!existing.open(QIODevice::ReadOnly) || digest(existing)!=key) return false;
     }
     pending={{"a",a},{"b",b},{"chunk",key},{"recipe",recipe},{"base",revision()}};
+    return true;
+}
+
+bool EditProject::saveVariant(QString label) {
+    label=label.trimmed();
+    if (pending.isEmpty() || label.isEmpty() || pending["base"].toInteger()!=revision()) return false;
+    auto item=pending;
+    item["label"]=label;
+    item["id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    auto next=doc;
+    auto list=next["variants"].toArray();
+    list.append(item);
+    next["variants"]=list;
+    next["version"]=2;
+    if (!save(next)) return false;
+    pending=item;
+    return true;
+}
+
+QJsonArray EditProject::variants(qint64 a, qint64 b) const {
+    QJsonArray out;
+    if (!writable(a,b)) return out;
+    for (const auto &value : doc["variants"].toArray()) {
+        const auto item=value.toObject();
+        if (item["base"].toInteger(-1)==revision() && item["a"].toInteger(-1)==a &&
+            item["b"].toInteger(-1)==b && !QUuid(item["id"].toString()).isNull())
+            out.append(item);
+    }
+    return out;
+}
+
+bool EditProject::recallVariant(const QString &id, qint64 a, qint64 b) {
+    pending={};
+    for (const auto &item : variants(a,b)) {
+        if (item.toObject()["id"]==id) {
+            pending=item.toObject();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EditProject::cleanUnused() {
+    QLockFile lock(file+".lock");
+    if (!lock.tryLock(0) || QFileInfo(file+".parts").isSymLink()) return false;
+    QFile current(file);
+    if (!current.open(QIODevice::ReadOnly) || current.size()>16*1024*1024 ||
+        QJsonDocument::fromJson(current.readAll()).object()!=doc) return false;
+    QSet<QString> used{pending.value("chunk").toString()};
+    for (const auto &group : {doc["history"].toArray(),doc["variants"].toArray()})
+        for (const auto &value : group) used.insert(value.toObject()["chunk"].toString());
+    const QDir directory(file+".parts");
+    const auto files=directory.entryInfoList(QDir::Files|QDir::NoSymLinks);
+    for (const auto &entry : files) {
+        const auto key=entry.fileName();
+        if (key.size()!=64 || used.contains(key) || entry==QFileInfo(source())) continue;
+        QFile candidate(entry.absoluteFilePath());
+        if (!candidate.open(QIODevice::ReadOnly) || digest(candidate)!=key) continue;
+        candidate.close();
+        if (!candidate.remove()) return false;
+    }
     return true;
 }
 
