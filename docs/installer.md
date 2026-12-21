@@ -234,3 +234,14 @@ bash "$desktop/register.sh" install
 ```
 
 A different installation owning the same desktop ID is left alone. Resolve that conflict before registering another prefix. Repair does not modify projects, environments or models. Offline maintenance cannot offer an update or optional component source without an available repository. Do not choose removal to check for updates. Plasma 6 search, taskbar grouping, pinning, Wayland, dark theme and HiDPI acceptance remain open.
+
+#### Local artifact evidence
+
+Debian 13 x86_64, Qt 6.8.3 and IFW 4.7, ACE dce621408bee8c31b4fcf4811682eb9359e1bc94. Local compiled setup from e1fb33476804d380d83beb1352df2b135857f6de2f05b16ba8e7c4035d66b30e was 93,569,185 bytes, SHA-256 357a4ccea8a193b3e4e4fe7266c41062616c326f77afd1a657da7daaf95ff60b. This unsigned trial is never promoted. Verify a hosted candidate separately.
+
+The original v0.1.0 installation accepted the migration script. Both launchers also passed desktop-file-validate on fresh 0.1.1 setup at a Unicode prefix with spaces. Under Xvfb, gio launch opened both intended executables with WM_CLASS instances resonance-studio and ResonanceMaintenanceTool. No working audio server. A second isolated public v0.1.0 setup updated from a local repogen directory built from the exact 0.1.1 component tree. All three component versions advanced, the Studio executable matched the clean 0.1.1 install byte-for-byte, CLI help and worker protocol 1 startup passed. Purge removed both launchers, then reinstalling the signed original restored all three 0.1.0 components. A private user sentinel survived both operations. No public update repository was used.
+
+| X11 capture | v0.1.0 | Local maintenance build |
+|---|---|---|
+| Setup | [Before](installer-linux/setup-before.png) | [After](installer-linux/setup-after.png) |
+| Maintenance | [Before](installer-linux/maintenance-before.png) | [After](installer-linux/maintenance-after.png) |
