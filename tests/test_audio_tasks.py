@@ -91,3 +91,16 @@ def test_cleanup_requires_pinned_archive_and_changed_output(tmp_path):
         execute(dict(id='test', params=dict(model=CLEAN, directory=str(tmp_path), source=str(path))), None)
     with pytest.raises(ValueError, match='Invalid output'):
         inspect_output(path, tmp_path, CLEAN)
+
+
+def test_layer_boundaries_and_rights():
+    from backends.ace_step.clips import validate, QWEN, EFFECT
+    params = dict(start=0, end=48000, model=EFFECT, text='chimes', seed=43, level=25)
+    with pytest.raises(ValueError):
+        validate(params, 48000, 48000)
+    validate(dict(params, licensed=True), 48000, 48000)
+    with pytest.raises(ValueError):
+        validate(dict(params, licensed=True, end=48001), 48000, 48000)
+    with pytest.raises(ValueError):
+        validate(dict(params, model=QWEN, speaker='Zenfira'), 48000, 48000)
+    validate(dict(params, model=QWEN, speaker='Ryan'), 48000, 48000)

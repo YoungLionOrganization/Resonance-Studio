@@ -338,5 +338,9 @@
   "Full track": "Tüm parça",
   "Selection waveform": "Seçim dalga biçimi",
   "Snap to beat": "Vuruşa hizala",
-  "Waveform keys": "Sol/sağ ok başlangıcı, Shift ile bitişi 1 ms taşır."
+  "Waveform keys": "Sol/sağ ok başlangıcı, Shift ile bitişi 1 ms taşır.",
+  "Check audio rights": "1–47 saniye seçin. Stable Audio 1.0 topluluk lisansı kapsamında bu kullanım için yetkiniz var mı?",
+  "Stock voice": "Hazır ses",
+  "New layer text": "Yeni katman metni (1–500 karakter)",
+  "Layer level": "Katman düzeyi (%)"
 }

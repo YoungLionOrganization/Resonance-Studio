@@ -65,3 +65,13 @@ Focus the waveform and use Left or Right to move the start by 1 ms. Hold Shift t
 ### Speech cleanup (26.7, experimental)
 
 Choose DeepFilterNet3 explicitly under Local analysis for 48 kHz speech in a compatible CPU-only environment with a current PyTorch weights-only loader and DeepFilterNet installed. Point it to a folder containing the unmodified [DeepFilterNet3.zip](https://github.com/Rikorose/DeepFilterNet/tree/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/models) from that revision. The adapter checks the Git blob ID before extraction. No model redistribution. Audio is processed with the upstream delay compensation and must retain its shape. Audition the selected part in Loop B before accepting. The exported full clean.wav can also serve as a separate transcription source. Actual model quality, residual delay and weight license review remain open.
+
+### 26.9–26.11 · Experimental clip layers
+
+Use Local analysis on an accepted 1–120 second PCM project. Select the destination first. Choose a local snapshot matching backends/ace_step/clip_models.py. No automatic downloads. Use an isolated CPU environment with current PyTorch and torchaudio, plus the applicable model package. These integrations still require real model and listening tests.
+
+- **stable-audio-open-1.0** uses diffusers. Provide an English effect prompt. Confirm your own rights under the gated Stability license. Duration is the selection length, 1–47 seconds. CPU float32, 100 steps.
+- **Qwen3-TTS-12Hz-1.7B-CustomVoice** uses qwen-tts and the stock Ryan or Vivian speaker with automatic language selection.
+- **VoxCPM2** uses voxcpm, CPU, ten steps and guidance 2.0. Voice references and denoiser downloads are disabled. Neither speech operation is singing or translation.
+
+Enter one short line, a seed and level. Only the generated clip is resampled to the project rate. Overlong, silent or clipping layers fail. Each successful job exports layer.wav and a full mix.wav in its own folder. Loop B previews the selection with in-range fades. Accept explicitly or leave the project untouched. The standalone mix export precedes the editor's additional selection edge fades.

@@ -8,8 +8,12 @@ import wave
 
 if __package__:
     from .speech_models import PINS
+    from .clip_models import CLIPS
+    from . import clips
 else:
     from speech_models import PINS
+    from clip_models import CLIPS
+    import clips
 
 STEMS = ('drums', 'bass', 'other', 'vocals')
 DEMUCS = 'hdemucs_high_trained'
@@ -159,7 +163,7 @@ def execute(request, emit):
     params = request['params']
     model = params['model']
     job = request['id']
-    if model not in (*PINS, DEMUCS, CLEAN) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
+    if model not in (*PINS, *CLIPS, DEMUCS, CLEAN) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
         raise ValueError('Unknown model or job')
     directory = Path(params['directory'])
     if not directory.is_absolute() or not directory.is_dir():
@@ -172,7 +176,10 @@ def execute(request, emit):
         raw = bytearray(src.readframes(n))
         if len(raw) != n * channels * 2:
             raise ValueError('Truncated input')
-    if model == CLEAN:
+    if model in CLIPS:
+        clips.validate(params, n, rate)
+        verify(directory, CLIPS[model]['files'])
+    elif model == CLEAN:
         if rate != 48000:
             raise ValueError('Use 48 kHz speech')
         verify(directory, {CLEAN + '.zip': CLEAN_BLOB})
@@ -194,7 +201,10 @@ def execute(request, emit):
         os.environ['TRANSFORMERS_OFFLINE'] = '1'
         import torch
         audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
-        if model == CLEAN:
+        if model in CLIPS:
+            layer_args = (params, directory, audio, rate, stage)
+            clips.layer(*layer_args)
+        elif model == CLEAN:
             clean_speech(audio, stage, directory)
         elif model == DEMUCS:
             separate(audio, rate, stage, directory / (model + '.safetensors'), emit)
@@ -213,7 +223,7 @@ def run_task(request, emit):
         from .system_probe import system_memory
     else:
         from system_probe import system_memory
-    required = {CLEAN: 4, DEMUCS: 4, 'whisper-large-v3-turbo': 7, 'Qwen3-ASR-1.7B': 12}
+    required = {clips.QWEN: 12, clips.VOX: 12, clips.EFFECT: 12, CLEAN: 4, DEMUCS: 4, 'whisper-large-v3-turbo': 7, 'Qwen3-ASR-1.7B': 12}
     model = request.get('params', {}).get('model')
     if model not in required:
         raise ValueError('Unsupported local model')

@@ -313,12 +313,44 @@ void Workspace::editSelection() {
             return;
         }
         const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
-            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3"},0,false);
+            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3",
+             "stable-audio-open-1.0","Qwen3-TTS-12Hz-1.7B-CustomVoice","VoxCPM2"},0,false);
         if (model.isEmpty()) return;
         const auto suggested=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model);
         const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
         if (directory.isEmpty()) return;
         QJsonObject params{{"model",model},{"directory",directory},{"source",before},{"revision",edit.revision()}};
+        if (model.startsWith("Qwen3-TTS") || model=="VoxCPM2" || model=="stable-audio-open-1.0") {
+            const auto left=edit.frame(wave->start);
+            const auto right=wave->end==duration?edit.frames():edit.frame(wave->end);
+            if (!edit.writable(left,right)) {
+                status->setText(trKey("Check range and section locks"));
+                return;
+            }
+            params["start"]=left;
+            params["end"]=right;
+            if (model=="stable-audio-open-1.0") {
+                if (right-left<edit.rate() || right-left>47*edit.rate() ||
+                    QMessageBox::question(&dialog,model,trKey("Check audio rights"),
+                        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) {
+                    status->setText(trKey("Check audio rights"));
+                    return;
+                }
+                params["licensed"]=true;
+            } else if (model.startsWith("Qwen3-TTS")) {
+                const auto speaker=QInputDialog::getItem(&dialog,model,trKey("Stock voice"),{"Ryan","Vivian"},0,false);
+                if (speaker.isEmpty()) return;
+                params["speaker"]=speaker;
+            }
+            const auto line=QInputDialog::getMultiLineText(&dialog,model,trKey("New layer text"));
+            if (line.trimmed().isEmpty() || line.size()>500) return;
+            params["text"]=line;
+            bool ok=false;
+            params["seed"]=QInputDialog::getInt(&dialog,model,"Seed",0,0,2147483647,1,&ok);
+            if (!ok) return;
+            params["level"]=QInputDialog::getInt(&dialog,model,trKey("Layer level"),25,1,100,1,&ok);
+            if (!ok) return;
+        }
         if (model=="hdemucs_high_trained") {
             const auto digest=QInputDialog::getText(&dialog,model,"SHA-256").trimmed().toLower();
             if (!QRegularExpression("^[0-9a-f]{64}$").match(digest).hasMatch()) return;
@@ -380,16 +412,21 @@ void Workspace::editSelection() {
         if (record.request["op"]=="audio_task") {
             const auto folder=QDir(record.request["output"].toString()).filePath(record.request["id"].toString());
             status->setText(trKey("Export analysis")+" — "+folder);
-            if (record.request["params"].toObject()["model"]=="DeepFilterNet3") {
-                const auto path=QDir(folder).filePath("clean.wav");
+            auto recipe=record.request["params"].toObject();
+            const bool layer=recipe.contains("level");
+            if (layer || recipe["model"]=="DeepFilterNet3") {
+                const auto path=QDir(folder).filePath(layer?"mix.wav":"clean.wav");
+                recipe.remove("directory");
+                recipe.remove("source");
+                recipe["job"]=record.request["id"];
+                recipe["target"]=layer?"layer":"speech";
                 if (edit.propose(path,edit.frame(wave->start),
                         wave->end==duration?edit.frames():edit.frame(wave->end),
-                        record.request["params"].toObject()["revision"].toInteger(),
-                        {{"model","DeepFilterNet3"},{"target","speech"},{"job",record.request["id"]}})
+                        recipe["revision"].toInteger(),recipe)
                         && edit.render(after,true)) {
                     b->setEnabled(true);
                     accept->setEnabled(true);
-                }
+                } else status->setText(trKey("Edit unavailable"));
                 return;
             }
             QFile text(QDir(folder).filePath("transcript.txt"));

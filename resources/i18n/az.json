@@ -338,5 +338,9 @@
   "Full track": "Bütün trek",
   "Selection waveform": "Seçim dalğa forması",
   "Snap to beat": "Vuruşa uyğunlaşdır",
-  "Waveform keys": "Sol/sağ ox başlanğıcı, Shift ilə sonu 1 ms dəyişir."
+  "Waveform keys": "Sol/sağ ox başlanğıcı, Shift ilə sonu 1 ms dəyişir.",
+  "Check audio rights": "1–47 saniyə seçin. Stable Audio 1.0 icma lisenziyası üzrə bu istifadəyə icazəniz varmı?",
+  "Stock voice": "Hazır səs",
+  "New layer text": "Yeni qat mətni (1–500 simvol)",
+  "Layer level": "Qat səviyyəsi (%)"
 }
