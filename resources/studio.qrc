@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/studio">
+    <file alias="studio.png">../packaging/desktop/studio-256.png</file>
     <file>i18n/en.json</file>
     <file>i18n/tr.json</file>
     <file>i18n/az.json</file>

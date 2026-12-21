@@ -391,3 +391,4 @@ Record new results in docs/runtime-priorities.md (measurements and open work), d
   - [ ] 28.12 Snap confined runtime — [Architecture L1263–L1265](ARCHITECTURE.md#L1263-L1265)
   - [ ] 28.13 Index stable release — [Architecture L1267–L1269](ARCHITECTURE.md#L1267-L1269)
   - [ ] 28.14 Qualify next patch — [Architecture L1271–L1273](ARCHITECTURE.md#L1271-L1273)
+  - [ ] 28.15 Linux per-user launchers and IFW accessibility — [Architecture L1275–L1277](ARCHITECTURE.md#L1275-L1277)

@@ -1,0 +1,9 @@
+QWizard { background-color: palette(window); color: palette(window-text); }
+QWizardPage { padding: 0.55em; }
+QPushButton { padding: 0.32em 0.7em; min-height: 1.5em; }
+QLineEdit, QComboBox { padding: 0.28em; min-height: 1.4em; }
+QPushButton:focus, QLineEdit:focus, QTreeView:focus, QRadioButton:focus {
+    border: 2px solid palette(highlight);
+}
+QTreeView::item { min-height: 1.8em; }
+QProgressBar { min-height: 1.5em; text-align: center; }

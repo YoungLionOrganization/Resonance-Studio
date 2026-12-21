@@ -1271,3 +1271,7 @@ P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver index stable release.
 ### 28.14 Qualify next patch
 
 P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver qualify next patch. Reproduce a real regression, add test, forward-port, check unused semver and exact candidate before release. Evidence pending in docs/delivery.md under 28.14.
+
+### 28.15 Linux per-user launchers and IFW accessibility
+
+P0 · maintenance · Requires 28.1. [Issue #6](https://github.com/YoungLionOrganization/Resonance-Studio/issues/6). Own two XDG entries per installing account, scope repair and removal to the selected prefix, preserve personal data. Test both wizards, application search, launch, upgrade, pinning and purge on Plasma Wayland. Record artifact hash, screenshots and limitations in docs/installer.md. Desktop acceptance pending.

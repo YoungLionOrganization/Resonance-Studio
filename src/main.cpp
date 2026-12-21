@@ -2,6 +2,7 @@
 #include "local_session.h"
 #include <QApplication>
 #include <QSettings>
+#include <QIcon>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cstdio>
@@ -13,6 +14,10 @@ int main(int argc, char **argv)
     app.setApplicationName("Resonance Studio");
     app.setApplicationVersion("0.1.0");
     app.setStyle("Fusion");
+#ifdef Q_OS_LINUX
+    app.setDesktopFileName("xyz.younglion.ResonanceStudio");
+    app.setWindowIcon(QIcon(":/studio/studio.png"));
+#endif
     const auto arguments=app.arguments();
     const bool smoke=arguments.contains("--smoke-test");
     const bool headless=arguments.contains("--headless");
