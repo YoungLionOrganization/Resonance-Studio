@@ -55,3 +55,9 @@ Unsigned local artifacts. No repository, AUR or COPR submission. CI 50642069282 
 | AppImage | 06dfeca9fe5f88e50d3a86e4c3d4354bd0ad3ccee9b8d3a605726aeb72f47c83 | Debian extract-and-run passed. FUSE mount denied |
 
 All rows still require real desktop playback, prior-version upgrade, rollback, clean target qualification and distribution approval. Native signing requires project keys and product-specific repository routing. Never redirect another product's aliases. No application updater is shipped in these derivatives.
+
+### 28.10–28.12 · Sandbox package attempts
+
+Flatpak 1.16 on Debian, KDE 6.10 SDK. The first container denied nested namespaces. A user-local build with bubblewrap enabled compiled the v0.1.0 archive, passed the Python worker ready check and ran offscreen Studio and CLI inside flatpak build. Exported commit 56416a0686a7b37e5977ea35c1c9a4ed928969aacbcece83ecd37ae2091e70bb, unsigned local bundle SHA-256 4fdcad54d5b0f34e3738c07478dd2c6dd23f2b8604f4b974de61db75f5e6b763. User installation stopped at the system bus parental controls query. No installed-runtime or Flathub claim.
+
+Snapcraft 8.14.5 in a disposable core24 container built the strict devel amd64 snap after adding make and selecting the source subdirectory. SHA-256 1a73adfeac7d02855e9633b2530372446362d0dd1939eb4a01b58740ada801eb. Unused library warnings require review. No snapd installation or store submission. Both channels still need portal access, desktop menu verification, offline startup with packaged Python, persistent model storage, driver and audio device tests, upgrade, data retention and rollback.

@@ -1,0 +1,28 @@
+name: younglion-resonance-studio
+base: core24
+version: '0.1.0'
+summary: Local music studio for ACE-Step
+description: |
+  Native Qt desktop, audio library and queue for local music production.
+  Experimental offline packaging. No model weights are bundled.
+grade: devel
+confinement: strict
+license: GPL-3.0-only
+apps:
+  younglion-resonance-studio:
+    command: usr/bin/resonance-studio
+    plugs: [audio-playback, desktop, desktop-legacy, opengl, wayland, x11]
+    environment:
+      QT_PLUGIN_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/qt6/plugins
+      QT_QPA_PLATFORMTHEME: xdgdesktopportal
+      PATH: $SNAP/usr/bin:$PATH
+      PYTHONHOME: $SNAP/usr
+parts:
+  studio:
+    plugin: cmake
+    source-subdir: younglion-resonance-studio-v0.1.0
+    source: https://github.com/YoungLionOrganization/Resonance-Studio/releases/download/v0.1.0/younglion-resonance-studio-v0.1.0-source.zip
+    source-checksum: sha256/27df342d0b01556ed951c130e3b2b00fe5a51064e1c997a0170e646b13c2c5e1
+    cmake-parameters: [-DBUILD_TESTING=OFF, -DCMAKE_INSTALL_PREFIX=/usr]
+    build-packages: [make, g++, cmake, qt6-base-dev, qt6-multimedia-dev]
+    stage-packages: [python3, libqt6multimedia6, libqt6widgets6, qt6-qpa-plugins, qt6-wayland, libgl1, libpulse0]

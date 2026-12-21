@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [arch, deb, rpm, appimage]
+        channel: [arch, deb, rpm, appimage, flatpak, snap]
     steps:
       - name: Fetch exact recipe revision
         env:
@@ -51,6 +51,23 @@ jobs:
               run debian:13-slim bash -ec 'bash /recipes/check-deb.sh /out/*.deb'
               ;;
             rpm) run fedora:44 bash /recipes/check-rpm.sh ;;
+            flatpak)
+              sudo apt-get update
+              sudo apt-get install -y flatpak flatpak-builder elfutils appstream-compose unzip
+              flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+              flatpak-builder --disable-rofiles-fuse --user --install-deps-from=flathub --assumeyes --repo=repo build packaging/linux/flatpak/xyz.younglion.ResonanceStudio.yml
+              flatpak build build env QT_QPA_PLATFORM=offscreen resonance-studio --smoke-test
+              flatpak build-bundle repo out/studio.flatpak xyz.younglion.ResonanceStudio master
+              ;;
+            snap)
+              docker run --rm --entrypoint bash -v "$PWD/packaging/linux/snap:/recipe:ro" -v "$PWD/out:/out" ghcr.io/canonical/snapcraft:8_core24 -ec '
+                apt-get update
+                mkdir -p /tmp/project/snap
+                cd /tmp/project
+                cp /recipe/snapcraft.yaml snap/
+                snapcraft pack --destructive-mode
+                cp *.snap /out/'
+              ;;
             appimage)
               sudo apt-get update
               sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxcb-cursor0 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0
