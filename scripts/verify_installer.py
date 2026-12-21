@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import shutil
 import tempfile
 import time
 import uuid
@@ -215,6 +216,18 @@ def main():
             case("install", lambda: run("install",[executable,*common,"--root",prefix,"install",STUDIO,RUNTIME,MCP]))
             native,data,maintenance = installed_paths(prefix)
             suffix = ".exe" if os.name == "nt" else ""
+            entries = [user / "data/applications" / (name + ".desktop") for name in
+                       ("xyz.younglion.ResonanceStudio", "ResonanceMaintenanceTool")]
+            def check_launchers():
+                for entry, binary in zip(entries, [native / "resonance-studio", maintenance]):
+                    text = entry.read_text(encoding="utf-8")
+                    assert f'Exec="{binary}"' in text and "Terminal=false" in text
+                    icon = next(line[5:] for line in text.splitlines() if line.startswith("Icon="))
+                    assert (user / "data/icons/hicolor/scalable/apps" / (icon + ".svg")).is_file()
+                    if shutil.which("desktop-file-validate"):
+                        run(entry.stem, ["desktop-file-validate", entry])
+            if sys.platform.startswith("linux"):
+                case("xdg-launchers", check_launchers)
             def check_payload():
                 assert not (data / "runtime/python").exists(), "Bundled Python in thin setup"
                 if os.name == "nt":
@@ -295,6 +308,8 @@ def main():
                 report["cases"].append({"name":"reinstall/update","status":"NOT TESTED","reason":"No local repository supplied"})
             case("purge",lambda:run("purge",[maintenance,*common,"purge"]))
             def preserved():
+                if sys.platform.startswith("linux"):
+                    assert not any(entry.exists() for entry in entries), "Owned launcher left after purge"
                 assert all(p.read_bytes()==b"must survive" for p in sentinels)
                 # On Windows IFW can remove its running maintenance executable
                 # from a child process after the purge command returns.

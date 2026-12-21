@@ -215,3 +215,22 @@ Runtime Setup displays the detected NVIDIA driver and a conservative CUDA 12.8 r
 ### Public ACE pin for hosted candidate
 
 The historical local revision `f36ff660abc7b03aba2d88524f42638e2826793b` could not be fetched from public upstream (Actions `not our ref`, canonical GitHub API 422). Hosted builds now explicitly select `ACE-Music/ACE-Step-1.5` tag `v0.1.8`, immutable commit `dce621408bee8c31b4fcf4811682eb9359e1bc94`, and verify that the fetched tag resolves to exactly that SHA. Historical GPU measurements are not evidence for this new inference target. Its upstream project declares Python >=3.11,<3.13; ABI3 import checks on newer Python do not prove inference support. Local builds may keep the historically qualified source with an explicit revision. Physical inference and dependency qualification on the hosted pin remain required.
+
+### 28.15 · Linux desktop integration (#6)
+
+The public v0.1.0 x86_64 setup (SHA-256 67aa63d74373db0eebbaa19f3937a072b699da9d117d7a94e9cf23061dc2b229) installed both binaries without desktop files in a clean Debian 13 account directory. Keep that signed release unchanged. The maintenance change adds two user menu entries, independent icons, a Studio desktop ID and installer branding. A private prefix must be writable by the installing user. Use the same account and XDG_DATA_HOME for maintenance.
+
+For a new setup, repair missing launchers with the installed script. For a legacy 0.1.0 installation, first copy the desktop files from a reviewed maintenance checkout as shown. Legacy IFW has no corresponding undo operation, so run the remove command before uninstalling that version.
+
+```bash
+prefix="$HOME/YoungLion/ResonanceStudio"  # adjust for a custom location
+desktop="$prefix/share/resonance-studio/desktop"
+# Legacy setup only, from the repository root
+mkdir -p "$desktop"
+cp packaging/desktop/{register.sh,*.svg,*.png} "$desktop/"
+bash "$desktop/register.sh" install
+# Before purging a legacy installation
+# bash "$desktop/register.sh" remove
+```
+
+A different installation owning the same desktop ID is left alone. Resolve that conflict before registering another prefix. Repair does not modify projects, environments or models. Offline maintenance cannot offer an update or optional component source without an available repository. Do not choose removal to check for updates. Plasma 6 search, taskbar grouping, pinning, Wayland, dark theme and HiDPI acceptance remain open.
