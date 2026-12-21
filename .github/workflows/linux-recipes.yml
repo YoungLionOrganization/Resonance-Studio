@@ -70,7 +70,7 @@ jobs:
               ;;
             appimage)
               sudo apt-get update
-              sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxcb-cursor0 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0
+              sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxrandr2 libgssapi-krb5-2 libdbus-1-3 libglib2.0-0t64 libatomic1 libegl1 libgl1 libglx0 libfontconfig1 libx11-xcb1 libxcb-cursor0 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0
               python3 packaging/linux/portable.py assets out
               curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime
               bash packaging/linux/appimage/build.sh out/*.tar.zst runtime out/Studio.AppImage

@@ -37,13 +37,20 @@ def verify(release):
     return source, version, asset["sha256"]
 
 
+def require_player(log):
+    if b"No QtMultimedia backends found" in log or b"Failed to initialize QMediaPlayer" in log:
+        raise ValueError("Qt Multimedia backend unavailable. Check libXrandr and FFmpeg dependencies.")
+
+
 def smoke(prefix, env):
     for plugin in ("platforms/libqxcb.so", "platforms/libqwayland-generic.so",
                    "multimedia/libffmpegmediaplugin.so", "tls/libqopensslbackend.so"):
         if not (prefix / "plugins" / plugin).is_file():
             raise ValueError(f"Missing plugin {plugin}")
     for cmd in ([prefix / "bin/resonance-cli", "--help"], [prefix / "bin/resonance-studio", "--smoke-test"]):
-        subprocess.run(cmd, check=True, env=env, timeout=45, stdout=subprocess.DEVNULL)
+        result = subprocess.run(cmd, check=True, env=env, timeout=45,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        require_player(result.stderr)
     worker = prefix / "share/resonance-studio/backends/ace_step/local_worker.py"
     result = subprocess.run(["python3", "-I", "-B", worker], env=env, check=True,
                             input=b"", stdout=subprocess.PIPE, timeout=20)
