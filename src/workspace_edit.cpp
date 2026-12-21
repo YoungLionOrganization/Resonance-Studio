@@ -1,3 +1,4 @@
+#include "timeline.h"
 #include "workspace.h"
 #include "edit.h"
 #include "generation_request.h"
@@ -9,13 +10,23 @@ namespace {
 class Waveform final : public QWidget {
 public:
     QList<int> peaks;
-    int duration=1, start=0, end=1;
+    Timeline view;
+    int start=0, end=1;
     std::function<void(int,int)> select;
-    explicit Waveform(QWidget *parent) : QWidget(parent) { setMinimumHeight(110); }
+    explicit Waveform(QWidget *parent) : QWidget(parent) { setMinimumHeight(110); setFocusPolicy(Qt::StrongFocus); }
 private:
     int anchor=0;
     int timeAt(QMouseEvent *event) const {
-        return qBound(0,qRound(event->position().x()*duration/qMax(width(),1)),duration);
+        return view.position(event->position().x(),width());
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key()!=Qt::Key_Left && event->key()!=Qt::Key_Right)
+            return QWidget::keyPressEvent(event);
+        const auto delta=event->key()==Qt::Key_Left?-1:1;
+        if (event->modifiers() & Qt::ShiftModifier)
+            select(start,qBound(start,end+delta,view.duration));
+        else
+            select(qBound(0,start+delta,end),end);
     }
     void mousePressEvent(QMouseEvent *event) override { anchor=timeAt(event); }
     void mouseMoveEvent(QMouseEvent *event) override {
@@ -25,16 +36,23 @@ private:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.fillRect(rect(),palette().base());
-        const double scale=double(width())/duration;
+        const double scale=double(width())/(view.right-view.left);
+        if (hasFocus()) {
+            painter.setPen(palette().highlight().color());
+            painter.drawRect(rect().adjusted(0,0,-1,-1));
+        }
         auto color=palette().highlight().color();
         color.setAlpha(80);
-        painter.fillRect(QRectF(start*scale,0,(end-start)*scale,height()),color);
+        painter.fillRect(QRectF((start-view.left)*scale,0,(end-start)*scale,height()),color);
         painter.setPen(palette().text().color());
         if (peaks.isEmpty()) return;
         const int y=height()/2;
+        const auto bin=[&](int x) {
+            return (view.left+x/scale)*peaks.size()/view.duration;
+        };
         for (int x=0;x<width();++x) {
             int peak=0;
-            for (int j=x*peaks.size()/width(); j<((x+1)*peaks.size()+width()-1)/width();++j)
+            for (int j=qFloor(bin(x)); j<qMin(int(peaks.size()),qCeil(bin(x+1)));++j)
                 peak=qMax(peak,peaks.at(j));
             int h=qMax(1,peak*y/32768);
             painter.drawLine(x,y-h,x,y+h);
@@ -88,7 +106,9 @@ void Workspace::editSelection() {
     auto *layout=new QVBoxLayout(&dialog);
     auto *wave=new Waveform(&dialog);
     const int duration=int((edit.frames()*1000+edit.rate()-1)/edit.rate());
-    wave->duration=duration;
+    wave->view={duration,0,duration,0};
+    wave->setAccessibleName(trKey("Selection waveform"));
+    wave->setToolTip(trKey("Waveform keys"));
     layout->addWidget(wave);
     auto *range=new QHBoxLayout;
     layout->addLayout(range);
@@ -109,6 +129,34 @@ void Workspace::editSelection() {
     auto *saveMarker=new QPushButton(trKey("Save section"));
     saveMarker->setAutoDefault(false);
     range->addWidget(saveMarker);
+    auto *navigation=new QHBoxLayout;
+    layout->addLayout(navigation);
+    auto *zoom=new QPushButton(trKey("Zoom selection"));
+    auto *full=new QPushButton(trKey("Full track"));
+    auto *snap=new QCheckBox(trKey("Snap to beat"));
+    auto *tempo=new QSpinBox;
+    tempo->setRange(20,400);
+    tempo->setSuffix(" BPM");
+    tempo->setValue(120);
+    tempo->setEnabled(false);
+    for (auto *control : QList<QWidget*>{zoom,full,snap,tempo}) navigation->addWidget(control);
+    zoom->setAutoDefault(false);
+    full->setAutoDefault(false);
+    connect(zoom,&QPushButton::clicked,&dialog,[=] {
+        wave->view.zoom(wave->start,wave->end);
+        wave->update();
+    });
+    connect(full,&QPushButton::clicked,&dialog,[=] {
+        wave->view.zoom(0,duration);
+        wave->update();
+    });
+    connect(snap,&QCheckBox::toggled,&dialog,[=](bool enabled) {
+        tempo->setEnabled(enabled);
+        wave->view.bpm=enabled?tempo->value():0;
+    });
+    connect(tempo,&QSpinBox::valueChanged,&dialog,[=](int value) {
+        wave->view.bpm=snap->isChecked()?value:0;
+    });
     auto *prompt=new QPlainTextEdit(caption->toPlainText());
     auto *words=new QPlainTextEdit(lyrics->toPlainText());
     auto *inst=new QCheckBox(trKey("Instrumental"));
@@ -167,6 +215,8 @@ void Workspace::editSelection() {
         reset();
         wave->start=start->time().msecsSinceStartOfDay();
         wave->end=end->time().msecsSinceStartOfDay();
+        if (wave->start<wave->view.left || wave->end>wave->view.right)
+            wave->view.zoom(0,duration);
         wave->update();
     };
     connect(start,&QTimeEdit::timeChanged,&dialog,updateRange);

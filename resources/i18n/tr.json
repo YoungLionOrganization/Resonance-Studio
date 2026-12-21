@@ -333,5 +333,10 @@
   "Present, not verified": "Mevcut, doğrulanmadı",
   "Check free space and model folder": "Boş alanı ve model klasörünü kontrol edin",
   "Download speech model?": "Konuşma modeli indirilsin mi?",
-  "Free space": "Boş alan"
+  "Free space": "Boş alan",
+  "Zoom selection": "Seçimi büyüt",
+  "Full track": "Tüm parça",
+  "Selection waveform": "Seçim dalga biçimi",
+  "Snap to beat": "Vuruşa hizala",
+  "Waveform keys": "Sol/sağ ok başlangıcı, Shift ile bitişi 1 ms taşır."
 }

@@ -1,3 +1,4 @@
+#include "timeline.h"
 #include <QProcess>
 #include <QStandardPaths>
 #include "edit.h"
@@ -30,6 +31,14 @@ static QByteArray read(const QString &path) {
 }
 
 int main() {
+    Timeline view{60000,0,60000,0};
+    view.zoom(42000,58000);
+    CHECK(view.position(0,100)==42000 && view.position(100,100)==58000);
+    CHECK(view.position(50,100)==50000 && view.position(-1,100)==42000);
+    view.zoom(60000,42000);
+    CHECK(view.left==42000);
+    view.bpm=120;
+    CHECK(view.position(51,100)==50000 && view.position(52,100)==50500);
     for (int rate : {44100,48000}) for (int channels : {1,2}) {
         QTemporaryDir dir;
         const auto src=dir.filePath("src.wav"), gen=dir.filePath("gen.wav");

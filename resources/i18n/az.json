@@ -333,5 +333,10 @@
   "Present, not verified": "Mövcuddur, təsdiqlənməyib",
   "Check free space and model folder": "Boş yeri və model qovluğunu yoxlayın",
   "Download speech model?": "Nitq modeli endirilsin?",
-  "Free space": "Boş yer"
+  "Free space": "Boş yer",
+  "Zoom selection": "Seçimi böyüt",
+  "Full track": "Bütün trek",
+  "Selection waveform": "Seçim dalğa forması",
+  "Snap to beat": "Vuruşa uyğunlaşdır",
+  "Waveform keys": "Sol/sağ ox başlanğıcı, Shift ilə sonu 1 ms dəyişir."
 }

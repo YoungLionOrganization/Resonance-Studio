@@ -333,5 +333,10 @@
   "Present, not verified": "Present, not verified",
   "Check free space and model folder": "Check free space and model folder",
   "Download speech model?": "Download speech model?",
-  "Free space": "Free space"
+  "Free space": "Free space",
+  "Zoom selection": "Zoom selection",
+  "Full track": "Full track",
+  "Selection waveform": "Selection waveform",
+  "Snap to beat": "Snap to beat",
+  "Waveform keys": "Arrows adjust the start by 1 ms. Hold Shift to adjust the end."
 }
