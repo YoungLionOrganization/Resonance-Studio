@@ -53,7 +53,7 @@ jobs:
             rpm) run fedora:44 bash /recipes/check-rpm.sh ;;
             appimage)
               sudo apt-get update
-              sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxcb-cursor0 libopengl0 libxkbcommon-x11-0
+              sudo apt-get install -y desktop-file-utils squashfs-tools zstd libpulse0 libxcb-cursor0 libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0
               python3 packaging/linux/portable.py assets out
               curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime
               bash packaging/linux/appimage/build.sh out/*.tar.zst runtime out/Studio.AppImage

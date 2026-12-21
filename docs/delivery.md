@@ -41,3 +41,17 @@ Downloaded the Linux setup from the indexed GitHub URL on Debian 13 x86_64. SHA-
 On Debian 13 x86_64, run `python3 packaging/linux/portable.py RELEASE_DIR NEW_OUTPUT` with a verified release directory containing the public manifest, detached signature and Linux installer. Requires GNU tar, zstd, gpgv and Python 3.10–3.14. Use a disposable build environment. The script accepts the existing setup license prompts, extracts only the portable directories, omits IFW management and tests a fresh extraction under another path.
 
 The v0.1.0 trial produced 74,415,468 bytes, SHA-256 1d92487b2c0637ef9207fef1c5a87bb4fdcd2d27e30b7f0102ef2007966cafb3. Offscreen GUI, CLI and ABI3 worker startup passed. PulseAudio could not connect. This derivative has no distribution signature. Independent redistribution review, install and upgrade on clean distributions, playback, signed repository metadata and publication remain open. Do not append it to v0.1.0.
+
+### 28.3–28.9 · Local x86_64 trials from 0.1.0
+
+Unsigned local artifacts. No repository, AUR or COPR submission. CI 50642069282 passed Arch, Debian and Fedora. AppImage setup stopped at missing libxcb-icccm.so.4 on Ubuntu. The follow-up installs the IFW XCB runtime dependencies before extracting the signed setup.
+
+| Channel | SHA-256 | Observed scope |
+|---|---|---|
+| Arch source | 3c0c05064a299cf82eea43c6b5da331ebfda766b15f23e3d38037c29ce17efb0 | makepkg, pacman and repo-add in Arch containers |
+| Arch binary | 985edcaa10f7a5f789ad104af4837191647c2cad06362fffd3caec439cacf2e6 | Same container test, separate .SRCINFO |
+| Debian 13 | 058a7efaa09166709020f47d17d53aaa806299f296506dbd6e7db317e8848ba7 | Fresh apt install, Studio offscreen, CLI, worker ready, purge retained user file, local Packages and Release |
+| Fedora 44 | 252e2314bba80bfbb519cf087bc63f7c7949d394b6f241255af89743f6ae90ee | rpmbuild, fresh install, Studio offscreen, CLI, worker ready, rpm erase retained user file, createrepo_c |
+| AppImage | 06dfeca9fe5f88e50d3a86e4c3d4354bd0ad3ccee9b8d3a605726aeb72f47c83 | Debian extract-and-run passed. FUSE mount denied |
+
+All rows still require real desktop playback, prior-version upgrade, rollback, clean target qualification and distribution approval. Native signing requires project keys and product-specific repository routing. Never redirect another product's aliases. No application updater is shipped in these derivatives.
