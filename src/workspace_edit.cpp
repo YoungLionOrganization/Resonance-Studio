@@ -52,23 +52,34 @@ void Workspace::editSelection() {
     QMessageBox choose(QMessageBox::Question,trKey("Edit selection"),trKey("Choose edit source"),QMessageBox::Cancel,this);
     auto *fromLibrary=choose.addButton(trKey("Selected track"),QMessageBox::AcceptRole);
     fromLibrary->setEnabled(!track.isEmpty());
-    auto *browse=choose.addButton(trKey("Import WAV"),QMessageBox::ActionRole);
+    auto *browse=choose.addButton(trKey("Import audio"),QMessageBox::ActionRole);
     auto *open=choose.addButton(trKey("Open edit"),QMessageBox::ActionRole);
     choose.exec();
     auto failed=[&]{ QMessageBox::warning(this,windowTitle(),trKey("Edit unavailable")); };
     if (choose.clickedButton()==open) {
         auto path=QFileDialog::getOpenFileName(this,trKey("Open edit"),{},"*.rse");
         if (path.isEmpty()) return;
-        if (!edit.open(path)) return failed();
+        if (!edit.open(path)) {
+            const auto moved=QFileDialog::getOpenFileName(this,trKey("Locate matching source"),{},"*.wav");
+            if (moved.isEmpty() || !edit.open(path,moved)) return failed();
+        }
     } else {
         if (choose.clickedButton()!=browse && choose.clickedButton()!=fromLibrary) return;
         auto source=choose.clickedButton()==browse ?
-            QFileDialog::getOpenFileName(this,trKey("Import WAV"),{},"*.wav") : track;
+            QFileDialog::getOpenFileName(this,trKey("Import audio"),{},"Audio (*.wav *.mp3 *.aac *.m4a)") : track;
         if (source.isEmpty()) return;
         auto path=QFileDialog::getSaveFileName(this,trKey("New edit"),{},"*.rse");
         if (path.isEmpty()) return;
         if (!path.endsWith(".rse")) path+=".rse";
-        if (!edit.create(path,source)) return failed();
+        if (source.endsWith(".wav",Qt::CaseInsensitive)) {
+            if (!edit.create(path,source)) return failed();
+        } else {
+            if (QMessageBox::question(this,windowTitle(),trKey("Decode once"))!=QMessageBox::Yes) return;
+            if (!edit.importCompressed(path,source)) {
+                QMessageBox::warning(this,windowTitle(),trKey("Decode failed"));
+                return;
+            }
+        }
     }
 
     QDialog dialog(this);

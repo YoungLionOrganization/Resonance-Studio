@@ -1,3 +1,5 @@
+#include <QProcess>
+#include <QStandardPaths>
 #include <QUuid>
 #include <QSet>
 #include "edit.h"
@@ -100,11 +102,37 @@ bool EditProject::create(const QString &path, const QString &input) {
     return true;
 }
 
-bool EditProject::open(const QString &path) {
+bool EditProject::importCompressed(const QString &path, const QString &input) {
+    const auto suffix=QFileInfo(input).suffix().toLower();
+    if (suffix!="mp3" && suffix!="aac" && suffix!="m4a") return false;
+    const auto decoder=QStandardPaths::findExecutable("ffmpeg");
+    if (decoder.isEmpty() || QFileInfo::exists(path) || !QFileInfo(input).isFile()) return false;
+    QTemporaryDir stage(QFileInfo(path).absolutePath()+"/.decode-XXXXXX");
+    if (!stage.isValid()) return false;
+    const auto decoded=stage.filePath("decoded.wav");
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(decoder,{"-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-f",suffix=="m4a" ? "mov" : suffix,"-i",QFileInfo(input).absoluteFilePath(),
+        "-map","0:a:0","-map_metadata","-1","-c:a","pcm_s16le","-bitexact",decoded});
+    if (!process.waitForFinished(120000)) {
+        process.kill();
+        process.waitForFinished();
+        return false;
+    }
+    const auto pcm=path+".source.wav";
+    if (process.exitStatus()!=QProcess::NormalExit || process.exitCode()!=0 ||
+        !QFile::rename(decoded,pcm)) return false;
+    if (create(path,pcm)) return true;
+    QFile::remove(pcm);
+    return false;
+}
+
+bool EditProject::open(const QString &path, const QString &relocate) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size()>16*1024*1024) return false;
     const auto next=QJsonDocument::fromJson(f.readAll()).object();
-    QFile input(next["source"].toString());
+    QFile input(relocate.isEmpty()?next["source"].toString():relocate);
     Wave w;
     auto head=next["head"].toInt(-1);
     if ((next["version"]!=1 && next["version"]!=2) || !next["history"].isArray() || head<0 ||
@@ -120,9 +148,16 @@ bool EditProject::open(const QString &path) {
             item["name"].toString().trimmed().isEmpty() || !item["locked"].isBool()) return false;
         ids.insert(id);
     }
-    file=QFileInfo(path).absoluteFilePath();
-    doc=next;
-    pending={};
+    EditProject loaded;
+    loaded.file=QFileInfo(path).absoluteFilePath();
+    loaded.doc=next;
+    if (!relocate.isEmpty()) {
+        auto updated=next;
+        updated["source"]=QFileInfo(input).canonicalFilePath();
+        updated["revision"]=loaded.revision()+1;
+        if (!loaded.save(updated)) return false;
+    }
+    *this=loaded;
     return true;
 }
 

@@ -324,5 +324,9 @@
   "Full mix on CPU": "Tüm miks CPU üzerinde",
   "Local checkpoint": "Yerel model klasörü",
   "Export analysis": "Analizi dışa aktar",
-  "Correct transcript": "Dökümü düzelt"
+  "Correct transcript": "Dökümü düzelt",
+  "Import audio": "Ses içe aktar",
+  "Locate matching source": "Aynı kaynak WAV dosyasını bul",
+  "Decode once": "MP3/AAC dosyası yerel FFmpeg ile bir kez çözülsün mü? Projenin yanında yeni bir PCM16 WAV saklanacak.",
+  "Decode failed": "FFmpeg kurulumunu, boş alanı ve MP3/AAC kaynağını kontrol edin."
 }

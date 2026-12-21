@@ -324,5 +324,9 @@
   "Full mix on CPU": "Tam miks CPU ilə",
   "Local checkpoint": "Yerli model qovluğu",
   "Export analysis": "Təhlili ixrac et",
-  "Correct transcript": "Transkripti düzəlt"
+  "Correct transcript": "Transkripti düzəlt",
+  "Import audio": "Səs idxal et",
+  "Locate matching source": "Eyni WAV mənbəyini tap",
+  "Decode once": "MP3/AAC faylı yerli FFmpeg ilə bir dəfə açılsın? Layihənin yanında yeni PCM16 WAV saxlanacaq.",
+  "Decode failed": "FFmpeg quraşdırmasını, boş yeri və MP3/AAC mənbəyini yoxlayın."
 }

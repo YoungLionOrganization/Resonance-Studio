@@ -324,5 +324,9 @@
   "Full mix on CPU": "Full mix on CPU",
   "Local checkpoint": "Local checkpoint",
   "Export analysis": "Export analysis",
-  "Correct transcript": "Correct transcript"
+  "Correct transcript": "Correct transcript",
+  "Import audio": "Import audio",
+  "Locate matching source": "Locate matching source",
+  "Decode once": "Decode MP3/AAC once with local FFmpeg? A new PCM16 WAV will be kept beside the project.",
+  "Decode failed": "Check FFmpeg, free space and the MP3/AAC source."
 }

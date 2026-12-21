@@ -1,3 +1,5 @@
+#include <QProcess>
+#include <QStandardPaths>
 #include "edit.h"
 #include <QTemporaryDir>
 #include <QFile>
@@ -99,6 +101,24 @@ int main() {
         CHECK(reopened.propose(gen,rate/2,rate,reopened.revision(),{}));
         CHECK(reopened.accept() && reopened.render(dest));
         CHECK(read(dest).left(44+rate*channels)==original.left(44+rate*channels));
+        const auto moved=dir.filePath("moved.wav");
+        CHECK(QFile::rename(src,moved));
+        CHECK(!reopened.open(db) && !reopened.open(db,gen));
+        CHECK(reopened.open(db,moved) && reopened.render(dest));
+        CHECK(reopened.open(db) && reopened.source()==QFileInfo(moved).canonicalFilePath());
+        if (!QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
+            for (QString suffix : {"mp3","m4a"}) {
+                auto compressed=dir.filePath("compressed."+suffix);
+                CHECK(QProcess::execute("ffmpeg",{"-v","error","-i",moved,compressed})==0);
+                EditProject imported;
+                const auto project=compressed+".rse";
+                CHECK(imported.importCompressed(project,compressed));
+                auto pcm=read(imported.source());
+                CHECK(QFile::remove(compressed) && imported.open(project));
+                CHECK(imported.render(dest) && read(dest)==pcm);
+            }
+        }
+        CHECK(QFile::rename(moved,src));
         fixture(src,rate,channels,rate,10);
         CHECK(!reopened.render(dest) && !p.open(db));
     }
