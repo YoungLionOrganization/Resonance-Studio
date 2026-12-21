@@ -547,6 +547,8 @@ void Workspace::showModelManager()
     statusFilter->addItem(trKey("Installed"),"installed");
     statusFilter->addItem(trKey("Not installed"),"missing");
     filterRow->addWidget(search,2);filterRow->addWidget(statusFilter,1);
+    auto *speech=new QPushButton(trKey("Speech models"));
+    filterRow->addWidget(speech);
     layout->addLayout(filterRow);
     auto *table=makeTable(6);table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setHorizontalHeaderLabels({trKey("Model"),trKey("Type"),trKey("Parameters"),trKey("Status"),trKey("Weights"),trKey("Steps")});
@@ -630,7 +632,7 @@ void Workspace::showModelManager()
             if(settings.value("auto-model-defaults",true).toBool())applyModelDefaults();}
         updateSummary();updateModelTooltip();dialog.accept();
     });
-    const auto runDownload=[&](const QStringList &arguments){
+    const auto runDownload=[&](const QStringList &arguments,QString consent={}){
         // The download helper is separate from the offline inference worker.
         // Never change installed checkpoints or start it while a job is active.
         if (controller.busy()) {
@@ -646,7 +648,7 @@ void Workspace::showModelManager()
             return;
         }
         if (QMessageBox::question(&dialog,dialog.windowTitle(),
-            trKey("Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten."))!=QMessageBox::Yes) return;
+            consent.isEmpty()?trKey("Download official ACE-Step files? Models may require several gigabytes of disk space. Existing checkpoints will not be overwritten."):consent,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
         if (controller.busy() || controller.setupRunning()) {
             QMessageBox::warning(&dialog,dialog.windowTitle(),trKey("Finish queued jobs before downloading models."));
             return;
@@ -735,6 +737,32 @@ void Workspace::showModelManager()
         fill();
         controller.startNext();
     };
+    connect(speech,&QPushButton::clicked,&dialog,[&] {
+        struct Speech { QString id, repo, revision, license; qint64 bytes; };
+        const QList<Speech> pins{
+            {"whisper-large-v3-turbo","openai/whisper-large-v3-turbo","41f01f3fe87f28c78e2fbf8b568835947dd65ed9","MIT",1622443339LL},
+            {"Qwen3-ASR-1.7B","Qwen/Qwen3-ASR-1.7B","7278e1e70fe206f11671096ffdd38061171dd6e5","Apache-2.0",4703055333LL}
+        };
+        QStringList names;
+        for (const auto &pin : pins) names.append(pin.id);
+        const auto chosen=QInputDialog::getItem(&dialog,trKey("Speech models"),trKey("Model"),names,0,false);
+        if (chosen.isEmpty()) return;
+        const auto pin=pins.at(names.indexOf(chosen));
+        const auto path=QDir(repo).filePath("analysis-models/"+pin.id);
+        const auto source="https://huggingface.co/"+pin.repo+"/tree/"+pin.revision;
+        if (QFileInfo::exists(path)) {
+            QMessageBox::information(&dialog,pin.id,trKey("Present, not verified")+"\n"+path);
+            return;
+        }
+        const auto free=QStorageInfo(repo).bytesAvailable();
+        if (free<pin.bytes) {
+            QMessageBox::warning(&dialog,pin.id,trKey("Check free space and model folder"));
+            return;
+        }
+        runDownload({"--model",pin.id},trKey("Download speech model?")+"\n"+source+"\n"+
+            pin.license+"\n"+QLocale().formattedDataSize(pin.bytes)+" / "+
+            QLocale().formattedDataSize(free)+" "+trKey("Free space")+"\n"+path);
+    });
     connect(download,&QPushButton::clicked,&dialog,[&]{
         const int i=selected();
         if (i>=0 && i<models.size() && models[i].known && !models[i].installed)

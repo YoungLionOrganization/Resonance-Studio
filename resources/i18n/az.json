@@ -328,5 +328,10 @@
   "Import audio": "Səs idxal et",
   "Locate matching source": "Eyni WAV mənbəyini tap",
   "Decode once": "MP3/AAC faylı yerli FFmpeg ilə bir dəfə açılsın? Layihənin yanında yeni PCM16 WAV saxlanacaq.",
-  "Decode failed": "FFmpeg quraşdırmasını, boş yeri və MP3/AAC mənbəyini yoxlayın."
+  "Decode failed": "FFmpeg quraşdırmasını, boş yeri və MP3/AAC mənbəyini yoxlayın.",
+  "Speech models": "Nitq modelləri",
+  "Present, not verified": "Mövcuddur, təsdiqlənməyib",
+  "Check free space and model folder": "Boş yeri və model qovluğunu yoxlayın",
+  "Download speech model?": "Nitq modeli endirilsin?",
+  "Free space": "Boş yer"
 }

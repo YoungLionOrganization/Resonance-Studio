@@ -17,6 +17,11 @@ import sys
 import threading
 import time
 
+if __package__:
+    from .speech_models import PINS
+else:
+    from speech_models import PINS
+
 CORE = ("vae", "Qwen3-Embedding-0.6B", "acestep-v15-turbo")
 UNIFIED = frozenset((*CORE, "acestep-5Hz-lm-1.7B"))
 SEPARATE = frozenset((
@@ -28,6 +33,8 @@ SEPARATE = frozenset((
 
 
 def source(model):
+    if model in PINS:
+        return PINS[model]["id"], ""
     if model in UNIFIED:
         return "ACE-Step/Ace-Step1.5", model + "/"
     if model in SEPARATE:
@@ -212,7 +219,11 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
     with lock_file(staging / (model + ".lock")):
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Checkpoint already exists: {target}")
-        info = api.model_info(repo, files_metadata=True)
+        pin = PINS.get(model)
+        selection = {"revision": pin["revision"]} if pin else {}
+        info = api.model_info(repo, files_metadata=True, **selection)
+        if pin and info.sha != pin["revision"]:
+            raise RuntimeError("Unexpected speech model revision")
         revision = info.sha
         if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
             raise RuntimeError("Hub did not provide a commit revision")
@@ -220,6 +231,8 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
         seen = set()
         for entry in info.siblings or []:
             name = entry.rfilename
+            if pin and name not in pin["files"]:
+                continue
             if not name.startswith(prefix) or name.endswith("/"):
                 continue
             path = PurePosixPath(name)
@@ -232,6 +245,8 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
             if entry.size is None or entry.size < 0:
                 raise RuntimeError("Missing remote file size: " + name)
             entries.append(entry)
+        if pin and {e.rfilename for e in entries} != set(pin["files"]):
+            raise RuntimeError("Incomplete speech model manifest")
         if not entries:
             raise RuntimeError("No files found for " + model)
         stage = staging / (model + "-" + revision)
@@ -293,6 +308,12 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
                     path.unlink()
                 raise
         _emit_progress(log, model, total_bytes, total_bytes, started, initial_bytes)
+        if pin:
+            if __package__:
+                from .audio_tasks import verify
+            else:
+                from audio_tasks import verify
+            verify(stage, pin["files"])
         folder = stage / model if prefix else stage
         if not (folder / "config.json").is_file():
             raise RuntimeError("Model configuration missing")
@@ -496,7 +517,7 @@ def main():
     os.environ.pop("HF_HUB_OFFLINE", None)
     os.environ.pop("TRANSFORMERS_OFFLINE", None)
     from huggingface_hub import HfApi, snapshot_download
-    root = args.repo / "checkpoints"
+    root = args.repo / ("analysis-models" if args.model in PINS else "checkpoints")
     for model in CORE if args.core else (args.model,):
         if args.core and (root / model).is_dir():
             print(f"Already present (not modified): {model}", flush=True)

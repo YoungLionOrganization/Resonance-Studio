@@ -57,3 +57,5 @@ Select **New section**, set the interval, then **Save section**. Repeated names 
 No inference, accuracy, language, listening or memory qualification yet. A missing model or inadequate free memory fails the job. Resume the queue after resolving the failure.
 
 With Studio idle, run `python3 scripts/verify_analysis.py MODEL CHECKPOINT_DIRECTORY AUTHORIZED.wav` from the configured environment. Use the identifiers in Local analysis and pass `--sha256` for the Demucs weights. This sends a real worker request and checks the resulting files in a unique private gpu-validation directory. Keep those outputs local. The metrics report excludes paths and content. Distinct stems and nonempty text do not establish separation quality or transcription accuracy.
+
+Use **Model manager → Speech models** to review the exact repository revision, license, download size, free space and local destination before opting in. Cancel and repeat to reuse verified staged files. Existing model directories are never overwritten. Local analysis suggests the managed folder and verifies it before loading. A present folder does not prove that inference works.

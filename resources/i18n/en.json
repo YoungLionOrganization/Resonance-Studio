@@ -328,5 +328,10 @@
   "Import audio": "Import audio",
   "Locate matching source": "Locate matching source",
   "Decode once": "Decode MP3/AAC once with local FFmpeg? A new PCM16 WAV will be kept beside the project.",
-  "Decode failed": "Check FFmpeg, free space and the MP3/AAC source."
+  "Decode failed": "Check FFmpeg, free space and the MP3/AAC source.",
+  "Speech models": "Speech models",
+  "Present, not verified": "Present, not verified",
+  "Check free space and model folder": "Check free space and model folder",
+  "Download speech model?": "Download speech model?",
+  "Free space": "Free space"
 }

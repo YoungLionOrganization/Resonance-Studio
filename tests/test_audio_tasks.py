@@ -55,3 +55,26 @@ def test_analysis_report_rejects_duplicate_stems(tmp_path):
     (tmp_path/'bass.wav').write_bytes((tmp_path/'other.wav').read_bytes())
     with pytest.raises(ValueError, match='Duplicate'):
         inspect_output(source, tmp_path, DEMUCS)
+
+
+def test_pinned_speech_download(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from backends.ace_step import model_download as manager
+    name = 'speech-test'
+    revision = 'c'*40
+    blobs = {'config.json': b'{}', 'model.safetensors': b'fixture'}
+    digests = {key: hashlib.sha256(value).hexdigest() for key, value in blobs.items()}
+    monkeypatch.setitem(manager.PINS, name, dict(id='fixture/test', revision=revision, files=digests))
+    def metadata(repo, **kw):
+        assert repo == 'fixture/test' and kw['revision'] == revision
+        return SimpleNamespace(sha=revision, siblings=[
+            SimpleNamespace(rfilename=k, size=len(v), lfs={'sha256': digests[k]}) for k, v in blobs.items()
+        ] + [SimpleNamespace(rfilename='untrusted.py')])
+    def fetch(**kw):
+        assert kw['revision'] == revision and set(kw['allow_patterns']) == set(blobs)
+        for key, value in blobs.items():
+            (tmp_path / kw['local_dir'] / key).write_bytes(value)
+    target = manager.download(tmp_path, name, SimpleNamespace(model_info=metadata), fetch)
+    assert (target/'model.safetensors').read_bytes() == b'fixture'
+    with pytest.raises(FileExistsError):
+        manager.download(tmp_path, name, None, None)

@@ -328,5 +328,10 @@
   "Import audio": "Ses içe aktar",
   "Locate matching source": "Aynı kaynak WAV dosyasını bul",
   "Decode once": "MP3/AAC dosyası yerel FFmpeg ile bir kez çözülsün mü? Projenin yanında yeni bir PCM16 WAV saklanacak.",
-  "Decode failed": "FFmpeg kurulumunu, boş alanı ve MP3/AAC kaynağını kontrol edin."
+  "Decode failed": "FFmpeg kurulumunu, boş alanı ve MP3/AAC kaynağını kontrol edin.",
+  "Speech models": "Konuşma modelleri",
+  "Present, not verified": "Mevcut, doğrulanmadı",
+  "Check free space and model folder": "Boş alanı ve model klasörünü kontrol edin",
+  "Download speech model?": "Konuşma modeli indirilsin mi?",
+  "Free space": "Boş alan"
 }
