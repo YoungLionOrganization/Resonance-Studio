@@ -19,10 +19,12 @@ register() {
     if [[ -e $entry || -L $entry ]]; then
         if [[ -L $entry || ! -f $entry ]] || ! grep -Fqx "X-Resonance-Owner=$owner" "$entry"; then
             echo "Keeping unrelated desktop entry $id" >&2
-            return 0
+            # Icons are prefix-specific even when the shared desktop ID changed hands.
+            if [[ $action == install ]]; then return 0; fi
+        elif [[ $action == remove ]]; then
+            rm -f -- "$entry"
         fi
     fi
-    if [[ $action == remove ]]; then rm -f -- "$entry"; fi
     for size in scalable 32 64 128 256; do
         if [[ $size == scalable ]]; then
             src="$here/$art.svg"
