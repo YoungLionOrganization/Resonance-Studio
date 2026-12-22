@@ -233,4 +233,13 @@ bash "$desktop/register.sh" install
 # bash "$desktop/register.sh" remove
 ```
 
+After purging a migrated 0.1.0 installation, check the old prefix before reinstalling. IFW leaves manually copied migration files behind and can refuse a nonempty folder. Once the maintenance tool exits, review the remaining files and move the old folder to a backup beside it. Keep the backup until you have recovered any personal files. Never approve wiping an occupied prefix.
+
+```bash
+# Only after purge, with the same prefix as above
+if [[ -d "$prefix" && ! -e "$prefix/bin/resonance-studio" ]]; then
+    backup=$(mktemp -d "$prefix.backup.XXXXXX") && mv -- "$prefix" "$backup/remaining"
+fi
+```
+
 A different installation owning the same desktop ID is left alone. Resolve that conflict before registering another prefix. Repair does not modify projects, environments or models. Offline maintenance cannot offer an update or optional component source without an available repository. Do not choose removal to check for updates. Plasma 6 search, taskbar grouping, pinning, Wayland, dark theme and HiDPI acceptance remain open.
