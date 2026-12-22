@@ -58,5 +58,26 @@ int main(int argc, char **argv)
     CHECK(jobs["next"].outputs.size()==1 && !queue.busy());
     queue.shutdown();
     CHECK(!queue.workerRunning() && !queue.enqueue(request("closed")));
+
+    // The fixture only accepts this sequence within a single worker lifetime.
+    GenerationController batch([&](const QJsonObject &) { return launch; },
+                               [](const QString &key) { return key; });
+    const QStringList ids{"batch-1","batch-2","batch-3"};
+    batch.setQueuePaused(true);
+    for (const auto &id : ids) CHECK(batch.enqueue(request(id)));
+    CHECK(batch.waitingCount()==3 && !batch.workerRunning());
+    QObject::connect(&batch, &GenerationController::jobFinished, &app,
+                     [&](const QString &state, const QString &) {
+        if (state!="Completed" || !batch.busy()) app.exit(0);
+    });
+    batch.setQueuePaused(false);
+    CHECK(app.exec()==0);
+    CHECK(!batch.busy() && batch.isReady());
+    for (const auto &id : ids) {
+        const auto &record=batch.records()[id];
+        CHECK(record.state=="Completed" && record.outputs.size()==1);
+    }
+    batch.shutdown();
+    CHECK(!batch.workerRunning());
     return 0;
 }

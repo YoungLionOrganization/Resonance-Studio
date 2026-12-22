@@ -9,6 +9,15 @@ def frame(identity, event, **data):
     return json.dumps(dict(request_id=identity, event=event, **data)).encode() + b'\n'
 
 
+def send_result(job):
+    path = Path(job["output"]) / job["id"] / "audio.wav"
+    path.parent.mkdir(parents=True)
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.writeframes(bytes(160))
+    out.write(frame(job["id"], "result", data=[{"path": str(path)}]))
+
+
 out = sys.stdout.buffer
 handshake = Path("handshake.json")
 if handshake.is_file():
@@ -16,6 +25,15 @@ if handshake.is_file():
 else:
     out.write(b'{"event":"ready","protocol_version":1}\n')
 job = json.loads(sys.stdin.buffer.readline())
+if job["id"] == "batch-1":
+    send_result(job)
+    for expected in ("batch-2", "batch-3"):
+        job = json.loads(sys.stdin.buffer.readline())
+        if job["id"] != expected:
+            sys.exit(1)
+        send_result(job)
+    sys.stdin.buffer.read()
+    sys.exit(0)
 if job["id"] == "reenter":
     out.write(frame("reenter", "progress", value=.41, message="stale-progress"))
     job = json.loads(sys.stdin.buffer.readline())
@@ -77,9 +95,4 @@ else:
     }[case])
 
 # A result following a rejected frame must never complete the job.
-path = Path(job["output"]) / case / "audio.wav"
-path.parent.mkdir(parents=True)
-with wave.open(str(path), "wb") as audio:
-    audio.setparams((1, 2, 8000, 0, "NONE", ""))
-    audio.writeframes(bytes(160))
-out.write(frame(case, "result", data=[{"path": str(path)}]))
+send_result(job)
