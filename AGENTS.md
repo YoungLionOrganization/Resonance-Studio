@@ -1,5 +1,14 @@
 # YoungLion Resonance Studio — development rules
 
+## Current assignment and handoff
+
+Read [RULES.md](RULES.md) and [GOAL.md](GOAL.md) before selecting work. For a file-driven `/goal`, use the named outcomes to limit roadmap selection. Follow explicit owner requests independently. An idle goal authorizes no backlog work.
+
+Track maintenance and feature revisions separately. Verify fixes on each affected branch before claiming parity.
+
+On every resume compare remote main, your working revision and existing evidence. Record the next unmet check before yielding. Preserve the goal on failure or interruption. Verify the reset on main before marking the Codex goal complete. Stop there, even if more roadmap items remain.
+
+
 - Product name: YoungLion Resonance Studio. Repository: YoungLionOrganization/Resonance-Studio.
 - Use small, independent English Conventional Commits. Group tightly coupled files; avoid artificial commit fragmentation.
 - Keep builds and tests working as features are integrated.
