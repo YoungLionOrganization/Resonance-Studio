@@ -31,7 +31,15 @@ def test_xdg_registration(tmp_path):
     entries[0].unlink()
     invoke('install')
     assert sorted(apps.glob('*.desktop')) == entries
+    icons = data / 'icons'
+    assert len(list(icons.rglob('*.png'))) == 8
+    assert len(list(icons.rglob('*.svg'))) == 2
+    modified = next(icons.rglob('ResonanceMaintenanceTool-*.png'))
+    modified.write_bytes(b'custom')
     entries[0].write_text('foreign')
     invoke('remove')
     assert entries[0].read_text() == 'foreign'
     assert not entries[1].exists()
+    assert list(icons.rglob('*.png')) == [modified]
+    assert modified.read_bytes() == b'custom'
+    assert not list(icons.rglob('*.svg'))
