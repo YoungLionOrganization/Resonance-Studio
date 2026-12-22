@@ -26,6 +26,20 @@ Linux x86_64 Qt IFW setup is 91,851,140 bytes (87.60 MiB), below 200 MiB. Window
 
 28.13 · Initial HTTPS checks returned 404 for packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/{releases/v0.1.0,latest}.json. Shared workflow e5b432a7 uses generator 3af5dba8. Dry run 50639463103 returned eight GitHub URLs, sizes, digests and the correct source SHA. Archive SHA-256 8dd45abc9e6fd017b798c3364e60b4b337ea6a055c6c039356a2404d353329eb. Repository variable and secret listing returned 403. Manual promotion 50639730143 is independent of automatic indexing. Check external resolution after completion.
 
+### RS-01 · 28.1–28.3 and 28.15 local checks
+
+Verified the v0.1.0 manifest with gpgv and releases/trusted-release-keys.gpg, then matched the Linux setup and source ZIP sizes and SHA-256 digests. Public assets remain immutable. These unsigned local builds use packaging/linux at `4151b29c4508cb4b4e6bd1df160de5e5cec2eed51490a0fd419a38280e1fad78` and the original release payloads. They exclude later maintenance fixes.
+
+| Local artifact | SHA-256 |
+| --- | --- |
+| Portable tar.zst | `1d92487b2c0637ef9207fef1c5a87bb4fdcd2d27e30b7f0102ef2007966cafb3` |
+| Arch 0.1.0-1 binary repack | `2ab034dfaa5e2732b354ff230521e60845006da35dc265a0b253a974b151bade` |
+| Arch 0.1.0-1 source build | `d6dd384ce6f5a2d3951e9c381f7d665cc1fb8ccf7b7ef91a69b78907718f6007` |
+
+On Debian 13 x86_64 with isolated homes, portable.py built and relocated the archive. Extracted twice into fresh paths with spaces, ran smoke() and removed each tree. On Arch x86_64, check-arch.sh built both packages in a fresh archlinux:base-devel container (sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36) with the host CA bundle. Both passed pacman install and removal. Reinstalled and removed the binary repack a second time. External project, model and settings sentinel contents survived both portable cycles and the binary reinstall. All three packages passed offscreen Studio smoke, CLI help and worker protocol 1 startup. PulseAudio was unavailable. No cross-version Arch rollback, signing, CachyOS or Wayland result.
+
+For [#6](https://github.com/YoungLionOrganization/Resonance-Studio/issues/6), see [legacy rollback](installer.md) and maintenance commit 93ea831. The migrated public setup passed launcher repair and reinstall after backing up the remaining prefix. Fresh maintenance setup, upgrade and Plasma acceptance remain open for this revision.
+
 ### 28.1 and 28.13 · 2026-12-20
 
 [Manual index run](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/50639730143) succeeded. The [immutable record](https://packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/releases/v0.1.0.json) and [stable pointer](https://packages.younglion.xyz/store/catalog/younglionorganization/resonance-studio/latest.json) both returned HTTP 200 with the exact dry-run bytes. Cache-Control was public max-age 31536000 immutable and no-cache respectively. Both responses reported DYNAMIC. This verifies metadata only. No binary mirroring, store listing or native repository is implied.
