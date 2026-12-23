@@ -24,7 +24,11 @@ void Workspace::setupLibrary()
 void Workspace::refreshLibrary()
 {
     if (!audioLibrary) return;
-    const auto previous = selectedAudio().value("path").toString();
+    // A new recording may already have shifted every index in the backing array.
+    const auto current=libraryTable->currentRow();
+    const auto *selected=current>=0 && !libraryTable->isRowHidden(current)
+        ? libraryTable->item(current,0) : nullptr;
+    const auto previous=selected ? selected->toolTip() : QString{};
     const bool updates = libraryTable->updatesEnabled();
     libraryTable->setUpdatesEnabled(false);
     libraryTable->setRowCount(0);
@@ -36,7 +40,7 @@ void Workspace::refreshLibrary()
         const auto name = record.value("title").toString();
         const auto path = record.value("path").toString();
         auto *item = new QTableWidgetItem(name.isEmpty() ? QFileInfo(path).baseName() : name);
-        item->setData(Qt::UserRole, record.toVariantMap());
+        item->setData(Qt::UserRole, row);
         item->setToolTip(path);
         libraryTable->setItem(row, 0, item);
         libraryTable->setItem(row, 1, new QTableWidgetItem(QFileInfo(path).suffix().toUpper()));
@@ -73,7 +77,12 @@ QJsonObject Workspace::selectedAudio() const
 {
     const auto row = libraryTable->currentRow();
     const auto *item = row >= 0 && !libraryTable->isRowHidden(row) ? libraryTable->item(row, 0) : nullptr;
-    return item ? QJsonObject::fromVariantMap(item->data(Qt::UserRole).toMap()) : QJsonObject{};
+    if (!item || !audioLibrary) return {};
+    const auto &records=audioLibrary->records();
+    const auto index=item->data(Qt::UserRole).toInt();
+    if (index<0 || index>=records.size()) return {};
+    const auto record=records.at(index).toObject();
+    return record.value("path").toString()==item->toolTip() ? record : QJsonObject{};
 }
 
 void Workspace::playSelected()

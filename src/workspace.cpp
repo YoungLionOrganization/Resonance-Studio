@@ -1295,12 +1295,15 @@ bool Workspace::smokeTest()
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write("test")!=4) return false;
     }
-    if (!audioLibrary->add(QJsonObject{{"title","Alpha"},{"path",alphaPath}}) ||
+    const QJsonObject privateDraft{{"prompt","private lyrics"},{"seed",42}};
+    if (!audioLibrary->add(QJsonObject{{"title","Alpha"},{"path",alphaPath},{"project",privateDraft}}) ||
         !audioLibrary->add(QJsonObject{{"title","Beta"},{"path",betaPath}})) return false;
     refreshLibrary();
     if (libraryTable->rowCount()!=2) return false;
     auto *alpha = libraryTable->item(1,0);
     libraryTable->selectRow(1);
+    if (alpha->data(Qt::UserRole).metaType()!=QMetaType::fromType<int>() ||
+        selectedAudio()["project"].toObject()!=privateDraft) return false;
     librarySearch->setText("alpha");
     if (libraryTable->rowCount()!=2 || !libraryTable->isRowHidden(0) ||
         libraryTable->isRowHidden(1) || libraryTable->item(1,0)!=alpha ||
@@ -1311,6 +1314,12 @@ bool Workspace::smokeTest()
     libraryTable->selectRow(1);
     refreshLibrary();
     if (selectedAudio().value("path").toString()!=alphaPath) return false;
+    const auto gammaPath=QDir(historyDir).filePath("gamma.wav");
+    if (!QFile::copy(alphaPath,gammaPath) ||
+        !audioLibrary->add({{"title","Gamma"},{"path",gammaPath}}) ||
+        !selectedAudio().isEmpty()) return false;
+    refreshLibrary();
+    if (libraryTable->currentRow()!=2 || selectedAudio()["project"].toObject()!=privateDraft) return false;
     // Exercise external dispatch without running inference. Both GUI and
     // automation enqueue through the same production snapshot function.
     const auto draft=project();
