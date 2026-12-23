@@ -1,4 +1,6 @@
 #include <QProcess>
+#include <QThread>
+#include <QElapsedTimer>
 #include <QStandardPaths>
 #include <QUuid>
 #include <QSet>
@@ -100,6 +102,44 @@ bool EditProject::create(const QString &path, const QString &input) {
                     {"history",QJsonArray{}},{"head",0},{"revision",0}})) return false;
     *this=next;
     return true;
+}
+
+bool EditProject::encodeMix(const QString &accepted, const QString &dest) {
+    const QFileInfo target(dest);
+    const auto suffix=target.suffix().toLower();
+    QString codec;
+    if (suffix=="mp3") codec="libmp3lame";
+    else if (suffix=="opus") codec="libopus";
+    else if (suffix=="flac") codec="flac";
+    else return false;
+    const auto ffmpeg=QStandardPaths::findExecutable("ffmpeg");
+    if (ffmpeg.isEmpty() || target.exists() || target.isSymLink()) return false;
+    QFile input(accepted);
+    Wave wave;
+    if (!wave.read(input)) return false;
+    QTemporaryDir stage(target.absolutePath()+"/.export-XXXXXX");
+    if (!stage.isValid()) return false;
+    const auto output=stage.filePath("mix."+suffix);
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.start(ffmpeg,{"-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file",
+        "-f","wav","-i",QFileInfo(input).absoluteFilePath(),"-map","0:a:0","-map_metadata","-1",
+        "-map_chapters","-1","-c:a",codec,output});
+    if (!process.waitForStarted()) return false;
+    QElapsedTimer timer;
+    timer.start();
+    while (process.state()!=QProcess::NotRunning) {
+        if (QThread::currentThread()->isInterruptionRequested() || timer.elapsed()>120000) {
+            process.kill();
+            process.waitForFinished();
+            return false;
+        }
+        process.waitForFinished(100);
+    }
+    return process.exitStatus()==QProcess::NormalExit && process.exitCode()==0 &&
+           !QThread::currentThread()->isInterruptionRequested() && QFileInfo(output).size()>0 &&
+           QFile::rename(output,target.absoluteFilePath());
 }
 
 bool EditProject::importCompressed(const QString &path, const QString &input) {

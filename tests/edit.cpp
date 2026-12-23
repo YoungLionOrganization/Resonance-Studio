@@ -158,6 +158,22 @@ int main() {
         CHECK(reopened.open(db,moved) && reopened.render(dest));
         CHECK(reopened.open(db) && reopened.source()==QFileInfo(moved).canonicalFilePath());
         if (!QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
+            CHECK(!EditProject::encodeMix(dest,dir.filePath("bad.avi")));
+            for (QString suffix : {"flac","mp3","opus"}) {
+                const auto encoded=dir.filePath("mix ə."+suffix);
+                CHECK(EditProject::encodeMix(dest,encoded));
+                const auto bytes=read(encoded);
+                CHECK(!bytes.isEmpty() && !EditProject::encodeMix(dest,encoded));
+                CHECK(read(encoded)==bytes);
+                QProcess decode;
+                decode.start("ffmpeg",{"-v","error","-i",encoded,"-ar",QString::number(rate),
+                                       "-f","s16le","-"});
+                CHECK(decode.waitForFinished() && decode.exitCode()==0);
+                const auto pcm=decode.readAllStandardOutput();
+                CHECK(qAbs(pcm.size()-rate*channels*2)<channels*100);
+                CHECK(pcm.count(char(0))<pcm.size()/2);
+                if (suffix=="flac") CHECK(pcm==read(dest).mid(44));
+            }
             for (QString suffix : {"mp3","m4a"}) {
                 auto compressed=dir.filePath("compressed."+suffix);
                 CHECK(QProcess::execute("ffmpeg",{"-v","error","-i",moved,compressed})==0);

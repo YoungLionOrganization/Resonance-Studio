@@ -191,7 +191,7 @@ void Workspace::editSelection() {
     auto *accept=button("Accept edit");
     auto *undo=button("Undo");
     auto *redo=button("Redo");
-    auto *exportWav=button("Export WAV");
+    auto *exportMix=button("Export");
     auto *variants=new QPushButton(trKey("Variants"));
     navigation->addWidget(variants);
     variants->setAutoDefault(false);
@@ -531,12 +531,39 @@ void Workspace::editSelection() {
     connect(accept,&QPushButton::clicked,&dialog,[&]{ commit(0); });
     connect(undo,&QPushButton::clicked,&dialog,[&]{ commit(-1); });
     connect(redo,&QPushButton::clicked,&dialog,[&]{ commit(1); });
-    connect(exportWav,&QPushButton::clicked,&dialog,[&] {
-        auto path=QFileDialog::getSaveFileName(&dialog,trKey("Export WAV"),{},"*.wav");
+    connect(exportMix,&QPushButton::clicked,&dialog,[&] {
+        QString filter="WAV (*.wav)";
+        auto path=QFileDialog::getSaveFileName(&dialog,trKey("Export"),{},
+            "WAV (*.wav);;FLAC (*.flac);;MP3 (*.mp3);;Opus (*.opus)",&filter);
         if (path.isEmpty()) return;
-        if (!path.endsWith(".wav",Qt::CaseInsensitive)) path+=".wav";
-        if (!edit.render(path)) failed();
-        else status->setText(trKey("Edit saved"));
+        const auto suffix=filter.section("*",1,1).chopped(1);
+        if (!path.endsWith(suffix,Qt::CaseInsensitive)) path+=suffix;
+        if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
+            QMessageBox::warning(&dialog,windowTitle(),trKey("Choose a new file name"));
+            return;
+        }
+        if (suffix==".wav") {
+            if (!edit.render(path)) return failed();
+        } else {
+            QProgressDialog progress(trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
+            progress.setWindowTitle(trKey("Export"));
+            progress.setMinimumDuration(0);
+            bool ok=false;
+            std::unique_ptr<QThread> thread(QThread::create([before,path,&ok] {
+                ok=EditProject::encodeMix(before,path);
+            }));
+            connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+            thread->start();
+            progress.exec();
+            if (!thread->isFinished()) thread->requestInterruption();
+            thread->wait();
+            if (!ok) {
+                if (!progress.wasCanceled())
+                    QMessageBox::warning(&dialog,windowTitle(),trKey("Check FFmpeg, codec support and free disk space."));
+                return;
+            }
+        }
+        status->setText(trKey("Edit saved"));
     });
     dialog.exec();
     disconnect(&controller,nullptr,&dialog,nullptr);
