@@ -202,6 +202,10 @@ class Runtime:
                   bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')))
         lifecycle = settings.get('effective_lifecycle', 'offloading')
         managed = lifecycle != 'offloading'
+        # Managed handlers capture these admission inputs at initialization.
+        work = settings.get('component_workload') or {}
+        guard = (settings.get('desktop_vram_reserve_gib', 0), work.get('duration'),
+                 work.get('task'), work.get('dit_gib'), work.get('aux_gib')) if managed else None
         return (str(repo), model if need_dit else None, lm, settings['device'],
                 settings['offload'], settings['offload_dit'], settings['flash'],
                 settings['quantization'], settings['vae_cpu'], settings.get('vae_chunk'),
@@ -212,7 +216,7 @@ class Runtime:
                 settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'),
                 bool(settings.get('sequential')), lifecycle, settings.get('audio_codec', 'native'),
                 managed and bool(settings.get('verify_cuda')),
-                (settings.get('component_workload') or {}).get('duration') if managed else None)
+                guard)
 
     def component_guard(self, settings, work, name, phase, size=None):
         root=Path(settings['repo']).expanduser()/'checkpoints'
