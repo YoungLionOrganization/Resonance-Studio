@@ -96,7 +96,7 @@ private:
     void refreshLibrary();
     void filterLibrary();
     void importHistory();
-    QJsonObject selectedAudio() const;
+    QJsonObject selectedAudio(bool details=false) const;
     void playSelected();
     void restoreSelected();
     void exportSelected();

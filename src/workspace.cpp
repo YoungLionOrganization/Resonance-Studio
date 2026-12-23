@@ -1303,7 +1303,7 @@ bool Workspace::smokeTest()
     auto *alpha = libraryTable->item(1,0);
     libraryTable->selectRow(1);
     if (alpha->data(Qt::UserRole).metaType()!=QMetaType::fromType<int>() ||
-        selectedAudio()["project"].toObject()!=privateDraft) return false;
+        selectedAudio(true)["project"].toObject()!=privateDraft) return false;
     librarySearch->setText("alpha");
     if (libraryTable->rowCount()!=2 || !libraryTable->isRowHidden(0) ||
         libraryTable->isRowHidden(1) || libraryTable->item(1,0)!=alpha ||
@@ -1319,7 +1319,7 @@ bool Workspace::smokeTest()
         !audioLibrary->add({{"title","Gamma"},{"path",gammaPath}}) ||
         !selectedAudio().isEmpty()) return false;
     refreshLibrary();
-    if (libraryTable->currentRow()!=2 || selectedAudio()["project"].toObject()!=privateDraft) return false;
+    if (libraryTable->currentRow()!=2 || selectedAudio(true)["project"].toObject()!=privateDraft) return false;
     // Exercise external dispatch without running inference. Both GUI and
     // automation enqueue through the same production snapshot function.
     const auto draft=project();

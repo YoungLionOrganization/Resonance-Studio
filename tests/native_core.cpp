@@ -97,13 +97,34 @@ int main(int argc, char **argv)
     const auto history = QDir(temp.path()).filePath("history.json");
     AudioLibrary library(history);
     CHECK(library.load());
-    CHECK(library.add(QJsonObject{{"title", "Track"}, {"path", path}}));
+    const QJsonObject historyDraft{{"prompt",QString(70000,'x')+" } ] \" text"},{"nested",QJsonArray{1,2}}};
+    CHECK(library.add(QJsonObject{{"title", "Track"}, {"path", path},{"project",historyDraft}}));
     CHECK(library.add(QJsonObject{{"title", "Duplicate"}, {"path", path}}));
     CHECK(library.records().size() == 1);
     AudioLibrary reopened(history);
     CHECK(reopened.load());
     CHECK(reopened.records().size() == 1);
+    CHECK(!reopened.records().first().toObject().contains("project"));
+    CHECK(reopened.detail(0)["project"].toObject()==historyDraft);
+    CHECK(reopened.detail(-1).isEmpty() && reopened.detail(1).isEmpty());
     CHECK(reopened.importFile(history) == 0);
+    AudioLibrary imported(root.filePath("import.json"));
+    CHECK(imported.load() && imported.importFile(history)==1);
+    CHECK(imported.detail(0)["project"].toObject()==historyDraft);
+    const auto another=root.filePath("another.wav");
+    CHECK(QFile::copy(path,another));
+    CHECK(imported.add({{"path",another}}));
+    for (int i=0;i<100;++i) {
+        CHECK(imported.detail(1)["project"].toObject()==historyDraft);
+        CHECK(!imported.detail(0).contains("project"));
+    }
+    QFile changed(history);
+    CHECK(changed.open(QIODevice::WriteOnly));
+    CHECK(changed.write("[{},]")==5);
+    changed.close();
+    CHECK(!library.add({{"path",another}}));
+    CHECK(reopened.detail(0).isEmpty() && !reopened.load());
+    CHECK(reopened.records().size()==1);
     CHECK(!reopened.add(QJsonObject{{"path", "/nonexistent/file.wav"}}));
     const auto invalidPath = QDir(temp.path()).filePath("invalid.json");
     QFile invalid(invalidPath);

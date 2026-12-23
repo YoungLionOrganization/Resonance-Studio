@@ -1,3 +1,5 @@
+#include <QCryptographicHash>
+#include <QLockFile>
 #include "audio_library.h"
 #include <QFile>
 #include <QFileInfo>
@@ -8,21 +10,10 @@
 #include <utility>
 
 namespace {
-bool readArray(const QString &path, QJsonArray &out, QString *error)
+constexpr int maxRecord=16*1024*1024;
+QByteArray digest(const QByteArray &bytes)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error) *error = file.errorString();
-        return false;
-    }
-    QJsonParseError parse;
-    const auto doc = QJsonDocument::fromJson(file.readAll(), &parse);
-    if (!doc.isArray()) {
-        if (error) *error = parse.errorString();
-        return false;
-    }
-    out = doc.array();
-    return true;
+    return QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
 }
 QString identity(const QString &path)
 {
@@ -32,62 +23,168 @@ QString identity(const QString &path)
 }
 }
 AudioLibrary::AudioLibrary(QString path) : filename(std::move(path)) {}
+void AudioLibrary::indexRecord(const QJsonObject &record,qint64 offset,const QByteArray &bytes)
+{
+    QJsonObject summary, facts;
+    for (auto key : {"title","path","date"})
+        if (record[key].isString()) summary.insert(key,record[key]);
+    const auto meta=record["meta"].toObject()["metas"].toObject();
+    for (auto key : {"bpm","duration","seed"})
+        if (meta[key].isDouble() || meta[key].isString()) facts.insert(key,meta[key]);
+    summary["meta"]=QJsonObject{{"metas",facts}};
+    items.append(summary);
+    entries.append(Entry{offset,bytes.size(),digest(bytes)});
+}
+
 bool AudioLibrary::load(QString *error)
 {
-    if (!QFileInfo::exists(filename)) return true;
-    readable = readArray(filename, items, error);
-    return readable;
-}
-bool AudioLibrary::save(const QJsonArray &next, QString *error)
-{
-    if (!readable) {
-        if (error) *error = filename;
+    if (!QFileInfo::exists(filename)) {
+        readable=fileHash.isEmpty() && readable;
+        if (!readable && error) *error=filename;
+        return readable;
+    }
+    readable=false;
+    QFile file(filename);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) *error=file.errorString();
         return false;
     }
-    if (!QDir().mkpath(QFileInfo(filename).absolutePath())) {
-        if (error) *error = filename;
-        return false;
+    if (error) *error=filename;
+    AudioLibrary next(filename);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    // Frame one object at a time. Qt validates the full syntax of each object.
+    enum State { Begin, First, Required, Object, Separator, End } state=Begin;
+    QByteArray bytes;
+    qint64 pos=0,start=0;
+    int depth=0;
+    bool quoted=false,escaped=false;
+    while (!file.atEnd()) {
+        auto block=file.read(65536);
+        if (block.isEmpty()) return false;
+        hash.addData(block);
+        if (!pos && block.startsWith("\xef\xbb\xbf")) { block.remove(0,3); pos=3; }
+        for (char c : block) {
+            ++pos;
+            if (state==Object) {
+                if (bytes.size()>=maxRecord) return false;
+                bytes.append(c);
+                if (escaped) escaped=false;
+                else if (quoted && c=='\\') escaped=true;
+                else if (c=='"') quoted=!quoted;
+                else if (!quoted && c=='{') ++depth;
+                else if (!quoted && c=='}' && --depth==0) {
+                    const auto doc=QJsonDocument::fromJson(bytes);
+                    if (!doc.isObject()) return false;
+                    next.indexRecord(doc.object(),start,bytes);
+                    bytes.clear();
+                    state=Separator;
+                }
+            } else if (c==' ' || c=='\t' || c=='\r' || c=='\n') continue;
+            else if (state==Begin && c=='[') state=First;
+            else if ((state==First || state==Separator) && c==']') state=End;
+            else if (state==Separator && c==',') state=Required;
+            else if ((state==First || state==Required) && c=='{') {
+                start=pos-1;
+                bytes.append(c);
+                depth=1;
+                state=Object;
+            } else return false;
+        }
     }
-    QSaveFile file(filename);
-    const auto bytes = QJsonDocument(next).toJson(QJsonDocument::Indented);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
-        if (error) *error = file.errorString();
-        return false;
-    }
-    items = next;
+    if (state!=End || file.error()!=QFile::NoError) return false;
+    next.fileHash=hash.result();
+    *this=std::move(next);
+    if (error) error->clear();
     return true;
 }
-bool AudioLibrary::add(const QJsonObject &record, QString *error)
+
+QByteArray AudioLibrary::raw(int index) const
 {
-    const auto path = record.value("path").toString();
-    if (path.isEmpty() || !QFileInfo(path).isFile()) return false;
-    for (const auto &entry : items)
-        if (identity(entry.toObject().value("path").toString()) == identity(path)) return true;
-    QJsonArray next = items;
-    next.prepend(record);
-    return save(next, error);
+    if (!readable || index<0 || index>=entries.size()) return {};
+    const auto &entry=entries.at(index);
+    QFile file(filename);
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(entry.offset)) return {};
+    auto bytes=file.read(entry.size);
+    return digest(bytes)==entry.hash ? bytes : QByteArray{};
 }
-int AudioLibrary::importFile(const QString &path, QString *error)
+
+QJsonObject AudioLibrary::detail(int index) const
 {
-    QJsonArray incoming;
-    if (!readArray(path, incoming, error)) return -1;
-    QSet<QString> seen;
-    for (const auto &entry : items) seen.insert(identity(entry.toObject().value("path").toString()));
-    QJsonArray next = items;
-    int added = 0;
-    for (const auto &entry : incoming) {
-        auto record = entry.toObject();
-        auto audioPath = record.value("path").toString();
-        if (audioPath.isEmpty()) continue;
-        if (QDir::isRelativePath(audioPath)) audioPath = QDir(QFileInfo(path).absolutePath()).absoluteFilePath(audioPath);
-        if (!QFileInfo(audioPath).isFile()) continue;
-        const auto key = identity(audioPath);
-        if (seen.contains(key)) continue;
-        record.insert("path", key);
-        seen.insert(key);
-        next.append(record);
-        ++added;
+    return QJsonDocument::fromJson(raw(index)).object();
+}
+
+bool AudioLibrary::save(const QJsonObject &added,const AudioLibrary *incoming,const QList<int> &indices,QString *error)
+{
+    if (error) *error=filename;
+    if (!readable || !QDir().mkpath(QFileInfo(filename).absolutePath())) return false;
+    QLockFile lock(filename+".lock");
+    if (!lock.tryLock()) return false;
+    QFile old(filename);
+    if (old.exists()) {
+        QCryptographicHash check(QCryptographicHash::Sha256);
+        if (!old.open(QIODevice::ReadOnly) || !check.addData(&old) || check.result()!=fileHash) return false;
+
+    } else if (!fileHash.isEmpty()) return false;
+    QSaveFile out(filename);
+    if (!out.open(QIODevice::WriteOnly)) return false;
+    AudioLibrary next(filename);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    auto write=[&](const QByteArray &data) {
+        hash.addData(data);
+        return out.write(data)==data.size();
+    };
+    auto append=[&](const QJsonObject &record,const QByteArray &data) {
+        if (data.isEmpty() || data.size()>maxRecord || (!next.items.isEmpty() && !write(",\n"))) return false;
+        next.indexRecord(record,out.pos(),data);
+        return write(data);
+    };
+    if (!write("[\n")) return false;
+    if (!added.isEmpty() && !append(added,QJsonDocument(added).toJson(QJsonDocument::Compact))) return false;
+    for (int i=0;i<items.size();++i) {
+        const auto &entry=entries.at(i);
+        if (!old.seek(entry.offset)) return false;
+        const auto data=old.read(entry.size);
+        if (digest(data)!=entry.hash || !append(items.at(i).toObject(),data)) return false;
     }
-    if (added && !save(next, error)) return -1;
-    return added;
+    old.close();
+    for (int i : indices) {
+        auto record=incoming->detail(i);
+        if (record.isEmpty()) return false;
+        const auto path=record["path"].toString();
+        record["path"]=identity(QFileInfo(incoming->filename).dir().absoluteFilePath(path));
+        if (!append(record,QJsonDocument(record).toJson(QJsonDocument::Compact))) return false;
+    }
+    if (!write("\n]\n") || !out.commit()) return false;
+    next.fileHash=hash.result();
+    *this=std::move(next);
+    if (error) error->clear();
+    return true;
+}
+
+bool AudioLibrary::add(const QJsonObject &record,QString *error)
+{
+    const auto path=record["path"].toString();
+    if (!readable || path.isEmpty() || !QFileInfo(path).isFile()) return false;
+    const auto key=identity(path);
+    for (const auto &entry : std::as_const(items))
+        if (identity(entry.toObject()["path"].toString())==key) return true;
+    return save(record,nullptr,{},error);
+}
+
+int AudioLibrary::importFile(const QString &path,QString *error)
+{
+    AudioLibrary incoming(path);
+    if (!QFileInfo(path).isFile() || !incoming.load(error)) return -1;
+    QSet<QString> seen;
+    for (const auto &entry : std::as_const(items)) seen.insert(identity(entry.toObject()["path"].toString()));
+    QList<int> indices;
+    for (int i=0;i<incoming.items.size();++i) {
+        const auto name=incoming.items.at(i).toObject()["path"].toString();
+        const auto key=identity(QFileInfo(path).dir().absoluteFilePath(name));
+        if (name.isEmpty() || seen.contains(key) || !QFileInfo(key).isFile()) continue;
+        seen.insert(key);
+        indices.append(i);
+    }
+    if (!indices.isEmpty() && !save({},&incoming,indices,error)) return -1;
+    return int(indices.size());
 }

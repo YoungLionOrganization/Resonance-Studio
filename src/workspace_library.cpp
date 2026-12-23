@@ -73,7 +73,7 @@ void Workspace::filterLibrary()
     libraryTable->setUpdatesEnabled(updates);
 }
 
-QJsonObject Workspace::selectedAudio() const
+QJsonObject Workspace::selectedAudio(bool details) const
 {
     const auto row = libraryTable->currentRow();
     const auto *item = row >= 0 && !libraryTable->isRowHidden(row) ? libraryTable->item(row, 0) : nullptr;
@@ -81,7 +81,7 @@ QJsonObject Workspace::selectedAudio() const
     const auto &records=audioLibrary->records();
     const auto index=item->data(Qt::UserRole).toInt();
     if (index<0 || index>=records.size()) return {};
-    const auto record=records.at(index).toObject();
+    const auto record=details ? audioLibrary->detail(index) : records.at(index).toObject();
     return record.value("path").toString()==item->toolTip() ? record : QJsonObject{};
 }
 
@@ -99,7 +99,7 @@ void Workspace::playSelected()
 
 void Workspace::restoreSelected()
 {
-    const auto record = selectedAudio();
+    const auto record = selectedAudio(true);
     auto snapshot = record.value("project").toObject();
     if (snapshot.isEmpty()) return;
     // Earlier Python projects may store the generation fields in a values object.

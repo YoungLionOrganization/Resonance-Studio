@@ -136,3 +136,12 @@ chosen PCM16 WAV in that order. Both inputs must match in channels and rate.
 
 These operations write new PCM16 files without tags or resampling. They leave
 the timeline and undo history intact. Import a result to edit it separately.
+
+### Library history and draft restoration
+
+Studio reads the existing JSON history array one record at a time. It keeps
+summary fields and file offsets for browsing. **Restore settings** reads the
+selected record again and checks its digest before offering to replace the
+draft. Keep history records under 16 MiB each. Malformed or oversized entries
+prevent writes to that history. If another session changes the file, reopen
+Studio before adding more recordings. Keep a backup before repairing history.

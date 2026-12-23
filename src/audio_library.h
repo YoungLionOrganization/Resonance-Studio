@@ -7,11 +7,17 @@ class AudioLibrary {
 public:
     explicit AudioLibrary(QString path);
     bool load(QString *error = nullptr);
+    QJsonObject detail(int index) const;
     bool add(const QJsonObject &record, QString *error = nullptr);
     int importFile(const QString &path, QString *error = nullptr);
     const QJsonArray &records() const { return items; }
 private:
-    bool save(const QJsonArray &next, QString *error);
+    struct Entry { qint64 offset, size; QByteArray hash; };
+    QList<Entry> entries;
+    bool save(const QJsonObject &added, const AudioLibrary *incoming, const QList<int> &indices, QString *error);
+    void indexRecord(const QJsonObject &record, qint64 offset, const QByteArray &bytes);
+    QByteArray raw(int index) const;
+    QByteArray fileHash;
     QString filename;
     QJsonArray items;
     bool readable = true;
