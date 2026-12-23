@@ -440,6 +440,18 @@ void Workspace::setupDocks()
     connect(removeButton, &QPushButton::clicked, this, [this] { removeSelectedJob(); });
     connect(resume, &QPushButton::clicked, this, [this] { controller.setQueuePaused(false); });
     connect(queue, &QTableWidget::itemSelectionChanged, this, [this] { updateQueueActions(); });
+    jobPriority=new QComboBox;
+    bind("Job priority",[this](const QString &s){ jobPriority->setAccessibleName(s); });
+    for (const QString &label : QStringList{"Low priority","Normal priority","High priority"}) {
+        const int index=jobPriority->count();
+        jobPriority->addItem(QString{});
+        bind(label,[this,index](const QString &s){ jobPriority->setItemText(index,s); });
+    }
+    connect(jobPriority,&QComboBox::activated,this,[this](int index) {
+        const auto *name=queueTable->item(queueTable->currentRow(),0);
+        if (name) controller.setPriority(name->data(Qt::UserRole).toString(),index-1);
+    });
+    queueControls->addWidget(jobPriority);
     queueControls->addWidget(retryButton);
     queueControls->addWidget(removeButton);
     queueControls->addWidget(resume);

@@ -118,7 +118,7 @@ private:
     HardwareSample latestHardware;
     QDateTime latestHardwareAt;
     QLabel *summaryLabel{}, *hardwareLabel{};
-    QComboBox *inputMode{};
+    QComboBox *inputMode{}, *jobPriority{};
     QTabWidget *advancedTabs{};
     int pressureSamples = 0, idlePressureSamples = 0;
     qint64 idleSinceMs = 0;

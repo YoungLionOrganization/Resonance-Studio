@@ -115,17 +115,38 @@ void GenerationController::setQueuePaused(bool value)
     emit queueChanged();
 }
 
+bool GenerationController::setPriority(const QString &id, int priority)
+{
+    auto record=jobs.find(id);
+    if (closing || priority < -1 || priority > 1 || record==jobs.end() || record->state!="Waiting")
+        return false;
+    record->priority=priority;
+    emit queueChanged();
+    return true;
+}
+
 void GenerationController::startNext()
 {
     if (closing || paused || workerStopping || finishingJob || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
-    const auto engine = pending.head().value("engine").toObject();
+    // Keep insertion order for equal priorities, even after repeated changes.
+    qsizetype next=0;
+    int best=-2;
+    for (qsizetype i=0; i<pending.size(); ++i) {
+        const int priority=jobs.constFind(pending.at(i).value("id").toString())->priority;
+        if (priority>best) {
+            best=priority;
+            next=i;
+            if (best==1) break;
+        }
+    }
+    const auto engine = pending.at(next).value("engine").toObject();
     const auto launch = resolveWorker(engine);
     if (workerRunning() && (worker->workingDirectory()!=launch.workingDirectory ||
                             worker->program()!=launch.program || worker->arguments()!=launch.arguments)) {
         stopWorker();
         return;
     }
-    active = pending.dequeue();
+    active = pending.takeAt(next);
     activeTelemetry = QJsonArray{};
     workerDiagnosticBytes = telemetryBytes = 0;
     telemetryLimited = false;

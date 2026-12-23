@@ -67,7 +67,7 @@ int main(int argc, char **argv)
     // The fixture only accepts this sequence within a single worker lifetime.
     GenerationController batch([&](const QJsonObject &) { return launch; },
                                [](const QString &key) { return key; });
-    const QStringList ids{"batch-1","batch-2","batch-3"};
+    const QStringList ids{"batch-3","batch-1","batch-2"};
     batch.setQueuePaused(true);
     for (const auto &id : ids) CHECK(batch.enqueue(request(id)));
     CHECK(batch.waitingCount()==3 && !batch.workerRunning());
@@ -75,13 +75,19 @@ int main(int argc, char **argv)
                      [&](const QString &state, const QString &) {
         if (state!="Completed" || !batch.busy()) app.exit(0);
     });
+    CHECK(!batch.setPriority("missing",1) && !batch.setPriority("batch-1",2));
+    CHECK(batch.setPriority("batch-3",-1));
+    CHECK(batch.setPriority("batch-2",1) && batch.setPriority("batch-1",1));
+    CHECK(!batch.records()["batch-2"].request.contains("priority"));
     batch.setQueuePaused(false);
+    CHECK(batch.currentRequest()["id"]=="batch-1" && !batch.setPriority("batch-1",-1));
     CHECK(app.exec()==0);
     CHECK(!batch.busy() && batch.isReady());
     for (const auto &id : ids) {
         const auto &record=batch.records()[id];
         CHECK(record.state=="Completed" && record.outputs.size()==1);
     }
+    CHECK(!batch.setPriority("batch-3",0));
     batch.shutdown();
     CHECK(!batch.workerRunning());
     return 0;

@@ -30,7 +30,10 @@ premature rewrite of the model implementation.
   and verification, not model selection.
 
 Each Studio session has one generation controller. Desktop and headless
-automation submit snapshots to the same queue. The controller resolves
+automation submit snapshots to the same queue. Priority is scheduling
+metadata outside the immutable worker request. Dispatch selects the highest
+waiting priority, preserving submission order for ties. A change never
+interrupts an active job. History remains in submission order. The controller resolves
 the worker at dispatch time and publishes state, progress and audio via
 Qt signals. Workspace owns the editor, history and playback. The
 headless application still creates a hidden Workspace. The controller

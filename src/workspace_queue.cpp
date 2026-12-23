@@ -56,6 +56,13 @@ void Workspace::updateQueueActions()
     const auto key = state ? state->data(Qt::UserRole).toString() : QString{};
     retryButton->setEnabled(key == "Failed" || key == "Cancelled");
     removeButton->setEnabled(key == "Waiting");
+    if (jobPriority) {
+        const auto *name=queueTable->item(queueTable->currentRow(),0);
+        const auto &jobs=controller.records();
+        const auto job=name ? jobs.constFind(name->data(Qt::UserRole).toString()) : jobs.cend();
+        jobPriority->setEnabled(job!=jobs.cend() && job->state=="Waiting");
+        jobPriority->setCurrentIndex(job==jobs.cend() ? 1 : job->priority+1);
+    }
 }
 
 void Workspace::enqueue()
@@ -102,7 +109,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     if (method=="capabilities") {
         QJsonArray methods{"capabilities","status","models.list","models.info","queue.list","job.status","hardware.status"};
         if (allowGenerate) methods.append("generate");
-        if (allowControl) { methods.append("job.cancel"); methods.append("queue.pause"); }
+        if (allowControl) { methods.append("job.cancel"); methods.append("job.priority"); methods.append("queue.pause"); }
         if (allowControl && allowGenerate) { methods.append("job.retry"); methods.append("queue.resume"); }
         if (allowResults) { methods.append("job.result"); methods.append("job.diagnostics"); methods.append("library.list"); }
         return result({{"protocol",local_session::Version},{"methods",methods},
@@ -172,7 +179,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         const auto &job=record->request;
         QJsonObject data{{"job_id",id},{"status",record->state.toLower()},
                          {"model",job.value("params").toObject().value("model").toString(job.value("engine").toObject().value("config").toString())},
-                         {"progress_percent",record->progress}};
+                         {"priority",record->priority},{"progress_percent",record->progress}};
         if (job.contains("retry_of")) data.insert("retry_of",job.value("retry_of"));
         return data;
     };
@@ -235,6 +242,17 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         QJsonArray page;
         for (int i=start;i<end;++i) page.append(matched.at(i));
         return result({{"items",page},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
+    }
+    if (method=="job.priority") {
+        if (!allowControl) return error("permission_denied","Job control permission required");
+        const auto id=params.value("job_id").toString();
+        const int priority=params.value("priority").toInt(2);
+        if (params.size()!=2 || id.isEmpty() || priority < -1 || priority > 1)
+            return error("invalid_params","Expected job_id and integer priority -1, 0 or 1");
+        if (!jobs.contains(id)) return error("job_not_found","Job not found in this session");
+        if (!controller.setPriority(id,priority))
+            return error("invalid_job_state","Only waiting jobs can change priority");
+        return result(jobInfo(id));
     }
     if (method=="job.status" || method=="job.result" || method=="job.diagnostics" || method=="job.cancel" || method=="job.retry") {
         if ((method=="job.cancel" || method=="job.retry") && !allowControl)

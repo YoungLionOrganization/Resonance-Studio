@@ -7,7 +7,7 @@
 #include <QQueue>
 #include <functional>
 
-// One session, one FIFO and at most one in-flight generation request.
+// One session, one priority queue with FIFO ties and at most one in-flight generation request.
 class GenerationController final : public QObject {
     Q_OBJECT
 public:
@@ -20,6 +20,7 @@ public:
         QString state="Waiting";
         QString message;
         int progress=0;
+        int priority=0;
         QJsonArray outputs;
         QString diagnosticsPath;
     };
@@ -39,6 +40,7 @@ public:
     void setQueuePaused(bool value);
     void startNext();
     QString retryJob(const QString &id, bool resume);
+    bool setPriority(const QString &id, int priority);
     bool cancelById(const QString &id);
     void releaseIdleWorker();
     void abortActive(const QString &message);

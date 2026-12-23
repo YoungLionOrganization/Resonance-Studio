@@ -86,6 +86,7 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
     CHECK(capabilities.value("methods").toArray().contains("generate")==allowGenerate);
     CHECK(capabilities.value("control_enabled")==allowControl && capabilities.value("results_enabled")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("job.cancel")==allowControl);
+    CHECK(capabilities.value("methods").toArray().contains("job.priority")==allowControl);
     CHECK(capabilities.value("methods").toArray().contains("job.result")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("job.diagnostics")==allowResults);
     CHECK(capabilities.value("methods").toArray().contains("library.list")==allowResults);
@@ -155,12 +156,21 @@ bool Workspace::cliSmokeTest(const QString &cli,const QString &directory,bool al
         CHECK(call({"job","diagnostics",id},4).value("code")==(allowResults?"job_not_finished":"permission_denied"));
         CHECK(call({"job","result",id},4).value("code")==
               (allowResults?"job_not_finished":"permission_denied"));
+        const auto priority=[&](QString value,int code) {
+            return call({"call","job.priority",QString(R"({"job_id":"%1","priority":%2})").arg(id,value)},code);
+        };
+        CHECK(job.value("priority")==0);
         if (!allowControl) {
+            CHECK(priority("1",4).value("code")=="permission_denied");
             CHECK(call({"job","cancel",id},4).value("code")=="permission_denied");
             CHECK(call({"job","retry",id},4).value("code")=="permission_denied");
             CHECK(controller.waitingCount()==1);
         } else {
+            CHECK(priority("0.5",4).value("code")=="invalid_params");
+            CHECK(priority("1",0).value("priority")==1);
+            CHECK(call({"job","status",id}).value("priority")==1);
             CHECK(call({"job","cancel",id}).value("status")=="cancelled");
+            CHECK(priority("0",4).value("code")=="invalid_job_state");
             CHECK(controller.waitingCount()==0);
             CHECK(call({"job","cancel",id},4).value("code")=="invalid_job_state");
             const auto retry=call({"job","retry",id}).value("job_id").toString();

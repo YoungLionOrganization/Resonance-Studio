@@ -38,6 +38,7 @@ From a second terminal while the GUI is running:
 ./build/resonance-cli generate '{"prompt":"Cinematic synthwave","duration":15,"instrumental":true,"model":"acestep-v15-turbo","seed":42,"idempotency_key":"example-unique-key"}'
 ./build/resonance-cli job status JOB_ID
 ./build/resonance-cli job result JOB_ID
+./build/resonance-cli call job.priority '{"job_id":"JOB_ID","priority":1}'
 ./build/resonance-cli job cancel JOB_ID
 ./build/resonance-cli job retry JOB_ID
 ./build/resonance-cli job diagnostics JOB_ID
@@ -107,6 +108,7 @@ The server limits simultaneous connections and disconnects idle clients.
 | job.status | job_id; state, model, progress, optional retry_of |
 | job.result | job_id; terminal state and output paths; results permission required |
 | job.diagnostics | job_id; terminal state, available flag and canonical path to successfully written diagnostics, if still present; results permission required |
+| job.priority | job_id and integer priority (-1 low, 0 normal, 1 high). Waiting jobs only. Requires control permission. |
 | job.cancel | job_id; cancel only that waiting/running job; control permission |
 | job.retry | job_id; retry a failed/cancelled job, new ID and retry_of; control and generation permissions |
 | generate | prompt, integer duration 10–600, optional model/title/lyrics/instrumental/seed/idempotency_key; accepted, job_id and replayed |

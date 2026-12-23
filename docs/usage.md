@@ -81,3 +81,7 @@ Use **Variants → Keep variant** to name a preview before generating another. R
 ### Fade a selection
 
 In Edit selection, mark the range and choose **Selection effects → Fade in** or **Fade out**. Loop A plays the accepted mix and Loop B previews the effect. Choose **Accept edit** to save it. Gain changes linearly across the selected frames, identically on each channel. The source and samples outside the range stay intact. Locked sections reject changes. Undo and Redo also work after reopening the project.
+
+### Set queue priority
+
+Select a waiting row in Queue and choose Low, Normal or High priority. Equal priorities run in submission order. The current job continues uninterrupted, and the table keeps its original row order. New jobs and retries start at Normal. Local clients with control permission can use job.priority. Job status and queue listings include the numeric priority.
