@@ -322,3 +322,23 @@ def test_direct_dit_ignores_unused_lm_selection(fake_engine, tmp_path):
     assert run.stderr.count("DIT_LOAD") == 2
     assert [e["hit"] for e in events if e["event"] == "model_cache"] == [
         False, True, True, False]
+
+
+@pytest.mark.parametrize("change", [
+    {"desktop_vram_reserve_gib": 2},
+    {"task": "repaint"},
+    {"dit_gib": 5},
+    {"aux_gib": 2},
+])
+def test_managed_cache_tracks_component_guard_inputs(fake_engine, change):
+    profile = worker.memory_profile(dict(fake_engine, device="cuda"), 6, 8, duration=15)
+    work = dict(duration=15, task="text2music", dit_gib=4, aux_gib=1)
+    profile.update(init_llm=False, effective_lifecycle="lazy", desktop_vram_reserve_gib=1,
+                   component_workload=work)
+    updated = dict(profile, **change) if "desktop_vram_reserve_gib" in change else dict(
+        profile, component_workload=dict(work, **change))
+    def key(settings):
+        return worker.Runtime.model_key(settings, "test")
+    assert key(profile) != key(updated)
+    assert key(dict(profile, effective_lifecycle="offloading")) == key(
+        dict(updated, effective_lifecycle="offloading"))
