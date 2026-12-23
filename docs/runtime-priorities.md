@@ -3,6 +3,17 @@
 Updated 2026-12-13. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
 
+## RS-02 · direct DiT cache identity
+
+On maintenance 42eb1d5, the controlled worker test
+`test_direct_dit_ignores_unused_lm_selection` recorded four DiT initializations
+for three direct jobs followed by one LM-enabled job. Only the unused LM
+choice changed between the direct jobs. With inactive LM settings excluded
+from the cache identity, the same fixture recorded two DiT initializations
+and one LM initialization. Enabling the LM still requires a new load.
+These are simulated loader calls on Debian 13. Actual checkpoint residency,
+timings, memory peaks and audio remain pending under G01 and G02.
+
 ## Candidate handoff
 
 [Main 31556c3](release-readiness.md) passed native setup and release validation on 2026-12-13. The current priority is a real checkpoint resume and first generation on hosted ACE v0.1.8, with matched CPU and RTX 5060 runs, device metrics and output verification. Hosted bootstrap and queue fixtures do not measure model execution.

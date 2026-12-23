@@ -301,3 +301,24 @@ class GenerationParams:
     replies = [json.loads(line) for line in events]
     assert any(e["event"]=="error" and "repainting_start" in e["message"] for e in replies)
     assert not any(e["event"]=="result" for e in replies)
+
+
+def test_direct_dit_ignores_unused_lm_selection(fake_engine, tmp_path):
+    raw = payload(dict(use_random_seed=False, seed=42, thinking=False,
+                       use_cot_metas=False, use_cot_caption=False,
+                       use_cot_language=False), "music", "", True)
+    base = dict(op="generate", engine=dict(fake_engine, init_llm=False), params=raw,
+                project={}, output=str(tmp_path / "out"))
+    alternate = dict(base["engine"], lm="acestep-5Hz-lm-1.7B")
+    run = run_worker(fake_engine, [
+        dict(base, id="first"), dict(base, id="second", engine=alternate),
+        dict(base, id="third"), dict(base, id="enabled", engine=fake_engine,
+                                     params=dict(raw, thinking=True)),
+        dict(op="shutdown")])
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    assert [e["request_id"] for e in events if e["event"] == "result"] == [
+        "first", "second", "third", "enabled"]
+    assert run.stderr.count("LM_LOAD") == 1
+    assert run.stderr.count("DIT_LOAD") == 2
+    assert [e["hit"] for e in events if e["event"] == "model_cache"] == [
+        False, True, True, False]
