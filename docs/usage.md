@@ -117,3 +117,12 @@ audio between jobs. Failure or cancellation cancels waiting descendants.
 Resubmit those descendants after retrying the parent. JSON transfer and
 recovery preserve unfinished links with new IDs. Wait for a running parent
 to finish before exporting its waiting children.
+
+### Crossfade an aligned take
+
+Select at least two frames and choose **Selection effects → Crossfade to aligned WAV**.
+Use a PCM16 WAV with the same sample rate, channel count and total frame count.
+The first selected frame comes from the accepted mix and the last from the
+incoming take. The blend is linear within the selection. The accepted mix
+resumes immediately outside it, so audition the right boundary before accepting.
+Undo and redo work after reopening, even without the incoming WAV.

@@ -463,6 +463,20 @@ void Workspace::editSelection() {
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
     });
+    auto *crossfade=effectsMenu->addAction(trKey("Crossfade to aligned WAV"));
+    connect(crossfade,&QAction::triggered,&dialog,[&] {
+        const auto path=QFileDialog::getOpenFileName(&dialog,trKey("Crossfade to aligned WAV"),{},"*.wav");
+        if (path.isEmpty()) return;
+        reset();
+        const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+        if (!edit.proposeCrossfade(path,edit.frame(wave->start),right) || !edit.render(after,true)) {
+            status->setText(trKey("Edit unavailable"));
+            return;
+        }
+        b->setEnabled(true);
+        accept->setEnabled(true);
+        status->setText(trKey("Compare the variant"));
+    });
     for (bool rising : {true,false}) {
         auto *action=effectsMenu->addAction(rising ? trKey("Fade in") : trKey("Fade out"));
         connect(action,&QAction::triggered,&dialog,[&,rising] {

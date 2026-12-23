@@ -70,7 +70,25 @@ int main() {
             CHECK(fades.move(1) && fades.render(dest) && read(dest)==expected);
             accepted=expected;
         }
+        const auto incoming=read(gen);
+        CHECK(!fades.proposeCrossfade(gen,left,left+1));
+        const auto mismatch=dir.filePath("short.wav");
+        fixture(mismatch,rate,channels,rate-1,7);
+        CHECK(!fades.proposeCrossfade(mismatch,left,right));
+        CHECK(fades.proposeCrossfade(gen,left,right) && fades.render(dest,true));
+        auto blended=accepted;
+        for (int f=left; f<right; ++f) for (int ch=0; ch<channels; ++ch) {
+            const int offset=44+2*(f*channels+ch);
+            const qint64 a=qFromLittleEndian<qint16>(accepted.constData()+offset);
+            const qint64 b=qFromLittleEndian<qint16>(incoming.constData()+offset);
+            qToLittleEndian(qint16((a*(right-1-f)+b*(f-left))/(right-left-1)),blended.data()+offset);
+        }
+        CHECK(read(dest)==blended && read(gen)==incoming);
+        CHECK(fades.accept() && fades.open(fadeFile));
+        CHECK(fades.move(-1) && fades.render(dest) && read(dest)==accepted);
+        CHECK(fades.move(1) && fades.render(dest) && read(dest)==blended);
         CHECK(fades.setSection({},"Protected",left,right,true,{}));
+        CHECK(!fades.proposeCrossfade(gen,left,right));
         CHECK(!fades.proposeFade(left,right,true) && read(src)==original);
         EditProject p;
         CHECK(p.create(db,src));

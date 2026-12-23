@@ -14,6 +14,7 @@ public:
     QJsonArray sections() const { return doc["sections"].toArray(); }
     bool setSection(QString id, QString name, qint64 a, qint64 b, bool locked, QString notes);
     bool writable(qint64 a, qint64 b) const;
+    bool proposeCrossfade(const QString &audio, qint64 a, qint64 b);
     bool proposeFade(qint64 a, qint64 b, bool rising);
     bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked);
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
@@ -31,7 +32,7 @@ public:
     QString source() const { return doc["source"].toString(); }
     QString filename() const { return file; }
 private:
-    enum class Mix { Replacement, FadeIn, FadeOut };
+    enum class Mix { Replacement, Crossfade, FadeIn, FadeOut };
     bool preparePatch(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe, Mix mode);
     bool save(QJsonObject next);
     QString chunk(const QString &key) const;
