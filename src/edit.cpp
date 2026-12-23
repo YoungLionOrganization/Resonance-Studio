@@ -1,3 +1,5 @@
+#include <QDataStream>
+#include <initializer_list>
 #include <QProcess>
 #include <QThread>
 #include <QElapsedTimer>
@@ -102,6 +104,79 @@ bool EditProject::create(const QString &path, const QString &input) {
                     {"history",QJsonArray{}},{"head",0},{"revision",0}})) return false;
     *this=next;
     return true;
+}
+
+namespace {
+struct Slice {
+    QFile &file;
+    Wave wave;
+    qint64 start, end;
+};
+
+bool writeClips(const QString &dest, std::initializer_list<Slice> slices) {
+    const QFileInfo target(dest);
+    if (target.exists() || target.isSymLink() || target.suffix().toLower()!="wav") return false;
+    const auto format=slices.begin()->wave;
+    qint64 bytes=0;
+    for (const auto &s : slices) {
+        if (s.wave.rate!=format.rate || s.wave.stride!=format.stride ||
+            s.start<0 || s.start>=s.end || s.end>s.wave.frames) return false;
+        bytes+=(s.end-s.start)*format.stride;
+    }
+    if (bytes>0xffffffffLL-44) return false;
+    QTemporaryFile out(target.dir().filePath(".clip-XXXXXX"));
+    if (!out.open()) return false;
+    QDataStream header(&out);
+    header.setByteOrder(QDataStream::LittleEndian);
+    header.writeRawData("RIFF",4);
+    header << quint32(36+bytes);
+    header.writeRawData("WAVEfmt ",8);
+    header << quint32(16) << quint16(1) << quint16(format.stride/2)
+           << quint32(format.rate) << quint32(format.rate*format.stride)
+           << quint16(format.stride) << quint16(16);
+    header.writeRawData("data",4);
+    header << quint32(bytes);
+    if (header.status()!=QDataStream::Ok) return false;
+    for (const auto &s : slices) {
+        if (!s.file.seek(s.wave.offset+s.start*format.stride)) return false;
+        qint64 remaining=(s.end-s.start)*format.stride;
+        while (remaining>0) {
+            if (QThread::currentThread()->isInterruptionRequested()) return false;
+            const auto data=s.file.read(qMin<qint64>(block,remaining));
+            if (data.isEmpty() || out.write(data)!=data.size()) return false;
+            remaining-=data.size();
+        }
+    }
+    if (!out.flush() || !out.rename(target.absoluteFilePath())) return false;
+    out.setAutoRemove(false);
+    return true;
+}
+}
+
+bool EditProject::crop(const QString &input, const QString &dest, qint64 a, qint64 b) {
+    QFile source(input);
+    Wave w;
+    return w.read(source) && writeClips(dest,{{source,w,a,b}});
+}
+
+bool EditProject::split(const QString &input, const QString &directory, qint64 at) {
+    QFile source(input);
+    Wave w;
+    const QFileInfo target(directory);
+    if (directory.isEmpty() || target.exists() || target.isSymLink() ||
+        !w.read(source) || at<=0 || at>=w.frames) return false;
+    QTemporaryDir temp(target.dir().filePath(".split-XXXXXX"));
+    if (!temp.isValid() || !writeClips(temp.filePath("01.wav"),{{source,w,0,at}}) ||
+        !writeClips(temp.filePath("02.wav"),{{source,w,at,w.frames}}) ||
+        !QDir().rename(temp.path(),target.absoluteFilePath())) return false;
+    temp.setAutoRemove(false);
+    return true;
+}
+
+bool EditProject::merge(const QString &first, const QString &second, const QString &dest) {
+    QFile a(first), b(second);
+    Wave x,y;
+    return x.read(a) && y.read(b) && writeClips(dest,{{a,x,0,x.frames},{b,y,0,y.frames}});
 }
 
 bool EditProject::encodeMix(const QString &accepted, const QString &dest) {

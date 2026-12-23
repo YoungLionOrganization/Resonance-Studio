@@ -545,6 +545,49 @@ void Workspace::editSelection() {
     connect(accept,&QPushButton::clicked,&dialog,[&]{ commit(0); });
     connect(undo,&QPushButton::clicked,&dialog,[&]{ commit(-1); });
     connect(redo,&QPushButton::clicked,&dialog,[&]{ commit(1); });
+    auto writeAudio=[&](auto operation,const QString &error) {
+        QProgressDialog progress(trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
+        progress.setWindowTitle(trKey("Export"));
+        progress.setMinimumDuration(0);
+        bool ok=false;
+        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
+        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+        thread->start();
+        progress.exec();
+        if (!thread->isFinished()) thread->requestInterruption();
+        thread->wait();
+        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
+        return ok;
+    };
+    effectsMenu->addSeparator();
+    enum class Clip { Crop, Split, Merge };
+    auto clipAction=[&](Clip mode,const QString &title) {
+        connect(effectsMenu->addAction(title),&QAction::triggered,&dialog,[&,mode,title] {
+            const auto left=edit.frame(wave->start);
+            const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+            QString incoming;
+            if (mode==Clip::Merge) {
+                incoming=QFileDialog::getOpenFileName(&dialog,title,{},"WAV (*.wav)");
+                if (incoming.isEmpty()) return;
+            }
+            const bool split=mode==Clip::Split;
+            auto path=QFileDialog::getSaveFileName(&dialog,title,{},split ? QString{} : "WAV (*.wav)");
+            if (path.isEmpty()) return;
+            if (!split && !path.endsWith(".wav",Qt::CaseInsensitive)) path+=".wav";
+            if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
+                QMessageBox::warning(&dialog,windowTitle(),trKey("Choose a new file name"));
+                return;
+            }
+            if (writeAudio([=] {
+                if (split) return EditProject::split(before,path,left);
+                if (mode==Clip::Crop) return EditProject::crop(before,path,left,right);
+                return EditProject::merge(before,incoming,path);
+            },trKey("Edit unavailable"))) status->setText(trKey("Edit saved"));
+        });
+    };
+    clipAction(Clip::Crop,trKey("Crop selection to WAV"));
+    clipAction(Clip::Split,trKey("Split at selection start into new folder"));
+    clipAction(Clip::Merge,trKey("Append WAV to mix and save"));
     connect(exportMix,&QPushButton::clicked,&dialog,[&] {
         QString filter="WAV (*.wav)";
         auto path=QFileDialog::getSaveFileName(&dialog,trKey("Export"),{},
@@ -559,23 +602,8 @@ void Workspace::editSelection() {
         if (suffix==".wav") {
             if (!edit.render(path)) return failed();
         } else {
-            QProgressDialog progress(trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
-            progress.setWindowTitle(trKey("Export"));
-            progress.setMinimumDuration(0);
-            bool ok=false;
-            std::unique_ptr<QThread> thread(QThread::create([before,path,&ok] {
-                ok=EditProject::encodeMix(before,path);
-            }));
-            connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
-            thread->start();
-            progress.exec();
-            if (!thread->isFinished()) thread->requestInterruption();
-            thread->wait();
-            if (!ok) {
-                if (!progress.wasCanceled())
-                    QMessageBox::warning(&dialog,windowTitle(),trKey("Check FFmpeg, codec support and free disk space."));
-                return;
-            }
+            if (!writeAudio([before,path] { return EditProject::encodeMix(before,path); },
+                            trKey("Check FFmpeg, codec support and free disk space."))) return;
         }
         status->setText(trKey("Edit saved"));
     });

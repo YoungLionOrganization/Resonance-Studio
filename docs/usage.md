@@ -126,3 +126,13 @@ The first selected frame comes from the accepted mix and the last from the
 incoming take. The blend is linear within the selection. The accepted mix
 resumes immediately outside it, so audition the right boundary before accepting.
 Undo and redo work after reopening, even without the incoming WAV.
+
+### Making clips from the accepted mix
+
+Under **Selection effects**, crop saves the selection as a new WAV. Split uses
+the selection start as an interior cut point. Enter a new folder name to save
+`01.wav` and `02.wav` together. Append joins the entire accepted mix to the
+chosen PCM16 WAV in that order. Both inputs must match in channels and rate.
+
+These operations write new PCM16 files without tags or resampling. They leave
+the timeline and undo history intact. Import a result to edit it separately.

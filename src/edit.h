@@ -9,6 +9,9 @@ public:
     QList<int> peaks(const QString &path) const;
     bool create(const QString &file, const QString &source);
     bool open(const QString &file, const QString &relocate={});
+    static bool crop(const QString &input, const QString &dest, qint64 a, qint64 b);
+    static bool split(const QString &input, const QString &directory, qint64 at);
+    static bool merge(const QString &first, const QString &second, const QString &dest);
     static bool encodeMix(const QString &accepted, const QString &dest);
     bool importCompressed(const QString &file, const QString &source);
     QJsonArray sections() const { return doc["sections"].toArray(); }
