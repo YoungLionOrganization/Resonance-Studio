@@ -316,6 +316,7 @@
   "Cannot open queue recovery. Check the file and other sessions.": "Kuyruk kurtarma açılamadı. Dosyayı ve diğer oturumları kontrol edin.",
   "Queue recovery could not save all jobs.": "Kuyruk kurtarma tüm işleri kaydedemedi.",
   "Stop and close with unfinished jobs saved for restart?": "Yarım kalan işler yeniden başlatma için kaydedildi. Durdurup kapatmak istiyor musunuz?",
+  "Dependency did not complete.": "Bağlı iş tamamlanmadı.",
   "Job priority": "İş önceliği",
   "Low priority": "Düşük öncelik",
   "Normal priority": "Normal öncelik",

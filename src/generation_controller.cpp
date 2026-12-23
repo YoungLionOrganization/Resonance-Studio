@@ -106,6 +106,20 @@ void GenerationController::setJobState(const QString &id,const QString &state,co
     record->message=message;
     if (state=="Completed") record->progress=100;
     emit stateChanged(record->request.value("row").toInt(),state,message);
+    if (state!="Cancelled" && state!="Failed") return;
+    // Pending order is topological. Propagate failure without recursive calls.
+    for (qsizetype i=0; i<pending.size();) {
+        auto child=jobs.find(pending.at(i)["id"].toString());
+        const auto parent=jobs.constFind(child->dependency);
+        if (parent==jobs.cend() || (parent->state!="Cancelled" && parent->state!="Failed")) {
+            ++i;
+            continue;
+        }
+        pending.removeAt(i);
+        child->state="Cancelled";
+        child->message=trKey("Dependency did not complete.");
+        emit stateChanged(child->request["row"].toInt(),child->state,child->message);
+    }
 }
 
 void GenerationController::setQueuePaused(bool value)
@@ -125,20 +139,37 @@ bool GenerationController::setPriority(const QString &id, int priority)
     return true;
 }
 
+bool GenerationController::setDependency(const QString &id, const QString &parent)
+{
+    auto child=jobs.find(id);
+    if (closing || child==jobs.end() || child->state!="Waiting") return false;
+    if (!parent.isEmpty()) {
+        const auto before=jobs.constFind(parent);
+        if (before==jobs.cend() || before->state=="Failed" || before->state=="Cancelled" ||
+            before->request["row"].toInt()>=child->request["row"].toInt()) return false;
+    }
+    child->dependency=parent;
+    emit queueChanged();
+    return true;
+}
+
 void GenerationController::startNext()
 {
     if (closing || paused || workerStopping || finishingJob || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
     // Keep insertion order for equal priorities, even after repeated changes.
-    qsizetype next=0;
+    qsizetype next=-1;
     int best=-2;
     for (qsizetype i=0; i<pending.size(); ++i) {
-        const int priority=jobs.constFind(pending.at(i).value("id").toString())->priority;
+        const auto job=jobs.constFind(pending.at(i).value("id").toString());
+        if (!job->dependency.isEmpty() && jobs.constFind(job->dependency)->state!="Completed") continue;
+        const int priority=job->priority;
         if (priority>best) {
             best=priority;
             next=i;
             if (best==1) break;
         }
     }
+    if (next<0) return;
     const auto engine = pending.at(next).value("engine").toObject();
     const auto launch = resolveWorker(engine);
     if (workerRunning() && (worker->workingDirectory()!=launch.workingDirectory ||
@@ -413,6 +444,7 @@ QString GenerationController::retryJob(const QString &id,bool resume)
     if (closing) return {};
     const auto record=jobs.constFind(id);
     if (record==jobs.cend() || (record->state!="Failed" && record->state!="Cancelled")) return {};
+    if (!record->dependency.isEmpty() && jobs.constFind(record->dependency)->state!="Completed") return {};
     auto job=record->request;
     if (job.value("editPreview").toBool()) return {};
     const auto newId=QUuid::createUuid().toString(QUuid::WithoutBraces);

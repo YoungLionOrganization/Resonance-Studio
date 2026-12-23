@@ -1376,6 +1376,23 @@ bool Workspace::smokeTest()
     document["jobs"]=QJsonArray{item,item};
     if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
     document["jobs"]=QJsonArray{item};
+    auto child=item;
+    child["id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    child["depends_on"]=item["id"];
+    document["jobs"]=QJsonArray{child,item};
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
+    document["jobs"]=QJsonArray{item,child};
+    if (!importJobsJson(QJsonDocument(document).toJson())) return false;
+    const auto firstId=controller.order().at(controller.order().size()-2);
+    const auto secondId=controller.order().last();
+    const QJsonObject link{{"job_id",secondId},{"depends_on",firstId}};
+    if (controller.records().value(secondId).dependency!=firstId ||
+        !sessionCommand("job.dependency",link,false).contains("error") ||
+        sessionCommand("job.dependency",link,false,true)["result"].toObject()["depends_on"]!=firstId ||
+        QJsonDocument::fromJson(waitingJobsJson()).object()["jobs"].toArray().last().toObject()["depends_on"]!=firstId ||
+        !controller.cancelById(firstId) || controller.busy()) return false;
+    controller.setQueuePaused(false);
+    document["jobs"]=QJsonArray{item};
     document["version"]=99;
     if (importJobsJson(QJsonDocument(document).toJson()) || controller.isPaused()) return false;
     if (!startQueueRecovery(recovery) || !controller.isPaused() || controller.workerRunning() ||

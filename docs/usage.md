@@ -106,3 +106,14 @@ new music only. If saving fails (for example with a mixed queue), the last
 snapshot may be stale. Disabling recovery leaves the snapshot on disk.
 Emptying the queue while recovery is enabled removes it. With the application
 closed you can move or delete the file manually. Invalid files are left intact.
+
+### Ordering related jobs
+
+Pause the queue before submitting jobs, then use the local control permission
+and run `resonance-cli call job.dependency '{"job_id":"CHILD","depends_on":"PARENT"}'`.
+Resume after checking queue.list. A job can wait for one earlier job to succeed.
+Priority applies among ready jobs. This orders execution only and passes no
+audio between jobs. Failure or cancellation cancels waiting descendants.
+Resubmit those descendants after retrying the parent. JSON transfer and
+recovery preserve unfinished links with new IDs. Wait for a running parent
+to finish before exporting its waiting children.

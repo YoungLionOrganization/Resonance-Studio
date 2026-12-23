@@ -118,7 +118,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
     if (method=="capabilities") {
         QJsonArray methods{"capabilities","status","models.list","models.info","queue.list","job.status","hardware.status"};
         if (allowGenerate) methods.append("generate");
-        if (allowControl) { methods.append("job.cancel"); methods.append("job.priority"); methods.append("queue.pause"); }
+        if (allowControl) { methods.append("job.cancel"); methods.append("job.priority"); methods.append("job.dependency"); methods.append("queue.pause"); }
         if (allowControl && allowGenerate) { methods.append("job.retry"); methods.append("queue.resume"); }
         if (allowResults) { methods.append("job.result"); methods.append("job.diagnostics"); methods.append("library.list"); }
         return result({{"protocol",local_session::Version},{"methods",methods},
@@ -189,6 +189,7 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         QJsonObject data{{"job_id",id},{"status",record->state.toLower()},
                          {"model",job.value("params").toObject().value("model").toString(job.value("engine").toObject().value("config").toString())},
                          {"priority",record->priority},{"progress_percent",record->progress}};
+        if (!record->dependency.isEmpty()) data.insert("depends_on",record->dependency);
         if (job.contains("retry_of")) data.insert("retry_of",job.value("retry_of"));
         return data;
     };
@@ -251,6 +252,15 @@ QJsonObject Workspace::sessionCommand(const QString &method,const QJsonObject &p
         QJsonArray page;
         for (int i=start;i<end;++i) page.append(matched.at(i));
         return result({{"items",page},{"total",total},{"next_offset",end<total?QJsonValue(end):QJsonValue(QJsonValue::Null)}});
+    }
+    if (method=="job.dependency") {
+        if (!allowControl) return error("permission_denied","Job control permission required");
+        const auto id=params.value("job_id").toString();
+        if (params.size()!=2 || id.isEmpty() || !params["depends_on"].isString())
+            return error("invalid_params","Expected job_id and depends_on strings");
+        if (!controller.setDependency(id,params["depends_on"].toString()))
+            return error("invalid_job_state","Expected a waiting job and an earlier viable dependency");
+        return result(jobInfo(id));
     }
     if (method=="job.priority") {
         if (!allowControl) return error("permission_denied","Job control permission required");
@@ -454,7 +464,13 @@ QByteArray Workspace::waitingJobsJson(bool includeRunning) const
         snapshot.remove("reference");
         if (snapshot["model"].toString().isEmpty()) snapshot["model"]=job["engine"].toObject()["config"];
         if (!portableProject(snapshot,schema)) return {};
-        items.append(QJsonObject{{"id",id},{"priority",record.priority},{"project",snapshot}});
+        QJsonObject item{{"id",id},{"priority",record.priority},{"project",snapshot}};
+        if (!record.dependency.isEmpty()) {
+            const auto parent=records.constFind(record.dependency);
+            if (parent->state=="Running" && !includeRunning) return {};
+            if (parent->state!="Completed") item["depends_on"]=record.dependency;
+        }
+        items.append(item);
     }
     if (items.isEmpty()) return {};
     const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"jobs",items}}).toJson(QJsonDocument::Compact);
@@ -470,24 +486,29 @@ bool Workspace::importJobsJson(const QByteArray &bytes)
         items.size()+controller.waitingCount()>maxBundleJobs) return false;
     const auto engine=engineSettings();
     const auto output=outputDirectory();
-    QSet<QUuid> ids;
-    QList<QPair<QJsonObject,int>> prepared;
+    QHash<QUuid,QString> ids;
+    struct PreparedJob { QJsonObject job; int priority; QString dependency; };
+    QList<PreparedJob> prepared;
     for (const auto &entry : items) {
         const auto item=entry.toObject();
         const QUuid id(item["id"].toString());
         const int priority=item["priority"].toInt(2);
         const auto snapshot=item["project"].toObject();
-        if (item.size()!=3 || id.isNull() || ids.contains(id) || priority < -1 || priority > 1 ||
+        const bool linked=item.contains("depends_on");
+        const auto dependency=ids.value(QUuid(item["depends_on"].toString()));
+        if ((linked && dependency.isEmpty()) || item.size()!=(linked ? 4 : 3) || id.isNull() || ids.contains(id) || priority < -1 || priority > 1 ||
             !portableProject(snapshot,schema)) return false;
-        ids.insert(id);
         const auto job=generationRequest(snapshot,schema,engine,output,nullptr);
         if (job.isEmpty()) return false;
-        prepared.append(qMakePair(job,priority));
+        ids.insert(id,job["id"].toString());
+        prepared.append(PreparedJob{job,priority,dependency});
     }
     QScopedValueRollback guard(importingJobs,true);
     controller.setQueuePaused(true);
-    for (const auto &[job,priority] : prepared) {
-        if (!controller.enqueue(job) || !controller.setPriority(job["id"].toString(),priority)) return false;
+    for (const auto &[job,priority,dependency] : prepared) {
+        const auto id=job["id"].toString();
+        if (!controller.enqueue(job) || !controller.setPriority(id,priority) ||
+            (!dependency.isEmpty() && !controller.setDependency(id,dependency))) return false;
     }
     if (recoveryLock && !saveQueueRecovery())
         statusBar()->showMessage(trKey("Queue recovery could not save all jobs."),10000);

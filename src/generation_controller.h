@@ -21,6 +21,7 @@ public:
         QString message;
         int progress=0;
         int priority=0;
+        QString dependency;
         QJsonArray outputs;
         QString diagnosticsPath;
     };
@@ -40,6 +41,7 @@ public:
     void setQueuePaused(bool value);
     void startNext();
     QString retryJob(const QString &id, bool resume);
+    bool setDependency(const QString &id, const QString &parent);
     bool setPriority(const QString &id, int priority);
     bool cancelById(const QString &id);
     void releaseIdleWorker();

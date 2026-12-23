@@ -552,9 +552,18 @@ One authoritative queue and one owned inference worker across GUI, CLI, headless
 
 **Contract / acceptance:** Queued/running/terminal, cancel/retry/pause/resume, stale events and progress; each terminal state emitted once; pause does not stop active work.
 
+The controller keeps priority and one optional prerequisite outside the request.
+Dependencies point to earlier rows only. Select the highest priority ready job,
+preserving insertion order for ties. Cancel descendants in row order on failure
+or cancellation. A retry cannot bypass an unmet prerequisite.
+
 ### 12.3 Persist durable job state
 
 **Contract / acceptance:** Define versioned atomic records, crash/restart recovery and incomplete outputs; never auto-resume expensive jobs without clear user policy.
+
+The opt-in music checkpoint uses the same bounded JSON as waiting-job transfer.
+Resolve dependency IDs within the bundle before enqueue and restore paused.
+A running prerequisite must accompany its children during recovery.
 
 ### 12.4 Preserve project and draft state
 

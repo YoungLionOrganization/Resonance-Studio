@@ -316,6 +316,7 @@
   "Cannot open queue recovery. Check the file and other sessions.": "Növbənin bərpası açılmadı. Faylı və digər sessiyaları yoxlayın.",
   "Queue recovery could not save all jobs.": "Növbənin bərpası bütün işləri saxlaya bilmədi.",
   "Stop and close with unfinished jobs saved for restart?": "Yarımçıq işlər yenidən başlatmaq üçün saxlanıldı. Dayandırıb bağlamaq istəyirsiniz?",
+  "Dependency did not complete.": "Asılı iş tamamlanmadı.",
   "Job priority": "Tapşırığın prioriteti",
   "Low priority": "Aşağı prioritet",
   "Normal priority": "Normal prioritet",

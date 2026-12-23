@@ -316,6 +316,7 @@
   "Cannot open queue recovery. Check the file and other sessions.": "Cannot open queue recovery. Check the file and other sessions.",
   "Queue recovery could not save all jobs.": "Queue recovery could not save all jobs.",
   "Stop and close with unfinished jobs saved for restart?": "Stop and close with unfinished jobs saved for restart?",
+  "Dependency did not complete.": "Dependency did not complete.",
   "Job priority": "Job priority",
   "Low priority": "Low priority",
   "Normal priority": "Normal priority",

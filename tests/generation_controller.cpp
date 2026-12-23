@@ -69,6 +69,12 @@ int main(int argc, char **argv)
                                [](const QString &key) { return key; });
     const QStringList ids{"batch-3","batch-1","batch-2"};
     batch.setQueuePaused(true);
+    for (const auto &id : {"parent","child","grandchild"}) CHECK(batch.enqueue(request(id)));
+    CHECK(!batch.setDependency("parent","child") && !batch.setDependency("child","child"));
+    CHECK(batch.setDependency("child","parent") && batch.setDependency("grandchild","child"));
+    CHECK(batch.cancelById("parent") && !batch.busy());
+    CHECK(batch.records()["grandchild"].state=="Cancelled");
+    CHECK(batch.retryJob("child",false).isEmpty());
     for (const auto &id : ids) CHECK(batch.enqueue(request(id)));
     CHECK(batch.waitingCount()==3 && !batch.workerRunning());
     QObject::connect(&batch, &GenerationController::jobFinished, &app,
@@ -79,6 +85,8 @@ int main(int argc, char **argv)
     CHECK(batch.setPriority("batch-3",-1));
     CHECK(batch.setPriority("batch-2",1) && batch.setPriority("batch-1",1));
     CHECK(!batch.records()["batch-2"].request.contains("priority"));
+    CHECK(batch.setDependency("batch-2","batch-1"));
+    CHECK(batch.setPriority("batch-1",0));
     batch.setQueuePaused(false);
     CHECK(batch.currentRequest()["id"]=="batch-1" && !batch.setPriority("batch-1",-1));
     CHECK(app.exec()==0);

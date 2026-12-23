@@ -108,6 +108,7 @@ The server limits simultaneous connections and disconnects idle clients.
 | job.status | job_id; state, model, progress, optional retry_of |
 | job.result | job_id; terminal state and output paths; results permission required |
 | job.diagnostics | job_id; terminal state, available flag and canonical path to successfully written diagnostics, if still present; results permission required |
+| job.dependency | job_id and depends_on (earlier job ID, empty string clears). Waiting jobs only. Requires control permission. |
 | job.priority | job_id and integer priority (-1 low, 0 normal, 1 high). Waiting jobs only. Requires control permission. |
 | job.cancel | job_id; cancel only that waiting/running job; control permission |
 | job.retry | job_id; retry a failed/cancelled job, new ID and retry_of; control and generation permissions |
