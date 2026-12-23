@@ -47,6 +47,31 @@ int main() {
         fixture(src,rate,channels,rate,1);
         fixture(gen,rate,channels,rate,2000);
         auto original=read(src);
+        EditProject fades;
+        const auto fadeFile=dir.filePath("fade.rse");
+        CHECK(fades.create(fadeFile,src));
+        const int left=rate/8, right=rate*7/8;
+        CHECK(!fades.proposeFade(left,left+1,true));
+        CHECK(!fades.proposeFade(-1,right,false));
+        auto accepted=original;
+        for (bool rising : {true,false}) {
+            CHECK(fades.proposeFade(left,right,rising));
+            CHECK(fades.render(dest,true));
+            auto preview=read(dest);
+            auto expected=accepted;
+            for (int f=left; f<right; ++f) for (int ch=0; ch<channels; ++ch) {
+                auto ptr=expected.data()+44+2*(f*channels+ch);
+                const auto gain=rising ? f-left : right-1-f;
+                qToLittleEndian(qint16(qint64(qFromLittleEndian<qint16>(ptr))*gain/(right-left-1)),ptr);
+            }
+            CHECK(preview==expected && preview!=accepted);
+            CHECK(fades.accept() && fades.open(fadeFile));
+            CHECK(fades.move(-1) && fades.render(dest) && read(dest)==accepted);
+            CHECK(fades.move(1) && fades.render(dest) && read(dest)==expected);
+            accepted=expected;
+        }
+        CHECK(fades.setSection({},"Protected",left,right,true,{}));
+        CHECK(!fades.proposeFade(left,right,true) && read(src)==original);
         EditProject p;
         CHECK(p.create(db,src));
         CHECK(p.peaks(src).size()==4096);

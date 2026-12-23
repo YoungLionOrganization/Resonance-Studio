@@ -185,6 +185,9 @@ void Workspace::editSelection() {
     actions=new QHBoxLayout;
     layout->addLayout(actions);
     auto *stem=button("Replace stem");
+    auto *effects=button("Selection effects");
+    auto *effectsMenu=new QMenu(effects);
+    effects->setMenu(effectsMenu);
     auto *accept=button("Accept edit");
     auto *undo=button("Undo");
     auto *redo=button("Redo");
@@ -303,7 +306,7 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{variants,analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem})
+        for (QWidget *widget : QList<QWidget*>{variants,analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem,effects})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
@@ -460,6 +463,20 @@ void Workspace::editSelection() {
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
     });
+    for (bool rising : {true,false}) {
+        auto *action=effectsMenu->addAction(rising ? trKey("Fade in") : trKey("Fade out"));
+        connect(action,&QAction::triggered,&dialog,[&,rising] {
+            reset();
+            const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+            if (!edit.proposeFade(edit.frame(wave->start),right,rising) || !edit.render(after,true)) {
+                status->setText(trKey("Edit unavailable"));
+                return;
+            }
+            b->setEnabled(true);
+            accept->setEnabled(true);
+            status->setText(trKey("Compare the variant"));
+        });
+    }
     connect(stem,&QPushButton::clicked,&dialog,[&] {
         const auto oldStem=QFileDialog::getOpenFileName(&dialog,trKey("Current aligned stem"),{},"*.wav");
         if (oldStem.isEmpty()) return;

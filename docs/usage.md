@@ -77,3 +77,7 @@ Use Local analysis on an accepted 1–120 second PCM project. Select the destina
 Enter one short line, a seed and level. Only the generated clip is resampled to the project rate. Overlong, silent or clipping layers fail. Each successful job exports layer.wav and a full mix.wav in its own folder. Loop B previews the selection with in-range fades. Accept explicitly or leave the project untouched. The standalone mix export precedes the editor's additional selection edge fades.
 
 Use **Variants → Keep variant** to name a preview before generating another. Reopen the saved project and select the same interval to compare takes. A different project revision hides older takes to prevent stale edits. **Clean unused patches** removes unreferenced, hash-matching audio chunks in this project only. Keep the project closed in other windows while cleaning. Saved takes and redo history are retained.
+
+### Fade a selection
+
+In Edit selection, mark the range and choose **Selection effects → Fade in** or **Fade out**. Loop A plays the accepted mix and Loop B previews the effect. Choose **Accept edit** to save it. Gain changes linearly across the selected frames, identically on each channel. The source and samples outside the range stay intact. Locked sections reject changes. Undo and Redo also work after reopening the project.

@@ -229,18 +229,30 @@ bool EditProject::render(const QString &dest, bool preview) const {
 }
 
 bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe) {
+    return preparePatch(audio,a,b,expected,recipe,Mix::Replacement);
+}
+
+bool EditProject::proposeFade(qint64 a, qint64 b, bool rising) {
+    return preparePatch({},a,b,revision(),{{"operation",rising ? "fade_in" : "fade_out"}},
+                        rising ? Mix::FadeIn : Mix::FadeOut);
+}
+
+bool EditProject::preparePatch(const QString &audio, qint64 a, qint64 b, qint64 expected,
+                               QJsonObject recipe, Mix mode) {
     pending={};
-    if (revision()!=expected || !writable(a,b) || b-a<rate()/100) return false;
+    const bool replacement=mode==Mix::Replacement;
+    if (revision()!=expected || !writable(a,b) || b-a<(replacement ? rate()/100 : 2)) return false;
     QFile generated(audio);
     Wave w;
-    if (!w.read(generated) || w.rate!=rate() || w.frames!=frames() ||
-        w.stride!=doc["stride"].toInt() || !generated.seek(w.offset+a*w.stride)) return false;
+    const int stride=doc["stride"].toInt();
+    if (replacement && (!w.read(generated) || w.rate!=rate() || w.frames!=frames() ||
+        w.stride!=stride || !generated.seek(w.offset+a*stride))) return false;
     if (QFileInfo(file+".parts").isSymLink() || !QDir().mkpath(file+".parts")) return false;
     QTemporaryDir temp;
     if (!temp.isValid() || !render(temp.filePath("base.wav"))) return false;
     QFile base(temp.filePath("base.wav"));
     Wave original;
-    if (!original.read(base) || !base.seek(original.offset+a*w.stride)) return false;
+    if (!original.read(base) || !base.seek(original.offset+a*stride)) return false;
     QLockFile lock(file+".lock");
     if (!lock.tryLock(0)) return false;
     QTemporaryFile data(chunk("pending-XXXXXX"));
@@ -249,24 +261,26 @@ bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expec
     bool changed=false, audible=false;
     const qint64 fade=rate()/200;
     for (qint64 frame=a; frame<b;) {
-        const int n=int(qMin<qint64>(block,(b-frame)*w.stride));
-        auto bytes=generated.read(n);
+        const int n=int(qMin<qint64>(block,(b-frame)*stride));
         const auto previous=base.read(n);
+        auto bytes=replacement ? generated.read(n) : previous;
         if (bytes.size()!=n || previous.size()!=n) return false;
         for (int i=0; i<n; i+=2) {
             auto sample=bytes.data()+i;
             const auto value=qFromLittleEndian<qint16>(sample);
             const auto before=qFromLittleEndian<qint16>(previous.constData()+i);
-            const qint64 pos=frame+i/w.stride;
-            const auto weight=qMin(fade,qMin(pos-a,b-1-pos));
-            const auto mixed=qint16((before*(fade-weight)+value*weight)/fade);
+            const qint64 pos=frame+i/stride;
+            const auto weight=replacement ? qMin(fade,qMin(pos-a,b-1-pos))
+                                          : (mode==Mix::FadeIn ? pos-a : b-1-pos);
+            const auto mixed=replacement ? qint16((before*(fade-weight)+value*weight)/fade)
+                                         : qint16(before*weight/(b-a-1));
             qToLittleEndian(mixed,sample);
             changed |= mixed!=before;
-            audible |= mixed!=0 && weight==fade;
+            audible |= mixed!=0 && (!replacement || weight==fade);
         }
         if (data.write(bytes)!=n) return false;
         hash.addData(bytes);
-        frame+=n/w.stride;
+        frame+=n/stride;
     }
     if (!changed || !audible || !data.flush()) return false;
     const auto key=QString::fromLatin1(hash.result().toHex());
