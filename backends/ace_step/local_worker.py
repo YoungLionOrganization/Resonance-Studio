@@ -194,10 +194,25 @@ class Runtime:
     @staticmethod
     def model_key(settings, model, need_dit=True):
         repo = Path(settings['repo']).expanduser().resolve()
-        return (str(repo), model if need_dit else None, settings['lm'], settings['device'], settings['backend'],
-               settings['init_llm'], settings['offload'], settings['offload_dit'], settings['flash'],
-               settings['quantization'], settings['vae_cpu'], settings['lm_cpu'], settings.get('vae_chunk'),
-               settings.get('streaming'), settings.get('stream_reserve_mib'), settings.get('stream_max_blocks'), settings.get('stream_budget_mib'), settings.get('stream_cache_mib',0), settings.get('stream_checkpoint_backing'), settings.get('gpu_stage'), settings.get('backed_whole'), settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'), bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')), bool(settings.get('sequential')), settings.get('effective_lifecycle','offloading'), settings.get('audio_codec','native'), bool(settings.get('verify_cuda')) if settings.get('effective_lifecycle','offloading')!='offloading' else False, (settings.get('component_workload') or {}).get('duration') if settings.get('effective_lifecycle','offloading')!='offloading' else None)
+        # A direct DiT job never initializes the optional LM. Its inactive
+        # selection must not evict otherwise compatible weights.
+        lm = None
+        if settings['init_llm']:
+            lm = (settings['lm'], settings['backend'], settings['lm_cpu'],
+                  bool(settings.get('low_memory_lm')), bool(settings.get('direct_gpu_lm')))
+        lifecycle = settings.get('effective_lifecycle', 'offloading')
+        managed = lifecycle != 'offloading'
+        return (str(repo), model if need_dit else None, lm, settings['device'],
+                settings['offload'], settings['offload_dit'], settings['flash'],
+                settings['quantization'], settings['vae_cpu'], settings.get('vae_chunk'),
+                settings.get('streaming'), settings.get('stream_reserve_mib'),
+                settings.get('stream_max_blocks'), settings.get('stream_budget_mib'),
+                settings.get('stream_cache_mib', 0), settings.get('stream_checkpoint_backing'),
+                settings.get('gpu_stage'), settings.get('backed_whole'),
+                settings.get('desktop_policy'), settings.get('desktop_ram_reserve_gib'),
+                bool(settings.get('sequential')), lifecycle, settings.get('audio_codec', 'native'),
+                managed and bool(settings.get('verify_cuda')),
+                (settings.get('component_workload') or {}).get('duration') if managed else None)
 
     def component_guard(self, settings, work, name, phase, size=None):
         root=Path(settings['repo']).expanduser()/'checkpoints'
