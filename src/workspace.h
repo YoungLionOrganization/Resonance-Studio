@@ -74,6 +74,9 @@ private:
     QJsonObject engineSettings() const;
     void enqueue();
     QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);
+    QByteArray waitingJobsJson() const;
+    bool importJobsJson(const QByteArray &bytes);
+    void transferJobs(bool importing);
     void appendJobRow(const QJsonObject &job);
     void cancelJob();
     void retrySelectedJob();

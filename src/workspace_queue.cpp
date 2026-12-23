@@ -4,6 +4,8 @@
 #include <cmath>
 #include <QtWidgets>
 #include <QJsonDocument>
+#include <QSaveFile>
+#include <QUuid>
 #include <QDir>
 #include <QFileInfo>
 #include "model_catalog.h"
@@ -388,4 +390,130 @@ void Workspace::cancelJob()
     if (QMessageBox::question(this,windowTitle(),trKey("Cancel active inference?"))!=QMessageBox::Yes) return;
     // A nested dialog event loop may have completed the original job.
     if (controller.currentRequest().value("id").toString()==id) controller.cancelById(id);
+}
+
+namespace {
+constexpr int maxBundleBytes=1024*1024;
+constexpr int maxBundleJobs=32;
+
+// Only portable new-music projects. Paths, runtime configuration, output
+// directories and executable choices must come from this session.
+bool portableProject(const QJsonObject &project,const QJsonArray &schema)
+{
+    if (project.size()!=schema.size()+5 || project["task_type"]!="text2music" ||
+        !project["title"].isString() || !project["caption"].isString() ||
+        !project["lyrics"].isString() || !project["instrumental"].isBool() ||
+        !QStringList{"idea","manual","advanced"}.contains(project["input_mode"].toString())) return false;
+    for (const auto &entry : schema) {
+        const auto spec=entry.toObject();
+        const auto key=spec["key"].toString();
+        const auto kind=spec["kind"].toString();
+        const auto value=project.value(key);
+        const auto options=spec["options"].toArray();
+        if (key=="model") {
+            const auto model=modelDefaults(value.toString());
+            if (!model.known || model.family!="DiT") return false;
+        } else if (kind=="bool") {
+            if (!value.isBool()) return false;
+        } else if (kind=="text") {
+            if (!value.isString()) return false;
+        } else if (kind=="combo") {
+            bool found=false;
+            for (const auto &choice : options)
+                if ((choice.isArray() ? choice.toArray().at(1) : choice)==value) found=true;
+            if (!found) return false;
+        } else if (kind=="int" || kind=="float") {
+            const double x=value.toDouble();
+            if (!value.isDouble() || x<options.at(0).toDouble() || x>options.at(1).toDouble() ||
+                (kind=="int" && x!=std::floor(x))) return false;
+        } else return false;
+    }
+    return true;
+}
+}
+
+QByteArray Workspace::waitingJobsJson() const
+{
+    QJsonArray items;
+    const auto &records=controller.records();
+    for (const auto &id : controller.order()) {
+        const auto &record=records.value(id);
+        if (record.state!="Waiting") continue;
+        const auto &job=record.request;
+        auto snapshot=job["project"].toObject();
+        if (items.size()>=maxBundleJobs || job["op"]!="generate" || job["editPreview"].toBool() ||
+            !snapshot["source"].toString().isEmpty() || !snapshot["reference"].toString().isEmpty()) return {};
+        snapshot.remove("source");
+        snapshot.remove("reference");
+        if (snapshot["model"].toString().isEmpty()) snapshot["model"]=job["engine"].toObject()["config"];
+        if (!portableProject(snapshot,schema)) return {};
+        items.append(QJsonObject{{"id",id},{"priority",record.priority},{"project",snapshot}});
+    }
+    if (items.isEmpty()) return {};
+    const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"jobs",items}}).toJson(QJsonDocument::Compact);
+    return bytes.size()<=maxBundleBytes ? bytes : QByteArray{};
+}
+
+bool Workspace::importJobsJson(const QByteArray &bytes)
+{
+    if (bytes.size()>maxBundleBytes || controller.isClosing()) return false;
+    const auto bundle=QJsonDocument::fromJson(bytes).object();
+    const auto items=bundle["jobs"].toArray();
+    if (bundle.size()!=2 || bundle["version"]!=1 || items.isEmpty() ||
+        items.size()+controller.waitingCount()>maxBundleJobs) return false;
+    const auto engine=engineSettings();
+    const auto output=outputDirectory();
+    QSet<QUuid> ids;
+    QList<QPair<QJsonObject,int>> prepared;
+    for (const auto &entry : items) {
+        const auto item=entry.toObject();
+        const QUuid id(item["id"].toString());
+        const int priority=item["priority"].toInt(2);
+        const auto snapshot=item["project"].toObject();
+        if (item.size()!=3 || id.isNull() || ids.contains(id) || priority < -1 || priority > 1 ||
+            !portableProject(snapshot,schema)) return false;
+        ids.insert(id);
+        const auto job=generationRequest(snapshot,schema,engine,output,nullptr);
+        if (job.isEmpty()) return false;
+        prepared.append(qMakePair(job,priority));
+    }
+    controller.setQueuePaused(true);
+    for (const auto &[job,priority] : prepared) {
+        if (!controller.enqueue(job) || !controller.setPriority(job["id"].toString(),priority)) return false;
+    }
+    return true;
+}
+
+void Workspace::transferJobs(bool importing)
+{
+    const auto label=trKey(importing ? "Import waiting jobs" : "Export waiting jobs");
+    if (importing) {
+        const auto path=QFileDialog::getOpenFileName(this,label,{},"JSON (*.json)");
+        if (path.isEmpty()) return;
+        QFile input(path);
+        if (!QFileInfo(input).isFile() || !input.open(QIODevice::ReadOnly) ||
+            !importJobsJson(input.read(maxBundleBytes+1))) {
+            QMessageBox::warning(this,label,trKey("Invalid or oversized job file."));
+            return;
+        }
+        queueDock->show();
+        queueDock->raise();
+        statusBar()->showMessage(trKey("Jobs imported. Review the queue before resuming."),6000);
+        return;
+    }
+    const auto bytes=waitingJobsJson();
+    if (bytes.isEmpty()) {
+        QMessageBox::warning(this,label,trKey("Export requires 1–32 waiting new music jobs without audio inputs."));
+        return;
+    }
+    if (QMessageBox::question(this,label,trKey("Include private prompts and lyrics in this JSON file?"),
+                              QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+    auto path=QFileDialog::getSaveFileName(this,label,{},"JSON (*.json)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".json",Qt::CaseInsensitive)) path+=".json";
+    QSaveFile output(path);
+    if (QFileInfo(path).isSymLink() || QFileInfo::exists(path) ||
+        !output.open(QIODevice::WriteOnly) || !output.setPermissions(QFile::ReadOwner|QFile::WriteOwner) ||
+        output.write(bytes)!=bytes.size() || !output.commit())
+        QMessageBox::warning(this,label,trKey("Could not save file."));
 }

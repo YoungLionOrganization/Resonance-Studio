@@ -828,6 +828,8 @@ void Workspace::setupMenus()
     resumeAction = action("Resume", [this] { controller.setQueuePaused(false); });
     generation->addAction(cancelAction);
     generation->addAction(resumeAction);
+    generation->addAction(action("Import waiting jobs",[this] { transferJobs(true); }));
+    generation->addAction(action("Export waiting jobs",[this] { transferJobs(false); }));
     generation->addAction(action("Direct DiT (LM off)", [this] {
         for (const auto *key : {"thinking", "use_format", "use_cot_metas", "use_cot_caption", "use_cot_language"})
             if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
@@ -1314,7 +1316,42 @@ bool Workspace::smokeTest()
     const auto savedParams=controller.records().value(jobId).request.value("params").toObject();
     if (savedParams.value("seed").toInt()!=42 || savedParams.value("audio_duration").toInt()!=15 ||
         savedParams.value("use_random_seed").toBool() || savedParams.value("prompt").toString()!="Local API test") return false;
+    if (!controller.setPriority(jobId,1)) return false;
+    const auto bundle=waitingJobsJson();
+    if (bundle.isEmpty() || bundle.contains(historyDir.toUtf8()) || bundle.contains("\"engine\"")) return false;
     if (!controller.cancelById(jobId)) return false;
+    controller.setQueuePaused(false);
+    auto document=QJsonDocument::fromJson(bundle).object();
+    const auto item=document["jobs"].toArray().first().toObject();
+    auto unsafe=item;
+    auto unsafeProject=item["project"].toObject();
+    unsafe["id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    unsafeProject["source"]="/private/input.wav";
+    unsafe["project"]=unsafeProject;
+    document["jobs"]=QJsonArray{item,unsafe};
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
+    unsafe=item;
+    unsafe["engine"]=QJsonObject{{"env","/tmp/untrusted"}};
+    document["jobs"]=QJsonArray{unsafe};
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
+    unsafe=item;
+    unsafeProject=item["project"].toObject();
+    unsafeProject["batch_size"]=9999999;
+    unsafe["project"]=unsafeProject;
+    document["jobs"]=QJsonArray{unsafe};
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
+    if (importJobsJson(QByteArray(1024*1024+1,' '))) return false;
+    document["jobs"]=QJsonArray{item,item};
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.busy()) return false;
+    document["jobs"]=QJsonArray{item};
+    document["version"]=99;
+    if (importJobsJson(QJsonDocument(document).toJson()) || controller.isPaused()) return false;
+    if (!importJobsJson(bundle) || !controller.isPaused() || controller.workerRunning() ||
+        controller.waitingCount()!=1 || project()!=draft) return false;
+    const auto restored=controller.order().last();
+    const auto restoredJob=controller.records().value(restored);
+    if (restored==jobId || restoredJob.priority!=1 || restoredJob.request["params"]!=savedParams ||
+        !controller.cancelById(restored)) return false;
     controller.setQueuePaused(false);
     setTheme("system");
     return qApp->styleSheet().isEmpty();

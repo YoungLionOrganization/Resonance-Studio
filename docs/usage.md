@@ -85,3 +85,9 @@ In Edit selection, mark the range and choose **Selection effects → Fade in** o
 ### Set queue priority
 
 Select a waiting row in Queue and choose Low, Normal or High priority. Equal priorities run in submission order. The current job continues uninterrupted, and the table keeps its original row order. New jobs and retries start at Normal. Local clients with control permission can use job.priority. Job status and queue listings include the numeric priority.
+
+### Transfer waiting generation jobs
+
+Use **Generation → Export waiting jobs** to write a new private JSON file. It contains the waiting new-music projects, including their prompts, lyrics, model names, parameter values and priorities. Keep this file private. Version 1 accepts at most 32 jobs and 1 MiB. The entire export is refused if a waiting job needs an audio input or an editing session.
+
+**Generation → Import waiting jobs** validates the whole bundle before adding jobs. Studio assigns new session IDs and uses the current local engine and output directory. Existing work is preserved. Import pauses dispatch without stopping a running job. Review the queue, check local model availability and choose **Resume**. Reimporting the same file intentionally creates new jobs.
