@@ -35,3 +35,11 @@ No current priority goal.
 4. Commit the reset as `docs(goal): complete <ID> and clear current priority`. Include delivery revisions and verification references in its body. Verify the exact reset on remote main and check required CI. If delivery or verification is pending, report that status and retain the original criteria from Git history for retry.
 5. For the coordinating thread, report `COMPLETED <ID>` with evidence and reset SHA, mark the active Codex goal complete using the native goal control, then stop. Do not start another goal. If the control is unavailable, report `RESET VERIFIED / CODEX COMPLETION UNCONFIRMED`. A Markdown edit cannot change thread state by itself.
 6. If already idle, do not create an empty commit or select another task. For an interrupted close, verify the matching reset commit and original evidence before finishing the thread. For a fresh invocation against an idle file, report `NO CURRENT PRIORITY GOAL` and finish the no-op request.
+
+## RS-02 development and physical acceptance
+
+The owner transferred outstanding RS-01 hardware checks to MANUAL_TESTS.md. This supersedes any requirement to wait for those devices before continuing independent development. Keep the historical evidence and the actual tested revisions. A procedure, fixture or mock never establishes physical acceptance.
+
+For RS-02 only, a pending physical test may remain at development close if the feature is implemented and all automated coverage passes. Record the ID, feature, prerequisites, setup and execution commands, expectation, pass criteria, logs, tested SHA and status. A missing adapter, incomplete behavior, reproducible defect, absent automatic test or pending CI remains development work. Keep physical leaves open.
+
+Before the reset verify remote delivery, current architecture and roadmap, successful applicable Actions on delivered revisions and passing automated tests. Preserve MANUAL_TESTS.md and the hardware guide. Report outstanding physical checks separately. Never treat an empty CI response as success. Apply the normal close protocol exactly once.

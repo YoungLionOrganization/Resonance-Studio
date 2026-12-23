@@ -1275,3 +1275,31 @@ P0 · maintenance · Requires 3, 19.7, 19.9, 22.6. Deliver qualify next patch. R
 ### 28.15 Linux per-user launchers and IFW accessibility
 
 P0 · maintenance · Requires 28.1. [Issue #6](https://github.com/YoungLionOrganization/Resonance-Studio/issues/6). Own two XDG entries per installing account, scope repair and removal to the selected prefix, preserve personal data. Test both wizards, application search, launch, upgrade, pinning and purge on Plasma Wayland. Record artifact hash, screenshots and limitations in docs/installer.md. Desktop acceptance pending.
+
+## 29.0 RS-02 development and physical acceptance
+
+Apply 1, 16, 18, 20 and 22 across these leaves. Keep the existing process and trust boundaries. Verify independent behavior automatically. Track physical runs separately in MANUAL_TESTS.md.
+
+### 29.1 Placement and component ownership
+
+Requires 2, 4–7, 9 and 16. Plan per component using available RAM, VRAM, reserves, workload and capabilities. Exercise automatic and explicit CPU/GPU placement independently of offloading, unloading, lazy and unloading_lazy. Reuse compatible loads, evict idle components, bound KV and checkpoint caches and count full DiT loads. Quantizer and detokenizer must operate independently where supported. Test OOM recovery without silently changing musical parameters or skipping layers.
+
+### 29.2 Non-destructive timeline
+
+Requires 10, 12, 13, 25 and 27. Use sample boundaries for selections, tracks and locked stems. Cover waveform navigation, repaint, inpainting, extend, crop, split, merge, linear fades and crossfades. Compare original, accepted mix and alternatives. Preserve exterior PCM for every bounded edit. Test undo, redo, save, reopen, autosave, crash recovery and stale writes against deterministic mono and stereo files, including compressed imports.
+
+### 29.3 Shared adapter services
+
+Requires 1, 3, 8, 9 and 26. Integrate ACE-Step, Demucs, Whisper, DeepFilterNet, Stable Audio Open, Qwen3-ASR, Qwen3-TTS, VoxCPM2 and RVC in that order. Discover installed assets and validate identity, isolation, capabilities, device and memory estimates, parameters, progress, cancel, errors, lifecycle and I/O as applicable. Require real execution paths, explicit installation and voice consent, offline failure and cleanup.
+
+### 29.4 Durable local workflows
+
+Requires 2, 12, 14, 15, 20 and 26.14. One queue serves GUI and local CLI. Persist immutable requests, stable priorities with FIFO ties, dependencies and batch order. Reject cycles, invalid imports and duplicate IDs. Admit only runnable jobs within budget. Test model chaining, pause/resume where supported, cancel, retry, interruption, restart recovery and bounded versioned JSON import/export without implicit execution.
+
+### 29.5 Workspace controls
+
+Requires 11–14 and 25. Preserve existing shortcuts and dock state. Group menu and toolbar actions around model management, resource monitoring, timeline editing, queue and history. Reveal advanced model parameters on demand. Verify keyboard navigation, localized labels, focus, accessible names, contrast and resizing on narrow and wide layouts.
+
+### 29.6 Export and player handoff
+
+Requires 13, 20, 24 and 25. Encode WAV, FLAC, MP3 and Opus locally. Round-trip supported metadata, lyrics, cover art and generation parameters with explicit fallbacks. Pass an existing validated file to YoungLion Music Player without copying project media. Test decode, duration, unsupported metadata, path quoting, existing targets, errors and interrupted writes.

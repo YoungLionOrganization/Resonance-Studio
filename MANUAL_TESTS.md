@@ -1,0 +1,50 @@
+# Physical acceptance register
+
+RS-01 remains physically unverified. RS-02 development continues independently. Preserve this file through goal resets. Every status below is pending. A source revision for preparation is distinct from a verified commit. Fill in the exact commit, date, device, settings, evidence reference and observed outcome only after execution. Record failure and the next reproducible step. Never commit raw private logs, audio, credentials or weights.
+
+## Shared setup and evidence
+
+Run the numbered Bash blocks in [the hardware guide](docs/RS-01-hardware.md) on an authorized host. Section numbers in the setup column refer to those exact commands. For RS-01 use the pinned worktrees. For RS-02 repeat on the delivered revisions in separate clean worktrees and build directories. Verify the selected commits with the following commands. Keep builds, caches and reports separate.
+
+```bash
+git -C "$R/maint" rev-parse HEAD
+git -C "$R/edit" rev-parse HEAD
+mkdir -p "$R/evidence"
+loginctl show-session "$XDG_SESSION_ID" -p Type -p Desktop
+nvidia-smi --query-gpu=name,driver_version,memory.total,memory.free --format=csv
+```
+
+Use the setup commands below for I01–I03 in addition to sections 1, 2 and 7. Choose one maintenance artifact by absolute path and record its digest. Only use a disposable test account and a local update source.
+
+```bash
+prefix="$HOME/YoungLion/Studio Test"
+original="$R/original/YoungLion-Resonance-Studio-0.1.0-Linux-x86_64-setup.run"
+find "$R/ifw-build/installers" -name '*.run'
+read -r -p 'Local maintenance setup path: ' setup
+sha256sum "$original" "$setup"
+mkdir -p "$HOME"/{projects,models,settings}
+for item in projects models settings; do printf '%s\n' "$item" > "$HOME/$item/rs01-sentinel"; done
+sha256sum "$HOME"/*/rs01-sentinel > "$R/evidence/before.sha256"
+```
+
+| ID and feature | Requirements and setup | Test command and actions | Expected outcome and pass criteria | Collect | Verified commit | Status |
+|---|---|---|---|---|---|---|
+| I01 · #6 fresh install and launch | Plasma 6 Wayland, empty prefix, 1, 2, 7 | Run `"$setup"`, choose the prefix, search for Studio and Maintenance, pin each, close and relaunch after login | Exactly two searchable entries, correct executables, distinct visible icons, correct taskbar grouping, no duplicates | Session, hashes, desktop entries, screenshots before and after login | — | Pending |
+| I02 · migration, repair, upgrade, purge and rollback | Clean account, signed original, 1, 2, 7, local IFW repository | Run `"$original"`, migrate per docs/installer.md, remove one owned launcher, run `bash "$prefix/share/resonance-studio/desktop/register.sh" install`. Run `"$prefix/ResonanceMaintenanceTool"` against local-update only, upgrade then uninstall, restore original and run `sha256sum -c "$R/evidence/before.sha256"` | Repair both launchers, verify component versions and CLI, remove only owned files, restore original and preserve all hashes | IFW logs, file inventory, hashes and version list at each step | — | Pending |
+| I03 · wizard accessibility | Same session, light/dark, 100% and 200% scaling, 1, 2, 7 | Run `"$original"` and `"$setup"` in separate clean homes. Run each installed `"$prefix/ResonanceMaintenanceTool"`. Navigate with Tab, Shift+Tab, Enter and Esc. Test invalid path, retry and cancellation | Readable focus, path, sizes, progress and errors. Distinguish update, components and removal. Confirm before removal. No clipped controls | Matched before/after captures of both wizards and keyboard notes | — | Pending |
+| I04 · Linux packages and playback | Clean CachyOS with audio sink, 1, 2, verified private staging files. Set ARCHIVE and PACKAGE to absolute paths | Run `tar --zstd -xf "$ARCHIVE"` in a fresh directory. Run extracted bin/resonance-studio. Separately run `sudo pacman -U "$PACKAGE"`, `resonance-studio`, `resonance-cli --help`, then `sudo pacman -R younglion-resonance-studio-bin` for the binary repack. Restore the previous verified package | Play audible output, locate worker, remove and restore each isolated version, retain settings and projects. Verify checksums before and after | Package digests, OS, playback backend, worker events, rollback inventory | — | Pending |
+| G01 · automatic and explicit profiles | CUDA, fixed authorized ACE snapshot and LM, 1–4 | Run section 6 verify_gpu.py on baseline and candidate. Repeat adaptive with each `--lifecycle` value offloading, unloading, lazy and unloading_lazy | Identical musical settings and seeds, no unsafe admission, record placement and every full DiT load. No redundant loads or idle ownership on supported routes | gpu-validation summaries, peak RSS/PSS, free RAM, swap, VRAM allocated/reserved, transfer counters, elapsed time, checkpoint hashes | — | Pending |
+| G02 · batch recovery and export | G01 and audio sink, 1–5 | Run `"$R/maint-build/resonance-studio"`, select private Python and ACE, queue three fixed jobs, cancel active work, restart and retry. Run `ffprobe -v error -show_streams "$exported"` on the chosen MP3 or Opus | Three consecutive completions, no lost job, no orphan worker, decoded audible file of requested duration | Job IDs, PID history, before/after resource traces, probe and listening notes | — | Pending |
+| E01 · vocal repaint and instrumental inpainting | Licensed 60 s inputs, 1–5 | Run both section 6 verify_repaint.py commands and `"$R/edit-build/resonance-studio"`. Compare 42–58 s with accepted mix, audition boundaries, undo and reopen. Try bad alignment, locked stem and stale result | Non-silent change, zero exterior sample differences per channel, no clicks, exact undo, stale and malformed jobs rejected | Report JSON, mix hashes, seed, model revision, timings, listening observations | — | Pending |
+| E02 · shared adapter queue | Pinned Whisper and authorized speech, 1–5 | Run section 6 verify_analysis.py, then `"$R/edit-build/resonance-studio"` and queue Local analysis after ACE. Try an empty model directory, retry with the approved one and cancel a job | Correct transcript and job routing, no implicit download, safe retry and cancellation, no worker leak | Model revision, queue transitions, CPU peak, redacted transcript assessment | — | Pending |
+
+## RS-02 additional device matrix
+
+These rows describe acceptance only. Keep each unimplemented operation open in roadmap 29.1–29.6. Use sections 1–5, a clean feature build and a separately authorized private model directory and interpreter for each applicable adapter. Never fetch a model or use a voice on the strength of this checklist. Record results separately per model and device.
+
+| ID and feature | Requirements and setup | Test command and actions | Expected outcome and pass criteria | Collect | Verified commit | Status |
+|---|---|---|---|---|---|---|
+| R01 · codec and memory | G01, verified split-capable checkpoint | Run section 6 GPU command with `--audio-codec verify`, then adaptive with supported checkpoint backing, KV and cache configurations. Simulate pressure within an isolated budget | Native parity and buffer fingerprints, preserved settings, bounded cache, safe recovery or explicit rejection | Stage metrics, load counts, comparisons and OOM diagnostics | — | Pending |
+| R02 · model execution | E02, approved model-specific inputs, rights and weights | Run `"$R/edit-build/resonance-studio"` once per ACE-Step, Demucs, Whisper, DeepFilterNet, Stable Audio Open, Qwen3-ASR, Qwen3-TTS, VoxCPM2 and RVC. Discover, choose device, run, cancel, retry, release and switch models | Real validated output for each supported capability, bounded memory, no silent network access or unauthorized voice use | Per-model code and weight revisions, device, memory, quality, recovery and errors | — | Pending |
+| R03 · chained jobs and project recovery | R02, E01, writable test project | Run `"$R/edit-build/resonance-studio"`, submit from `"$R/edit-build/resonance-cli" --help` using the advertised local submission command. Chain models, interrupt and reopen the test project. Compare extend, track and stem edits | Stable dependencies and priorities, explicit restart recovery, no duplicates, intact source and accepted audio | Session states, IDs, file hashes and listening results | — | Pending |
+| R04 · desktop and player | 1, 2, 5, installed YoungLion Music Player and physical audio sink | Run `"$R/edit-build/resonance-studio"`, navigate all docks with keyboard and screen reader, test scaling and languages. Export four formats and open in Player. Run `ffprobe -v error -show_format -show_streams "$exported"` for each | Accessible layout, correct metadata, artwork, lyrics and parameters, audible playback, no redundant project copies | Screenshots, accessibility observations, export hashes, tags and handoff logs | — | Pending |

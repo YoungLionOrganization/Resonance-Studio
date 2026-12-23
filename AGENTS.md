@@ -93,3 +93,9 @@ Use the YoungLion security review approach within authorized scope. Trace data a
 - For new UI foundations offer reachable Light, Dark and System modes, persist the selection and follow OS changes in System. Use semantic tokens. Localize from the first language with stable keys, interpolation, fallback, locale formatting and glyph checks. Show a language selector only when there is a choice. Preserve existing catalogs and platform conventions.
 - Separate editable prose (Markdown), diagrams (MMD), structured content and translations (JSON where appropriate) from behavior. Preserve live API or CMS ownership. Validate content and render it safely. Keep authorization outside the client.
 - Verify the primary journey, loading, empty, error, disabled and success states, late responses, navigation, focus and retained input. Exercise narrow and wide layouts, large text, contrast, keyboard, touch and reduced motion as applicable. Fix overflow at its source. Defer expensive decoration. Keep narrow repairs scoped and report unverified devices or remaining gaps. Deliver working behavior and usage notes.
+
+## RS-02 execution
+
+Keep the native C++23 Qt Widgets host and separate QSS. Follow the active main assignment across worktrees. Continue every independent implementation and automated test when a device, checkpoint or desktop is unavailable. Use real audio files with deterministic fixtures for local editing tests. Exercise actual adapters through validated contracts. Do not count placeholders or mocks as working models.
+
+Track device and real model acceptance in [MANUAL_TESTS.md](MANUAL_TESTS.md) with [setup instructions](docs/RS-01-hardware.md). Keep missing software in the development backlog until implemented. Ordinary build and test dependencies may be installed in isolation. Obtain separate permission for model weights and voices. Record observed performance only. No tag, publication or production deployment.
