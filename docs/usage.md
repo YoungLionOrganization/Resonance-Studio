@@ -91,3 +91,18 @@ Select a waiting row in Queue and choose Low, Normal or High priority. Equal pri
 Use **Generation → Export waiting jobs** to write a new private JSON file. It contains the waiting new-music projects, including their prompts, lyrics, model names, parameter values and priorities. Keep this file private. Version 1 accepts at most 32 jobs and 1 MiB. The entire export is refused if a waiting job needs an audio input or an editing session.
 
 **Generation → Import waiting jobs** validates the whole bundle before adding jobs. Studio assigns new session IDs and uses the current local engine and output directory. Existing work is preserved. Import pauses dispatch without stopping a running job. Review the queue, check local model availability and choose **Resume**. Reimporting the same file intentionally creates new jobs.
+
+### Recovering unfinished music jobs
+
+Enable **Generation → Queue recovery** for each session. This writes private
+prompts, lyrics and parameters in plain text to `unfinished-jobs.json` in
+Qt's application data directory. Only one instance may update this file.
+After restarting, enable the same action with an empty queue. Review the
+restored jobs before pressing Resume. Interrupted jobs start over with fresh
+IDs and local engine settings. Check for output already created before a crash.
+
+The waiting-job JSON limits also apply here, including the 32-job limit and
+new music only. If saving fails (for example with a mixed queue), the last
+snapshot may be stale. Disabling recovery leaves the snapshot on disk.
+Emptying the queue while recovery is enabled removes it. With the application
+closed you can move or delete the file manually. Invalid files are left intact.

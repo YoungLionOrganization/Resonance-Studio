@@ -31,7 +31,14 @@ void Workspace::connectGeneration()
         }
     });
     connect(&controller, &GenerationController::progressChanged, progress, &QProgressBar::setValue);
-    connect(&controller, &GenerationController::queueChanged, this, &Workspace::updateQueueActions);
+    connect(&controller, &GenerationController::queueChanged, this, [this] {
+        updateQueueActions();
+        if (recoveryLock && !importingJobs && !saveQueueRecovery()) {
+            const auto message=trKey("Queue recovery could not save all jobs.");
+            writeLog(message);
+            statusBar()->showMessage(message,10000);
+        }
+    });
     connect(&controller, &GenerationController::logMessage, this, &Workspace::writeLog);
     connect(&controller, &GenerationController::audioReady, this, &Workspace::appendAudio);
     connect(&controller, &GenerationController::statusMessage, this,
@@ -432,13 +439,13 @@ bool portableProject(const QJsonObject &project,const QJsonArray &schema)
 }
 }
 
-QByteArray Workspace::waitingJobsJson() const
+QByteArray Workspace::waitingJobsJson(bool includeRunning) const
 {
     QJsonArray items;
     const auto &records=controller.records();
     for (const auto &id : controller.order()) {
         const auto &record=records.value(id);
-        if (record.state!="Waiting") continue;
+        if (record.state!="Waiting" && !(includeRunning && record.state=="Running")) continue;
         const auto &job=record.request;
         auto snapshot=job["project"].toObject();
         if (items.size()>=maxBundleJobs || job["op"]!="generate" || job["editPreview"].toBool() ||
@@ -477,11 +484,55 @@ bool Workspace::importJobsJson(const QByteArray &bytes)
         if (job.isEmpty()) return false;
         prepared.append(qMakePair(job,priority));
     }
+    QScopedValueRollback guard(importingJobs,true);
     controller.setQueuePaused(true);
     for (const auto &[job,priority] : prepared) {
         if (!controller.enqueue(job) || !controller.setPriority(job["id"].toString(),priority)) return false;
     }
+    if (recoveryLock && !saveQueueRecovery())
+        statusBar()->showMessage(trKey("Queue recovery could not save all jobs."),10000);
     return true;
+}
+
+bool Workspace::startQueueRecovery(const QString &path)
+{
+    const QFileInfo file(path);
+    if (recoveryLock || path.isEmpty() || file.isSymLink() || !QDir().mkpath(file.absolutePath())) return false;
+    auto lock=std::make_unique<QLockFile>(path+".lock");
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock() || QFileInfo(path).isSymLink()) return false;
+    const bool restoring=QFileInfo::exists(path);
+    if (restoring) {
+        QFile input(path);
+        if (controller.busy() || !QFileInfo(path).isFile() || !input.open(QIODevice::ReadOnly) ||
+            !importJobsJson(input.read(maxBundleBytes+1))) return false;
+        // Keep the complete previous checkpoint until the next queue change.
+        queueDock->show();
+        queueDock->raise();
+    }
+    recoveryPath=path;
+    recoveryLock=std::move(lock);
+    if (restoring || saveQueueRecovery()) return true;
+    stopQueueRecovery();
+    return false;
+}
+
+void Workspace::stopQueueRecovery()
+{
+    recoveryLock.reset();
+    recoveryPath.clear();
+}
+
+bool Workspace::saveQueueRecovery() const
+{
+    if (QFileInfo(recoveryPath).isSymLink()) return false;
+    if (!controller.busy()) return !QFileInfo::exists(recoveryPath) || QFile::remove(recoveryPath);
+    const auto bytes=waitingJobsJson(true);
+    if (bytes.isEmpty()) return false;
+    QSaveFile output(recoveryPath);
+    return output.open(QIODevice::WriteOnly) &&
+           output.setPermissions(QFile::ReadOwner|QFile::WriteOwner) &&
+           output.write(bytes)==bytes.size() && output.commit();
 }
 
 void Workspace::transferJobs(bool importing)

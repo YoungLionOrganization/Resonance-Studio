@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QSettings>
+#include <QLockFile>
 #include <QHash>
 #include "generation_controller.h"
 #include <QPair>
@@ -74,7 +75,13 @@ private:
     QJsonObject engineSettings() const;
     void enqueue();
     QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);
-    QByteArray waitingJobsJson() const;
+    QByteArray waitingJobsJson(bool includeRunning=false) const;
+    bool startQueueRecovery(const QString &path);
+    void stopQueueRecovery();
+    bool saveQueueRecovery() const;
+    std::unique_ptr<QLockFile> recoveryLock;
+    QString recoveryPath;
+    bool importingJobs=false;
     bool importJobsJson(const QByteArray &bytes);
     void transferJobs(bool importing);
     void appendJobRow(const QJsonObject &job);

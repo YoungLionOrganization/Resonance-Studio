@@ -828,6 +828,26 @@ void Workspace::setupMenus()
     resumeAction = action("Resume", [this] { controller.setQueuePaused(false); });
     generation->addAction(cancelAction);
     generation->addAction(resumeAction);
+    auto *recover=generation->addAction(QString{});
+    recover->setCheckable(true);
+    bind("Queue recovery",[recover](const QString &s){ recover->setText(s); });
+    connect(recover,&QAction::triggered,this,[this,recover](bool enabled) {
+        if (!enabled) {
+            stopQueueRecovery();
+            return;
+        }
+        const auto directory=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        const auto path=QDir(directory).filePath("unfinished-jobs.json");
+        if (QMessageBox::question(this,windowTitle(),trKey("Save private new music jobs and restore unfinished jobs paused?"),
+                                  QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) {
+            recover->setChecked(false);
+            return;
+        }
+        if (directory.isEmpty() || !startQueueRecovery(path)) {
+            recover->setChecked(false);
+            QMessageBox::warning(this,windowTitle(),trKey("Cannot open queue recovery. Check the file and other sessions."));
+        }
+    });
     generation->addAction(action("Import waiting jobs",[this] { transferJobs(true); }));
     generation->addAction(action("Export waiting jobs",[this] { transferJobs(false); }));
     generation->addAction(action("Direct DiT (LM off)", [this] {
@@ -1029,10 +1049,13 @@ void Workspace::saveProject()
 void Workspace::closeEvent(QCloseEvent *event)
 {
     if (controller.busy() &&
-        QMessageBox::question(this, windowTitle(), trKey(!controller.currentRequest().isEmpty() ? "Cancel active inference?" : "Discard waiting jobs?")) != QMessageBox::Yes) {
+        QMessageBox::question(this, windowTitle(), trKey(recoveryLock && saveQueueRecovery()
+            ? "Stop and close with unfinished jobs saved for restart?"
+            : !controller.currentRequest().isEmpty() ? "Cancel active inference?" : "Discard waiting jobs?")) != QMessageBox::Yes) {
         event->ignore();
         return;
     }
+    stopQueueRecovery();
     controller.shutdown();
     if(settings.value("restore-draft",true).toBool())
         settings.setValue("draft", QJsonDocument(project()).toJson(QJsonDocument::Compact));
@@ -1317,7 +1340,16 @@ bool Workspace::smokeTest()
     if (savedParams.value("seed").toInt()!=42 || savedParams.value("audio_duration").toInt()!=15 ||
         savedParams.value("use_random_seed").toBool() || savedParams.value("prompt").toString()!="Local API test") return false;
     if (!controller.setPriority(jobId,1)) return false;
+    const auto recovery=QDir(historyDir).filePath("queue-recovery.json");
+    if (!startQueueRecovery(recovery) || !QFileInfo::exists(recovery)) return false;
     const auto bundle=waitingJobsJson();
+    if (readFile(recovery)!=bundle) return false;
+    {
+        Workspace second;
+        if (second.startQueueRecovery(recovery)) return false;
+    }
+    stopQueueRecovery();
+    if (!QFileInfo::exists(recovery)) return false;
     if (bundle.isEmpty() || bundle.contains(historyDir.toUtf8()) || bundle.contains("\"engine\"")) return false;
     if (!controller.cancelById(jobId)) return false;
     controller.setQueuePaused(false);
@@ -1346,12 +1378,19 @@ bool Workspace::smokeTest()
     document["jobs"]=QJsonArray{item};
     document["version"]=99;
     if (importJobsJson(QJsonDocument(document).toJson()) || controller.isPaused()) return false;
-    if (!importJobsJson(bundle) || !controller.isPaused() || controller.workerRunning() ||
+    if (!startQueueRecovery(recovery) || !controller.isPaused() || controller.workerRunning() ||
         controller.waitingCount()!=1 || project()!=draft) return false;
     const auto restored=controller.order().last();
     const auto restoredJob=controller.records().value(restored);
     if (restored==jobId || restoredJob.priority!=1 || restoredJob.request["params"]!=savedParams ||
         !controller.cancelById(restored)) return false;
+    if (QFileInfo::exists(recovery)) return false;
+    stopQueueRecovery();
+    {
+        QFile invalid(recovery);
+        if (!invalid.open(QIODevice::WriteOnly) || invalid.write("broken")!=6) return false;
+    }
+    if (startQueueRecovery(recovery) || readFile(recovery)!="broken" || controller.busy()) return false;
     controller.setQueuePaused(false);
     setTheme("system");
     return qApp->styleSheet().isEmpty();
