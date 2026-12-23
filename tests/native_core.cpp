@@ -1,3 +1,4 @@
+#include <QJsonDocument>
 #include "audio_library.h"
 #include "hardware_monitor.h"
 #include "model_catalog.h"
@@ -118,6 +119,33 @@ int main(int argc, char **argv)
         CHECK(imported.detail(1)["project"].toObject()==historyDraft);
         CHECK(!imported.detail(0).contains("project"));
     }
+    const QJsonObject song{{"title","Şarkı"},{"artist","A"},{"lyrics","Verse\n\nChorus"}};
+    CHECK(!imported.setSong(1,{},historyDraft));
+    CHECK(imported.setSong(1,{},song));
+    const auto savedSong=imported.detail(1)["song"].toObject();
+    CHECK(savedSong["revision"]==1 && savedSong["fields"].toObject()==song);
+    CHECK(!imported.records().at(1).toObject().contains("song"));
+    CHECK(!imported.setSong(1,{},song));
+    CHECK(imported.setSong(1,savedSong,song) && imported.load());
+    CHECK(imported.detail(1)["song"].toObject()==savedSong);
+    const auto sidecar=root.filePath("song details.json");
+    CHECK(imported.exportSong(1,savedSong,sidecar));
+    CHECK(!imported.exportSong(1,savedSong,sidecar));
+    QFile outputSong(sidecar);
+    CHECK(outputSong.open(QIODevice::ReadOnly));
+    CHECK(QJsonDocument::fromJson(outputSong.readAll()).object()==savedSong);
+    CHECK(imported.setSong(1,savedSong,{{"title","Revised"}}) && imported.load());
+    const auto revised=imported.detail(1)["song"].toObject();
+    CHECK(revised["id"]==savedSong["id"] && revised["revision"]==2);
+    CHECK(imported.detail(1)["project"].toObject()==historyDraft);
+    CHECK(!imported.exportSong(1,savedSong,root.filePath("stale.json")));
+    CHECK(!imported.setSong(1,revised,{{"lyrics",QString(65537,'x')}}));
+    CHECK(!imported.setSong(1,revised,{{"artist",QString(257,'x')}}));
+    CHECK(imported.setSong(1,revised,{}) && imported.load());
+    const auto removed=imported.detail(1)["song"].toObject();
+    CHECK(removed["id"]==revised["id"] && removed["revision"]==3);
+    CHECK(!imported.exportSong(1,removed,root.filePath("deleted.json")));
+    CHECK(imported.detail(1)["project"].toObject()==historyDraft);
     QFile changed(history);
     CHECK(changed.open(QIODevice::WriteOnly));
     CHECK(changed.write("[{},]")==5);

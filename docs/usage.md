@@ -145,3 +145,17 @@ selected record again and checks its digest before offering to replace the
 draft. Keep history records under 16 MiB each. Malformed or oversized entries
 prevent writes to that history. If another session changes the file, reopen
 Studio before adding more recordings. Keep a backup before repairing history.
+
+### Song details and lyrics
+
+Select a library track and open **File → Song details**. Enter the public
+title, artist, album, genre, language or lyrics. Lyrics are user-supplied
+text limited to 65536 UTF-16 units. Other fields allow 256 units each.
+Save updates history while preserving the original recording and draft.
+Clear all fields and save to remove details. Existing exports remain unchanged.
+
+Check **Export song details as JSON after saving** for a new local sidecar.
+Review everything you typed before sharing it. The Studio version 1 object
+contains a stable ID, revision, user origin and the nonempty fields above.
+It omits the media path, generation request and engine. Cancelling the file
+chooser keeps your saved details. Existing files are never replaced.

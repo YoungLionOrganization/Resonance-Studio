@@ -1,3 +1,6 @@
+#include <limits>
+#include <QUuid>
+#include <QTemporaryFile>
 #include <QCryptographicHash>
 #include <QLockFile>
 #include "audio_library.h"
@@ -113,7 +116,7 @@ QJsonObject AudioLibrary::detail(int index) const
     return QJsonDocument::fromJson(raw(index)).object();
 }
 
-bool AudioLibrary::save(const QJsonObject &added,const AudioLibrary *incoming,const QList<int> &indices,QString *error)
+bool AudioLibrary::save(const QJsonObject &added,const AudioLibrary *incoming,const QList<int> &indices,QString *error,int replace)
 {
     if (error) *error=filename;
     if (!readable || !QDir().mkpath(QFileInfo(filename).absolutePath())) return false;
@@ -139,8 +142,12 @@ bool AudioLibrary::save(const QJsonObject &added,const AudioLibrary *incoming,co
         return write(data);
     };
     if (!write("[\n")) return false;
-    if (!added.isEmpty() && !append(added,QJsonDocument(added).toJson(QJsonDocument::Compact))) return false;
+    if (replace<0 && !added.isEmpty() && !append(added,QJsonDocument(added).toJson(QJsonDocument::Compact))) return false;
     for (int i=0;i<items.size();++i) {
+        if (i==replace) {
+            if (!append(added,QJsonDocument(added).toJson(QJsonDocument::Compact))) return false;
+            continue;
+        }
         const auto &entry=entries.at(i);
         if (!old.seek(entry.offset)) return false;
         const auto data=old.read(entry.size);
@@ -187,4 +194,56 @@ int AudioLibrary::importFile(const QString &path,QString *error)
     }
     if (!indices.isEmpty() && !save({},&incoming,indices,error)) return -1;
     return int(indices.size());
+}
+
+namespace {
+bool validFields(const QJsonObject &fields)
+{
+    static const QSet<QString> keys{"title","artist","album","genre","language","lyrics"};
+    for (auto it=fields.begin();it!=fields.end();++it) {
+        const auto value=it.value().toString();
+        if (!keys.contains(it.key()) || value.trimmed().isEmpty() || value.contains(QChar::Null) ||
+            value.size()>(it.key()=="lyrics" ? 65536 : 256)) return false;
+    }
+    return true;
+}
+
+bool validSong(const QJsonObject &song)
+{
+    const auto id=song["id"].toString();
+    return song.size()==5 && song["version"]==1 && song["origin"]=="user" &&
+        !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces)==id &&
+        song["revision"].toInt()>0 && song["fields"].isObject() && validFields(song["fields"].toObject());
+}
+}
+
+bool AudioLibrary::setSong(int index,const QJsonObject &expected,const QJsonObject &fields)
+{
+    auto record=detail(index);
+    if (record.isEmpty() || !validFields(fields)) return false;
+    if (record.contains("song")) {
+        if (!validSong(expected) || record["song"]!=expected) return false;
+        if (expected["fields"]==fields) return true;
+    } else if (!expected.isEmpty() || fields.isEmpty()) return false;
+    const auto id=expected.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces)
+                                     : expected["id"].toString();
+    const int revision=expected["revision"].toInt();
+    if (revision==std::numeric_limits<int>::max()) return false;
+    record["song"]=QJsonObject{{"version",1},{"id",id},{"revision",revision+1},
+                               {"origin","user"},{"fields",fields}};
+    return save(record,nullptr,{},nullptr,index);
+}
+
+bool AudioLibrary::exportSong(int index,const QJsonObject &expected,const QString &path) const
+{
+    const QFileInfo target(path);
+    if (!validSong(expected) || expected["fields"].toObject().isEmpty() ||
+        detail(index)["song"]!=expected || target.suffix().toLower()!="json" ||
+        target.exists() || target.isSymLink()) return false;
+    QTemporaryFile out(target.dir().filePath(".song-XXXXXX"));
+    const auto bytes=QJsonDocument(expected).toJson(QJsonDocument::Indented);
+    if (!out.open() || out.write(bytes)!=bytes.size() || !out.flush() ||
+        !out.rename(target.absoluteFilePath())) return false;
+    out.setAutoRemove(false);
+    return true;
 }

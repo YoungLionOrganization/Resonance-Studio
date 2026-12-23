@@ -153,3 +153,72 @@ void Workspace::appendAudio(const QJsonObject &audio)
     refreshLibrary();
 }
 
+
+void Workspace::editSong()
+{
+    const auto path=selectedAudio()["path"].toString();
+    if (path.isEmpty()) {
+        statusBar()->showMessage(trKey("No track selected"),5000);
+        return;
+    }
+    const auto expected=selectedAudio(true)["song"].toObject();
+    const auto fields=expected["fields"].toObject();
+    QDialog dialog(this);
+    dialog.setWindowTitle(trKey("Song details"));
+    QFormLayout form(&dialog);
+    auto *name=new QLabel(QFileInfo(path).fileName());
+    name->setTextFormat(Qt::PlainText);
+    name->setWordWrap(true);
+    form.addRow(name);
+    QMap<QString,QLineEdit *> inputs;
+    auto add=[&](const QString &key,const QString &label) {
+        auto *input=new QLineEdit(fields[key].toString());
+        input->setMaxLength(256);
+        inputs.insert(key,input);
+        form.addRow(label,input);
+    };
+    add("title",trKey("Track title (optional)"));
+    add("artist",trKey("Artist"));
+    add("album",trKey("Album"));
+    add("genre",trKey("Genre"));
+    add("language",trKey("Language"));
+    auto *lyrics=new QPlainTextEdit;
+    lyrics->setPlainText(fields["lyrics"].toString());
+    form.addRow(trKey("Lyrics"),lyrics);
+    auto *exportJson=new QCheckBox(trKey("Export song details as JSON after saving"));
+    form.addRow(exportJson);
+    auto *buttons=new QDialogButtonBox;
+    buttons->addButton(trKey("Cancel"),QDialogButtonBox::RejectRole);
+    buttons->addButton(trKey("Save"),QDialogButtonBox::AcceptRole);
+    form.addRow(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+        QJsonObject values;
+        for (auto it=inputs.begin();it!=inputs.end();++it) {
+            const auto text=it.value()->text().trimmed();
+            if (!text.isEmpty()) values.insert(it.key(),text);
+        }
+        const auto text=lyrics->toPlainText();
+        if (!text.trimmed().isEmpty()) values.insert("lyrics",text);
+        if (text.size()>65536 || (values.isEmpty() && (expected.isEmpty() || exportJson->isChecked()))) {
+            QMessageBox::warning(&dialog,windowTitle(),trKey("Enter song details and limit lyrics to 65536 characters."));
+            return;
+        }
+        // A completed job may have shifted the selected record while editing.
+        const auto row=libraryTable->currentRow();
+        if (selectedAudio()["path"]!=path || !audioLibrary->setSong(row,expected,values)) {
+            QMessageBox::warning(&dialog,windowTitle(),trKey("Could not save file."));
+            return;
+        }
+        dialog.accept();
+    });
+    if (dialog.exec()!=QDialog::Accepted) return;
+    statusBar()->showMessage(trKey("Saved"),5000);
+    if (!exportJson->isChecked()) return;
+    const auto saved=selectedAudio(true)["song"].toObject();
+    auto dest=QFileDialog::getSaveFileName(this,trKey("Song details"),{},"JSON (*.json)");
+    if (dest.isEmpty()) return;
+    if (!dest.endsWith(".json",Qt::CaseInsensitive)) dest+=".json";
+    if (selectedAudio()["path"]!=path || !audioLibrary->exportSong(libraryTable->currentRow(),saved,dest))
+        QMessageBox::warning(this,windowTitle(),trKey("Could not export file."));
+}

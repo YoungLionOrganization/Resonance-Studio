@@ -816,6 +816,7 @@ void Workspace::setupMenus()
     save->setShortcut(QKeySequence::Save);
     file->addActions({fresh, open, save});
     file->addAction(action("Import legacy history", [this] { importHistory(); }));
+    file->addAction(action("Song details", [this] { editSong(); }));
     auto *preferences=action("Application settings", [this] { showGeneralSettings(); });
     preferences->setShortcut(QKeySequence::Preferences);
     file->addAction(preferences);

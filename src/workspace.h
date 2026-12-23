@@ -100,6 +100,7 @@ private:
     void playSelected();
     void restoreSelected();
     void exportSelected();
+    void editSong();
     void writeLog(const QString &message);
     void setupDocks();
     void setupMenus();
