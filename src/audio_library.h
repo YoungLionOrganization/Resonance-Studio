@@ -12,6 +12,7 @@ public:
     static QJsonObject readCover(const QString &path);
     static QByteArray coverBytes(const QJsonObject &cover);
     bool setSong(int index,const QJsonObject &expected,const QJsonObject &fields);
+    bool exportSettings(int index,const QString &expectedPath,const QJsonArray &schema,const QString &path) const;
     bool exportPlayer(int index,const QString &expectedPath,const QString &path) const;
     bool exportSong(int index,const QJsonObject &expected,const QString &path) const;
     bool add(const QJsonObject &record, QString *error = nullptr);

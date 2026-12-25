@@ -94,6 +94,8 @@
   "Choose image": "Şəkil seç",
   "Remove image": "Şəkli sil",
   "Choose a PNG or JPEG up to 8 MiB and 4096 × 4096 pixels.": "Ən çox 8 MiB və 4096 × 4096 piksel ölçülü PNG və ya JPEG seçin.",
+  "Export private generation settings": "Şəxsi yaratma parametrlərini ixrac et",
+  "Save a private project including prompts, lyrics and audio codes?": "Sorğular, mahnı sözləri və səs kodları daxil olan şəxsi layihə saxlanılsın?",
   "Song details": "Mahnı məlumatları",
   "Artist": "İfaçı",
   "Album": "Albom",

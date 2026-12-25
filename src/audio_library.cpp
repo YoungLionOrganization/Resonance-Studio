@@ -306,6 +306,26 @@ bool writeNewJson(const QString &path,const QJsonDocument &document)
 }
 }
 
+bool AudioLibrary::exportSettings(int index,const QString &expectedPath,const QJsonArray &schema,
+                                  const QString &path) const
+{
+    const auto record=detail(index);
+    if (expectedPath.isEmpty() || record["path"]!=expectedPath) return false;
+    auto snapshot=record["project"].toObject();
+    const auto nested=snapshot["values"].toObject();
+    for (auto it=nested.begin();it!=nested.end();++it) snapshot.insert(it.key(),it.value());
+    if (!snapshot.contains("caption")) snapshot.insert("caption",snapshot.value("prompt"));
+
+    QJsonObject result;
+    auto copy=[&](const QString &key) {
+        const auto value=snapshot.value(key);
+        if (value.isString() || value.isBool() || value.isDouble()) result.insert(key,value);
+    };
+    for (const auto key : {"title","caption","lyrics","instrumental","input_mode"}) copy(key);
+    for (const auto &entry : schema) copy(entry.toObject()["key"].toString());
+    return !result.isEmpty() && writeNewJson(path,QJsonDocument(result));
+}
+
 bool AudioLibrary::exportSong(int index,const QJsonObject &expected,const QString &path) const
 {
     return validSong(expected) && !expected["fields"].toObject().isEmpty() &&

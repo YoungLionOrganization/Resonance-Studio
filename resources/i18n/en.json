@@ -94,6 +94,8 @@
   "Choose image": "Choose image",
   "Remove image": "Remove image",
   "Choose a PNG or JPEG up to 8 MiB and 4096 × 4096 pixels.": "Choose a PNG or JPEG up to 8 MiB and 4096 × 4096 pixels.",
+  "Export private generation settings": "Export private generation settings",
+  "Save a private project including prompts, lyrics and audio codes?": "Save a private project including prompts, lyrics and audio codes?",
   "Song details": "Song details",
   "Artist": "Artist",
   "Album": "Album",

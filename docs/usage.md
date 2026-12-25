@@ -248,3 +248,16 @@ and channel count before queuing. The vocal WAV must fit within 16 MiB.
 Studio verifies the original file again before conversion and checks both
 files against their recorded hashes before preview. If either file or the
 selection changed, reselect the intended stem and submit a fresh job.
+
+### Private generation settings
+
+Select a recording in the library and choose **File → Export private
+generation settings**. Confirm and choose a new JSON file. Studio leaves
+the current draft alone. The exported project can include private prompts,
+lyrics and audio codes. Keep it separate from shareable song details.
+
+**File → Open** restores the requested generation controls, including the
+original random seed setting. Results may differ on another run. Reselect
+any source and reference files before submitting. Studio excludes those
+file paths, local engine configuration, generated media and diagnostic logs.
+Older records without a project cannot be exported this way.

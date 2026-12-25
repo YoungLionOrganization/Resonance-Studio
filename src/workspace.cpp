@@ -816,6 +816,25 @@ void Workspace::setupMenus()
     save->setShortcut(QKeySequence::Save);
     file->addActions({fresh, open, save});
     file->addAction(action("Import legacy history", [this] { importHistory(); }));
+    file->addAction(action("Export private generation settings", [this] {
+        const auto path=selectedAudio()["path"].toString();
+        if (path.isEmpty()) {
+            statusBar()->showMessage(trKey("No track selected"),5000);
+            return;
+        }
+        const auto row=libraryTable->currentRow();
+        const auto index=libraryTable->item(row,0)->data(Qt::UserRole).toInt();
+        if (QMessageBox::question(this,windowTitle(),
+                trKey("Save a private project including prompts, lyrics and audio codes?"),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        auto dest=QFileDialog::getSaveFileName(this,trKey("Export private generation settings"),
+                                                "generation.private.json","JSON (*.json)");
+        if (dest.isEmpty()) return;
+        if (!dest.endsWith(".json",Qt::CaseInsensitive)) dest+=".json";
+        if (selectedAudio()["path"]!=path || !audioLibrary->exportSettings(index,path,schema,dest))
+            QMessageBox::warning(this,windowTitle(),trKey("Could not export file."));
+        else statusBar()->showMessage(trKey("Saved"),5000);
+    }));
     file->addAction(action("Song details", [this] { editSong(); }));
     file->addAction(action("Export for YoungLion Music Player", [this] {
         const auto path=selectedAudio()["path"].toString();
@@ -1314,7 +1333,8 @@ bool Workspace::smokeTest()
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write("test")!=4) return false;
     }
-    const QJsonObject privateDraft{{"prompt","private lyrics"},{"seed",42}};
+    const QJsonObject privateDraft{{"prompt","private lyrics"},{"seed",42},{"use_random_seed",false},
+        {"source","/private/file.wav"},{"engine","private"},{"values",QJsonObject{{"inference_steps",8}}}};
     if (!audioLibrary->add(QJsonObject{{"title","Alpha"},{"path",alphaPath},{"project",privateDraft}}) ||
         !audioLibrary->add(QJsonObject{{"title","Beta"},{"path",betaPath}})) return false;
     refreshLibrary();
@@ -1339,6 +1359,21 @@ bool Workspace::smokeTest()
         !selectedAudio().isEmpty()) return false;
     refreshLibrary();
     if (libraryTable->currentRow()!=2 || selectedAudio(true)["project"].toObject()!=privateDraft) return false;
+    const auto unchanged=project();
+    const auto settingsFile=QDir(historyDir).filePath("generation.json");
+    if (audioLibrary->exportSettings(2,betaPath,schema,settingsFile) ||
+        audioLibrary->exportSettings(1,betaPath,schema,settingsFile) ||
+        !audioLibrary->exportSettings(2,alphaPath,schema,settingsFile) ||
+        audioLibrary->exportSettings(2,alphaPath,schema,settingsFile) || project()!=unchanged) return false;
+    const auto exported=QJsonDocument::fromJson(readFile(settingsFile)).object();
+    const QJsonObject expectedSettings{{"caption","private lyrics"},{"seed",42},
+        {"use_random_seed",false},{"inference_steps",8}};
+    if (exported!=expectedSettings) return false;
+    applyProject(exported);
+    const auto restoredSettings=project();
+    for (auto it=expectedSettings.begin();it!=expectedSettings.end();++it)
+        if (restoredSettings[it.key()]!=it.value()) return false;
+    applyProject(unchanged);
     // Exercise external dispatch without running inference. Both GUI and
     // automation enqueue through the same production snapshot function.
     const auto draft=project();
