@@ -271,6 +271,27 @@ def offline_task():
                 os.environ[key] = value
 
 
+def validate_paths(request):
+    """Reject malformed jobs without releasing a resident generation model."""
+    params = request['params']
+    job = request.get('id')
+    if not isinstance(job, str) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
+        raise ValueError('Invalid audio job ID')
+    try:
+        source = Path(params.get('source', ''))
+        directory = Path(params.get('directory', ''))
+        root = Path(request.get('output', ''))
+        dest = root / job
+        if not source.is_absolute() or not source.is_file():
+            raise ValueError('Choose an existing audio source')
+        if not directory.is_absolute() or not directory.is_dir():
+            raise ValueError('Choose a local model directory')
+        if not root.is_absolute() or not root.is_dir() or dest.exists() or dest.is_symlink():
+            raise ValueError('Choose an existing output folder and a new job ID')
+    except (OSError, TypeError):
+        raise ValueError('Invalid audio task paths') from None
+
+
 def execute(request, emit):
     params = request['params']
     model = params['model']

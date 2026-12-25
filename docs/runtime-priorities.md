@@ -847,3 +847,18 @@ platform results. The fixture writes silence without PyTorch or ACE
 weights. Real ACE/checkpoint comparison remains open under 1.1.2.
 
 2026-12-20 · [v0.1.0 publication evidence](release-readiness.md) supersedes the candidate status. Physical qualification remains open. Next measure a licensed 42–58 s repaint with hosted ACE, including frame alignment, memory and listening evidence under 25.1.
+
+### Worker adapter discovery
+
+The private JSON Lines worker accepts `{"op":"adapters","id":"catalog"}`.
+Its result lists operation names, capabilities, supported device choices and
+CPU task RAM floors in GiB. ACE-Step uses a null floor because its existing
+`diagnose` operation estimates memory for the selected workload. Discovery
+does not load models, check installed weights, start a server or probe GPUs.
+
+ACE-Step retains its own cache, placement and retry logic. Unsupported task
+routes, devices and missing input paths are rejected before releasing that
+cache. Valid CPU analysis jobs release ACE components before RAM admission
+and run cleanup on exit. See the controlled JSON Lines checks in
+`tests/test_worker_protocol.py`. Their synthetic load counts do not measure
+model throughput or hardware memory.

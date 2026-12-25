@@ -1,5 +1,7 @@
 """Local ACE-Step inference over newline-delimited JSON; no server."""
 import gc
+from dataclasses import dataclass
+from typing import Callable
 from contextlib import nullcontext
 import importlib
 import json
@@ -9,6 +11,7 @@ import sys
 import time
 
 if __package__:
+    from . import audio_tasks
     from .config import validate_repaint
     from .wire import run_stdio
     from .ace_compat import bind_repository, supported_call, checked, init_checked
@@ -21,6 +24,7 @@ if __package__:
     from .sequential import SequentialDispatch
     from .component_lifecycle import ComponentLifecycle, LOADERS, release_lm_before_dit
 else:
+    import audio_tasks
     from config import validate_repaint
     from wire import run_stdio
     from ace_compat import bind_repository, supported_call, checked, init_checked
@@ -111,6 +115,29 @@ def is_oom(exc):
 
 def ram_available():
     return system_memory(include_cpu=False)['ram_free']
+
+
+@dataclass(frozen=True)
+class WorkerAdapter:
+    operations: tuple
+    capability: str
+    devices: tuple
+    ram_gib: int | None
+    run: Callable
+
+    def describe(self):
+        # These are supported routes, not evidence of local weights or devices.
+        return dict(operations=list(self.operations), capability=self.capability,
+                    devices=list(self.devices), ram_gib=self.ram_gib)
+
+
+def run_audio(runtime, request):
+    audio_tasks.validate_paths(request)
+    runtime.unload()
+    try:
+        return audio_tasks.run_task(request, runtime.emit)
+    finally:
+        runtime.unload()
 
 
 class Runtime:
@@ -347,21 +374,27 @@ class Runtime:
 
     def handle(self, request):
         op = request['op']
-        if op == 'audio_task':
-            if __package__:
-                from .audio_tasks import run_task
-            else:
-                from audio_tasks import run_task
-            self.unload()
-            try:
-                return run_task(request, self.emit)
-            finally:
-                self.unload()
+        if op == 'adapters':
+            return {name: adapter.describe() for name, adapter in ADAPTERS.items()}
         if op == 'unload':
             self.unload()
             return {}
-        if op not in ('generate', 'sample', 'format', 'load', 'diagnose'):
-            raise ValueError('Unknown operation')
+        if op == 'audio_task':
+            params = request.get('params', {})
+            name = params.get('model') if isinstance(params, dict) else None
+            adapter = ADAPTERS.get(name) if isinstance(name, str) else None
+            if adapter is None or op not in adapter.operations:
+                raise ValueError('Unsupported local model')
+            if params.get('device', 'cpu') not in adapter.devices:
+                raise ValueError('Unsupported adapter device')
+        else:
+            adapter = ADAPTERS['ace-step']
+            if op not in adapter.operations:
+                raise ValueError('Unknown operation')
+        return adapter.run(self, request)
+
+    def handle_ace(self, request):
+        op = request['op']
         validate_repaint(request.get('params', {}))
         settings = dict(request['engine'])
         validate_cpu_threads(settings.get('cpu_threads',0))
@@ -800,6 +833,16 @@ class Runtime:
         if not audios:
             raise RuntimeError('ACE returned no audio files')
         return audios
+
+
+# ACE placement is estimated per request. CPU jobs use fixed admission floors
+# and release any warm ACE components before measuring available memory.
+ADAPTERS = {
+    'ace-step': WorkerAdapter(('generate', 'sample', 'format', 'load', 'diagnose'),
+                              'music', ('auto', 'cpu', 'cuda'), None, Runtime.handle_ace),
+    **{name: WorkerAdapter(('audio_task',), spec.capability, (spec.device,), spec.ram_gib, run_audio)
+       for name, spec in audio_tasks.ADAPTERS.items()},
+}
 
 
 def main():

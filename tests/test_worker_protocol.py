@@ -342,3 +342,39 @@ def test_managed_cache_tracks_component_guard_inputs(fake_engine, change):
     assert key(profile) != key(updated)
     assert key(dict(profile, effective_lifecycle="offloading")) == key(
         dict(updated, effective_lifecycle="offloading"))
+
+
+def test_adapter_discovery_and_rejected_routes_preserve_warm_ace(fake_engine, tmp_path):
+    raw = payload(dict(use_random_seed=False, seed=42), "music", "words", False)
+    job = dict(op="generate", id="first", engine=fake_engine, params=raw,
+               project={}, output=str(tmp_path / "out"))
+    requests = [job, dict(op="adapters", id="catalog"),
+                dict(op="audio_task", id="unknown", params=dict(model="unknown")),
+                dict(op="audio_task", id="device", params=dict(model="DeepFilterNet3", device="cuda")),
+                dict(job, id="second"), dict(op="shutdown")]
+    run = run_worker(fake_engine, requests)
+    messages = [json.loads(line) for line in run.stdout.splitlines()]
+    terminal = {m['request_id']: m for m in messages if m['event'] in ('error', 'result')}
+    assert terminal['catalog']['event'] == 'result'
+    catalog = terminal['catalog']['data']
+    assert len(catalog) == 8
+    assert catalog['ace-step']['devices'] == ['auto', 'cpu', 'cuda']
+    assert 'generate' in catalog['ace-step']['operations']
+    assert catalog['DeepFilterNet3']['ram_gib'] == 4
+    assert catalog['hdemucs_high_trained']['capability'] == 'separate'
+    assert all(c['devices'] == ['cpu'] for name, c in catalog.items() if name != 'ace-step')
+    assert str(tmp_path) not in json.dumps(catalog)
+    assert terminal['unknown']['event'] == terminal['device']['event'] == 'error'
+    assert terminal['second']['event'] == 'result'
+    assert run.stderr.count('DIT_LOAD') == 1
+
+
+def test_rejected_audio_paths_do_not_evict_ace(tmp_path):
+    runtime = worker.Runtime(lambda *args, **kwargs: None)
+    runtime.key = ("warm",)
+    request = dict(op="audio_task", id="missing", output=str(tmp_path),
+                   params=dict(model="DeepFilterNet3", directory=str(tmp_path),
+                               source=str(tmp_path/"missing.wav")))
+    with pytest.raises(ValueError, match="source"):
+        runtime.handle(request)
+    assert runtime.key == ("warm",)
