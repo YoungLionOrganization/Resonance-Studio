@@ -14,3 +14,5 @@ QString defaultPythonEnvironment();
 QString bundledRuntimePath(const QString &applicationDir,const QString &relative);
 
 QStringList discoverPythonInterpreters(const QString &configured);
+
+QString isolatedPython(const QString &directory);

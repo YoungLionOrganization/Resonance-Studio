@@ -45,6 +45,17 @@ int main(int argc, char **argv)
     const auto python=pythonInterpreter(env);
     CHECK(!python.isEmpty() && python.startsWith(env + "/"));
     CHECK(pythonInterpreter(python)==python);
+    CHECK(isolatedPython(env)==python);
+    CHECK(isolatedPython(python).isEmpty());
+    CHECK(isolatedPython(root.path()).isEmpty());
+    QFile config(root.filePath("pyvenv.cfg"));
+    CHECK(config.open(QIODevice::WriteOnly));
+    config.write("include-system-site-packages = true\n");
+    config.close();
+    CHECK(root.mkpath(QFileInfo(python).dir().dirName()));
+    CHECK(QFile::copy(python, root.filePath(QDir(env).relativeFilePath(python))));
+    CHECK(!pythonInterpreter(root.path()).isEmpty());
+    CHECK(isolatedPython(root.path()).isEmpty());
     CHECK(pythonInterpreter(root.filePath("missing env")).isEmpty());
     CHECK(pythonInterpreter(" ").isEmpty());
     qputenv("VIRTUAL_ENV", args.at(1).toLocal8Bit());

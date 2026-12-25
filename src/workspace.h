@@ -72,6 +72,7 @@ private:
     void showGeneralSettings();
     void applyGeneralSettings();
     QString outputDirectory() const;
+    static QStringList analysisModels();
     QJsonObject engineSettings() const;
     void enqueue();
     QString enqueueSnapshot(const QJsonObject &snapshot,QString *error);

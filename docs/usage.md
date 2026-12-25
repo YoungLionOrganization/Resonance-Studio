@@ -205,6 +205,20 @@ symbolic links and existing destinations. Playback depends on Player codecs.
 
 ### Local analysis adapter checks
 
+Use **Model manager → Adapter environments** to choose a trusted private
+Python environment per model. For example, create a new environment with
+`python3 -m venv "$HOME/rs-whisper"`, install the required packages there,
+then select the directory containing `pyvenv.cfg`. Studio checks that system
+site packages are disabled. This checks the environment layout only.
+It does not verify installed packages or sandbox code.
+
+Each Demucs + transcription combination has its own entry. Select a single
+environment with dependencies for both stages there. Individual model
+entries apply to standalone jobs only. Unconfigured entries use the ACE-Step
+environment. **Use ACE-Step environment** clears the selected override.
+Changes apply to new jobs. If a selected environment goes missing, restore
+it or update its entry before submitting a new job.
+
 The local worker uses CPU adapters for Demucs, Whisper, DeepFilterNet3,
 Stable Audio Open, Qwen3-ASR, Qwen3-TTS and VoxCPM2. Admission thresholds
 are 4 GiB free RAM for separation and cleanup, 7 GiB for Whisper and 12 GiB

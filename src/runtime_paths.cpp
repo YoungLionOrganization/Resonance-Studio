@@ -1,3 +1,4 @@
+#include <QFile>
 #include "runtime_paths.h"
 #include <QDir>
 #include <QFileInfo>
@@ -154,4 +155,20 @@ QStringList discoverPythonInterpreters(const QString &configured)
         addSubdirs(QDir(base.filePath("envs")));
     }
     return result;
+}
+
+QString isolatedPython(const QString &directory)
+{
+    if (!QDir::isAbsolutePath(directory) || !QFileInfo(directory).isDir()) return {};
+    QFile config(QDir(directory).filePath("pyvenv.cfg"));
+    if (!config.open(QIODevice::ReadOnly) || config.size()>65536) return {};
+    bool isolated=false;
+    while (!config.atEnd()) {
+        const auto line=config.readLine().trimmed().toLower();
+        const auto separator=line.indexOf('=');
+        if (separator<0 || line.left(separator).trimmed()!="include-system-site-packages") continue;
+        if (isolated || line.mid(separator+1).trimmed()!="false") return {};
+        isolated=true;
+    }
+    return isolated ? pythonInterpreter(directory) : QString{};
 }

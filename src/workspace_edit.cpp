@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "timeline.h"
 #include "workspace.h"
 #include "edit.h"
@@ -319,8 +320,7 @@ void Workspace::editSelection() {
             return;
         }
         const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
-            {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3",
-             "stable-audio-open-1.0","Qwen3-TTS-12Hz-1.7B-CustomVoice","VoxCPM2","RVC"},0,false);
+            analysisModels(),0,false);
         if (model.isEmpty()) return;
         const auto suggested=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model);
         const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
@@ -402,12 +402,24 @@ void Workspace::editSelection() {
                 params["followup"]=QJsonObject{{"model",next},{"directory",checkpoint}};
             }
         }
+        const auto next=params.value("followup").toObject()["model"].toString();
+        const auto route=next.isEmpty()?model:model+" + "+next;
+        auto engine=engineSettings();
+        const auto key="adapter-env/"+route;
+        if (settings.contains(key)) {
+            const auto interpreter=isolatedPython(settings.value(key).toString());
+            if (interpreter.isEmpty()) {
+                status->setText(trKey("Choose a virtual environment without system packages."));
+                return;
+            }
+            engine["env"]=interpreter;
+        }
         const auto folder=QFileDialog::getExistingDirectory(&dialog,trKey("Export analysis"));
         if (folder.isEmpty()) return;
         reset();
         job=QUuid::createUuid().toString(QUuid::WithoutBraces);
         resultMeta={};
-        QJsonObject request{{"id",job},{"op","audio_task"},{"editPreview",true},{"engine",engineSettings()},
+        QJsonObject request{{"id",job},{"op","audio_task"},{"editPreview",true},{"engine",engine},
                             {"output",folder},{"params",params}};
         busy(true);
         status->setText(trKey("Full mix on CPU"));

@@ -559,6 +559,12 @@ void Workspace::applyModelDefaults()
     snapshot.insert("infer_method","ode");
     applyProject(snapshot);updateModelTooltip();
 }
+QStringList Workspace::analysisModels()
+{
+    return {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3",
+            "stable-audio-open-1.0","Qwen3-TTS-12Hz-1.7B-CustomVoice","VoxCPM2","RVC"};
+}
+
 void Workspace::showModelManager()
 {
     const auto engine=engineSettings();
@@ -576,6 +582,32 @@ void Workspace::showModelManager()
     filterRow->addWidget(search,2);filterRow->addWidget(statusFilter,1);
     auto *speech=new QPushButton(trKey("Speech models"));
     filterRow->addWidget(speech);
+    auto *environments=new QPushButton(trKey("Adapter environments"));
+    filterRow->addWidget(environments);
+    connect(environments,&QPushButton::clicked,&dialog,[&] {
+        auto routes=analysisModels();
+        routes << "hdemucs_high_trained + whisper-large-v3-turbo" << "hdemucs_high_trained + Qwen3-ASR-1.7B";
+        const auto route=QInputDialog::getItem(&dialog,trKey("Adapter environments"),trKey("Model"),routes,0,false);
+        if (route.isEmpty()) return;
+        const auto key="adapter-env/"+route;
+        const auto current=settings.value(key).toString();
+        QMessageBox choice(QMessageBox::Question,route,trKey("Python environment"),QMessageBox::Cancel,&dialog);
+        choice.setTextFormat(Qt::PlainText);
+        choice.setInformativeText(current.isEmpty()?engine.value("env").toString():current);
+        auto *browse=choice.addButton(trKey("Browse…"),QMessageBox::ActionRole);
+        auto *clear=choice.addButton(trKey("Use ACE-Step environment"),QMessageBox::ResetRole);
+        clear->setEnabled(!current.isEmpty());
+        choice.exec();
+        if (choice.clickedButton()==clear) settings.remove(key);
+        if (choice.clickedButton()!=browse) return;
+        const auto path=QFileDialog::getExistingDirectory(&dialog,trKey("Python environment"),current);
+        if (path.isEmpty()) return;
+        if (isolatedPython(path).isEmpty()) {
+            QMessageBox::warning(&dialog,route,trKey("Choose a virtual environment without system packages."));
+            return;
+        }
+        settings.setValue(key,path);
+    });
     layout->addLayout(filterRow);
     auto *table=makeTable(6);table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setHorizontalHeaderLabels({trKey("Model"),trKey("Type"),trKey("Parameters"),trKey("Status"),trKey("Weights"),trKey("Steps")});
