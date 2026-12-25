@@ -391,6 +391,16 @@ void Workspace::editSelection() {
             const auto digest=QInputDialog::getText(&dialog,model,"SHA-256").trimmed().toLower();
             if (!QRegularExpression("^[0-9a-f]{64}$").match(digest).hasMatch()) return;
             params["sha256"]=digest;
+            const auto only=trKey("Stems only");
+            const auto next=QInputDialog::getItem(&dialog,model,trKey("Transcribe vocals"),
+                {only,"whisper-large-v3-turbo","Qwen3-ASR-1.7B"},0,false);
+            if (next.isEmpty()) return;
+            if (next!=only) {
+                const auto location=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+next);
+                const auto checkpoint=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),location);
+                if (checkpoint.isEmpty()) return;
+                params["followup"]=QJsonObject{{"model",next},{"directory",checkpoint}};
+            }
         }
         const auto folder=QFileDialog::getExistingDirectory(&dialog,trKey("Export analysis"));
         if (folder.isEmpty()) return;

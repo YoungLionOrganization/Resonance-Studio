@@ -196,3 +196,55 @@ def test_adapter_failure_does_not_publish_or_change_next_job(tmp_path, monkeypat
     assert 'HF_HUB_OFFLINE' not in os.environ and os.environ['TRANSFORMERS_OFFLINE'] == '0'
     with pytest.raises(ValueError, match='device'):
         tasks.execute(dict(request, params=dict(params, device='cuda')), None)
+
+
+@pytest.mark.parametrize('asr', ['whisper-large-v3-turbo', 'Qwen3-ASR-1.7B'])
+def test_vocal_chain(tmp_path, monkeypatch, asr):
+    from dataclasses import replace
+    from backends.ace_step import audio_tasks as tasks
+
+    def write(path, value):
+        with wave.open(str(path), 'wb') as stream:
+            stream.setparams((1, 2, 44100, 44100, 'NONE', ''))
+            stream.writeframes(bytes([value, 0])*44100)
+
+    source = tmp_path/'input.wav'
+    write(source, 9)
+    followup = dict(model=asr, directory=str(tmp_path))
+    params = dict(model=DEMUCS, directory=str(tmp_path), source=str(source), followup=followup)
+    request = dict(params=params, output=str(tmp_path), id='result')
+    calls, progress = [], []
+
+    def run(params, directory, audio, rate, stage, emit):
+        calls.append((params['model'], audio[0]))
+        if params['model'] == DEMUCS:
+            for i, name in enumerate(tasks.STEMS, 1):
+                write(stage/(name+'.wav'), i)
+        elif success:
+            transcript(stage, 'fixture', [], 1)
+
+    for model in (DEMUCS, asr):
+        monkeypatch.setitem(tasks.ADAPTERS, model, replace(tasks.ADAPTERS[model],
+                            run=run, checkpoints=lambda p: {}))
+    monkeypatch.setattr(tasks, 'pcm_tensor', lambda raw, n, channels: raw)
+    admitted = []
+    monkeypatch.setattr(tasks, 'admit', admitted.append)
+    for invalid in [dict(followup, model=DEMUCS), dict(followup, source=str(source)), None]:
+        with pytest.raises(ValueError):
+            tasks.validate_paths(dict(request, params=dict(params, followup=invalid)))
+    for success in (False, True):
+        calls.clear()
+        admitted.clear()
+        progress.clear()
+        if not success:
+            with pytest.raises(RuntimeError):
+                tasks.run_task(request, lambda event, value: progress.append(value))
+            assert set(tmp_path.iterdir()) == {source}
+        else:
+            results = tasks.run_task(request, lambda event, value: progress.append(value))
+            assert len(results) == 5
+            assert (tmp_path/'result'/'transcript.txt').read_text().strip() == 'fixture'
+            assert results[-1]['metas']['model'] == asr
+        assert calls == [(DEMUCS, 9), (asr, 4)]
+        assert admitted == [DEMUCS, asr]
+        assert progress == sorted(progress)

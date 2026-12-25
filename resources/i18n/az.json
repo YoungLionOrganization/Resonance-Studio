@@ -370,6 +370,8 @@
   "Do you have permission to convert this recording and use this voice model?": "Bu yazını çevirmək və bu səs modelindən istifadə etmək üçün icazəniz varmı?",
   "Pitch shift (semitones)": "Ton dəyişikliyi (yarım ton)",
   "Feature index mix (%)": "Xüsusiyyət indeksi qarışığı (%)",
+  "Stems only": "Yalnız kanalları ayır",
+  "Transcribe vocals": "Vokalı mətnə çevir",
   "Local analysis": "Yerli təhlil",
   "Full mix on CPU": "Tam miks CPU ilə",
   "Local checkpoint": "Yerli model qovluğu",

@@ -370,6 +370,8 @@
   "Do you have permission to convert this recording and use this voice model?": "Do you have permission to convert this recording and use this voice model?",
   "Pitch shift (semitones)": "Pitch shift (semitones)",
   "Feature index mix (%)": "Feature index mix (%)",
+  "Stems only": "Stems only",
+  "Transcribe vocals": "Transcribe vocals",
   "Local analysis": "Local analysis",
   "Full mix on CPU": "Full mix on CPU",
   "Local checkpoint": "Local checkpoint",

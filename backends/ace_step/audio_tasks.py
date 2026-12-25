@@ -274,6 +274,21 @@ def offline_task():
                 os.environ[key] = value
 
 
+def vocal_followup(params):
+    if 'followup' not in params:
+        return None
+    step = params['followup']
+    if (params['model'] != DEMUCS or not isinstance(step, dict)
+            or set(step) != {'model', 'directory'}
+            or step['model'] not in ('whisper-large-v3-turbo', 'Qwen3-ASR-1.7B')
+            or not isinstance(step['directory'], str)):
+        raise ValueError('Invalid vocal transcription step')
+    directory = Path(step['directory'])
+    if not directory.is_absolute() or not directory.is_dir():
+        raise ValueError('Choose a local transcription directory')
+    return step
+
+
 def validate_paths(request):
     """Reject malformed jobs without releasing a resident generation model."""
     params = request['params']
@@ -281,6 +296,7 @@ def validate_paths(request):
     if not isinstance(job, str) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
         raise ValueError('Invalid audio job ID')
     try:
+        vocal_followup(params)
         source = Path(params.get('source', ''))
         directory = Path(params.get('directory', ''))
         root = Path(request.get('output', ''))
@@ -295,7 +311,36 @@ def validate_paths(request):
         raise ValueError('Invalid audio task paths') from None
 
 
+def pcm_tensor(raw, n, channels):
+    import torch
+    return torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
+
+
 def execute(request, emit):
+    step = vocal_followup(request['params'])
+    if step is None:
+        return execute_single(request, emit)
+    validate_paths(request)
+    root = Path(request['output'])
+    dest = root / request['id']
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        stage = Path(tmp) / 'stems'
+        stems = execute_single(dict(request, output=tmp, id='stems'),
+                               lambda event, value: emit(event, value=value / 2))
+        admit(step['model'])
+        params = dict(step, source=str(stage / 'vocals.wav'))
+        texts = execute_single(dict(params=params, output=tmp, id='text'),
+                               lambda event, value: emit(event, value=(1 + value) / 2))
+        for result in texts:
+            path = Path(result['path'])
+            path.rename(stage / path.name)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError('Cannot publish task output')
+        stage.rename(dest)
+        return [dict(item, path=str(dest / Path(item['path']).name)) for item in stems + texts]
+
+
+def execute_single(request, emit):
     params = request['params']
     model = params['model']
     job = request['id']
@@ -344,8 +389,7 @@ def execute(request, emit):
             params = dict(params, channels=channels)
             audio = raw
         else:
-            import torch
-            audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
+            audio = pcm_tensor(raw, n, channels)
         emit('progress', value=0.1)
         adapter.run(params, directory, audio, rate, stage, emit)
         emit('progress', value=0.9)
@@ -359,15 +403,11 @@ def execute(request, emit):
         return [{'path': str(dest / name), 'metas': metas} for name in names]
 
 
-def run_task(request, emit):
-    from contextlib import redirect_stderr, redirect_stdout
+def admit(model):
     if __package__:
         from .system_probe import system_memory
     else:
         from system_probe import system_memory
-    model = request.get('params', {}).get('model')
-    if model not in ADAPTERS:
-        raise ValueError('Unsupported local model')
     free = system_memory(include_cpu=False)['ram_free']
     try:
         limit = Path('/sys/fs/cgroup/memory.max').read_text().strip()
@@ -379,6 +419,14 @@ def run_task(request, emit):
         pass
     if free is None or free < ADAPTERS[model].ram_gib:
         raise RuntimeError('Insufficient measured RAM for CPU analysis')
+
+
+def run_task(request, emit):
+    from contextlib import redirect_stderr, redirect_stdout
+    model = request.get('params', {}).get('model')
+    if model not in ADAPTERS:
+        raise ValueError('Unsupported local model')
+    admit(model)
     try:
         with open(os.devnull, 'w') as sink, redirect_stdout(sink), redirect_stderr(sink):
             return execute(request, emit)
