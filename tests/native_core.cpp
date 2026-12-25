@@ -1,3 +1,4 @@
+#include <QImage>
 #include <QJsonDocument>
 #include "audio_library.h"
 #include "hardware_monitor.h"
@@ -172,6 +173,32 @@ int main(int argc, char **argv)
     CHECK(pcm.open(QIODevice::ReadOnly) && pcm.readAll()==wave);
     pcm.close();
     CHECK(pcm.remove() && !imported.exportPlayer(0,spaced,root.filePath("missing.json")));
+    const auto artwork=root.filePath("personal-cover.png");
+    QImage image(1024,512,QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    image.setText("Description","private location");
+    CHECK(image.save(artwork,"PNG"));
+    const auto cover=AudioLibrary::readCover(artwork);
+    CHECK(!cover.isEmpty() && AudioLibrary::readCover(path).isEmpty());
+    const auto png=QByteArray::fromBase64(cover["data"].toString().toLatin1());
+    const auto preview=QImage::fromData(png,"PNG");
+    CHECK(preview.size()==QSize(512,256) && preview.textKeys().isEmpty());
+    auto withArt=song;
+    withArt["cover"]=cover;
+    CHECK(imported.setSong(2,removed,withArt) && imported.load());
+    const auto illustrated=imported.detail(2)["song"].toObject();
+    CHECK(illustrated["fields"].toObject()["cover"]==cover);
+    const auto exported=root.filePath("cover.json");
+    CHECK(imported.exportSong(2,illustrated,exported));
+    QFile json(exported);
+    CHECK(json.open(QIODevice::ReadOnly));
+    const auto bytes=json.readAll();
+    CHECK(!bytes.contains("personal-cover") && QJsonDocument::fromJson(bytes).object()==illustrated);
+    auto tampered=cover;
+    tampered["sha256"]="incorrect";
+    CHECK(!imported.setSong(2,illustrated,{{"cover",tampered}}));
+    CHECK(imported.setSong(2,illustrated,song) && imported.load());
+    CHECK(!imported.detail(2)["song"].toObject()["fields"].toObject().contains("cover"));
     QFile changed(history);
     CHECK(changed.open(QIODevice::WriteOnly));
     CHECK(changed.write("[{},]")==5);

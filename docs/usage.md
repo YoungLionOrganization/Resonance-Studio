@@ -160,6 +160,13 @@ contains a stable ID, revision, user origin and the nonempty fields above.
 It omits the media path, generation request and engine. Cancelling the file
 chooser keeps your saved details. Existing files are never replaced.
 
+**Choose image** attaches a PNG or JPEG of up to 8 MiB and 4096 pixels per
+side. Studio preserves the aspect ratio and stores a PNG with a maximum
+edge of 512 pixels. Only the image pixels are carried over. A song JSON
+export includes the cover in `fields.cover` with type, SHA-256 digest and
+base64 data. **Remove image** followed by Save clears the stored artwork.
+Neither operation changes the original image or tags the audio file.
+
 ### YoungLion Music Player on the same desktop
 
 Select a library recording and choose **File → Export for YoungLion Music Player**.

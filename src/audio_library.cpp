@@ -1,3 +1,6 @@
+#include <QImageReader>
+#include <QBuffer>
+#include <cstring>
 #include <QMimeDatabase>
 #include <limits>
 #include <QUuid>
@@ -197,11 +200,60 @@ int AudioLibrary::importFile(const QString &path,QString *error)
     return int(indices.size());
 }
 
+QJsonObject AudioLibrary::readCover(const QString &path)
+{
+    QFile source(path);
+    if (!QFileInfo(path).isFile() || !source.open(QIODevice::ReadOnly) ||
+        source.size()>8*1024*1024) return {};
+    QImageReader reader(&source);
+    const auto format=reader.format();
+    if (format!="png" && format!="jpeg") return {};
+    const auto size=reader.size();
+    if (size.isEmpty() || size.width()>4096 || size.height()>4096) return {};
+    reader.setAutoTransform(true);
+    auto image=reader.read();
+    if (image.isNull()) return {};
+    if (qMax(image.width(),image.height())>512)
+        image=image.scaled(512,512,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    image=image.convertToFormat(QImage::Format_RGBA8888);
+    // Copy pixels only. File text, location, profiles and source paths stay private.
+    QImage clean(image.size(),QImage::Format_RGBA8888);
+    if (clean.isNull()) return {};
+    for (int y=0;y<image.height();++y)
+        std::memcpy(clean.scanLine(y),image.constScanLine(y),image.width()*4);
+    QBuffer out;
+    if (!out.open(QIODevice::WriteOnly) || !clean.save(&out,"PNG")) return {};
+    const auto &png=out.data();
+    return {{"type","image/png"},{"sha256",QString::fromLatin1(digest(png).toHex())},
+            {"data",QString::fromLatin1(png.toBase64())}};
+}
+
+QByteArray AudioLibrary::coverBytes(const QJsonObject &cover)
+{
+    const auto data=cover["data"].toString();
+    if (cover.size()!=3 || cover["type"]!="image/png" || data.isEmpty() || data.size()>1500000) return {};
+    auto png=QByteArray::fromBase64(data.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    if (png.isEmpty() || cover["sha256"]!=QString::fromLatin1(digest(png).toHex())) return {};
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::ReadOnly)) return {};
+    QImageReader reader(&buffer,"png");
+    reader.setAutoDetectImageFormat(false);
+    const auto size=reader.size();
+    if (size.isEmpty() || size.width()>512 || size.height()>512) return {};
+    const auto image=reader.read();
+    if (image.isNull() || !image.textKeys().isEmpty()) return {};
+    return png;
+}
+
 namespace {
 bool validFields(const QJsonObject &fields)
 {
     static const QSet<QString> keys{"title","artist","album","genre","language","lyrics"};
     for (auto it=fields.begin();it!=fields.end();++it) {
+        if (it.key()=="cover") {
+            if (AudioLibrary::coverBytes(it.value().toObject()).isEmpty()) return false;
+            continue;
+        }
         const auto value=it.value().toString();
         if (!keys.contains(it.key()) || value.trimmed().isEmpty() || value.contains(QChar::Null) ||
             value.size()>(it.key()=="lyrics" ? 65536 : 256)) return false;

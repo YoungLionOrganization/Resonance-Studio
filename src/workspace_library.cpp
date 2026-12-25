@@ -182,6 +182,40 @@ void Workspace::editSong()
     add("album",trKey("Album"));
     add("genre",trKey("Genre"));
     add("language",trKey("Language"));
+    auto cover=fields["cover"].toObject();
+    auto *art=new QHBoxLayout;
+    auto *thumbnail=new QLabel;
+    thumbnail->setAccessibleName(trKey("Cover artwork"));
+    auto *choose=new QPushButton(trKey("Choose image"));
+    auto *remove=new QPushButton(trKey("Remove image"));
+    choose->setAutoDefault(false);
+    remove->setAutoDefault(false);
+    art->addWidget(thumbnail);
+    art->addWidget(choose);
+    art->addWidget(remove);
+    art->addStretch();
+    form.addRow(trKey("Cover artwork"),art);
+    auto refreshArt=[&] {
+        thumbnail->clear();
+        remove->setEnabled(!cover.isEmpty());
+        if (cover.isEmpty()) return;
+        QPixmap preview;
+        if (preview.loadFromData(AudioLibrary::coverBytes(cover),"PNG"))
+            thumbnail->setPixmap(preview.scaled(64,64,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    };
+    refreshArt();
+    connect(choose,&QPushButton::clicked,&dialog,[&] {
+        const auto file=QFileDialog::getOpenFileName(&dialog,trKey("Choose image"),{},"PNG / JPEG (*.png *.jpg *.jpeg)");
+        if (file.isEmpty()) return;
+        const auto selected=AudioLibrary::readCover(file);
+        if (selected.isEmpty()) {
+            QMessageBox::warning(&dialog,windowTitle(),trKey("Choose a PNG or JPEG up to 8 MiB and 4096 × 4096 pixels."));
+            return;
+        }
+        cover=selected;
+        refreshArt();
+    });
+    connect(remove,&QPushButton::clicked,&dialog,[&] { cover={}; refreshArt(); });
     auto *lyrics=new QPlainTextEdit;
     lyrics->setPlainText(fields["lyrics"].toString());
     form.addRow(trKey("Lyrics"),lyrics);
@@ -194,6 +228,7 @@ void Workspace::editSong()
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
         QJsonObject values;
+        if (!cover.isEmpty()) values["cover"]=cover;
         for (auto it=inputs.begin();it!=inputs.end();++it) {
             const auto text=it.value()->text().trimmed();
             if (!text.isEmpty()) values.insert(it.key(),text);

@@ -8,6 +8,8 @@ public:
     explicit AudioLibrary(QString path);
     bool load(QString *error = nullptr);
     QJsonObject detail(int index) const;
+    static QJsonObject readCover(const QString &path);
+    static QByteArray coverBytes(const QJsonObject &cover);
     bool setSong(int index,const QJsonObject &expected,const QJsonObject &fields);
     bool exportPlayer(int index,const QString &expectedPath,const QString &path) const;
     bool exportSong(int index,const QJsonObject &expected,const QString &path) const;
