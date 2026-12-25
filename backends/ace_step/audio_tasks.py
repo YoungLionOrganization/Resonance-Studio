@@ -1,4 +1,7 @@
 """Offline CPU tasks in the existing worker. No automatic installation or downloads."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Callable
 import hashlib
 import os
 from pathlib import Path
@@ -159,11 +162,121 @@ def speech(audio, rate, folder, model, directory):
         transcript(folder, result['text'], result.get('chunks', []), len(mono)/16000)
 
 
+@dataclass(frozen=True)
+class AudioAdapter:
+    capability: str
+    ram_gib: int
+    checkpoints: Callable
+    run: Callable
+    layouts: tuple
+    device: str = 'cpu'
+
+    def outputs(self, stage, rate, channels, frames, params):
+        paths = sorted(stage.iterdir())
+        names = [path.name for path in paths]
+        if frozenset(names) not in self.layouts:
+            raise ValueError('Unexpected adapter outputs')
+        seen = set()
+        for path in paths:
+            if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                raise ValueError('Invalid adapter output')
+            if path.suffix != '.wav':
+                if not path.read_text(encoding='utf-8').strip():
+                    raise ValueError('Empty transcript')
+                continue
+            with wave.open(str(path), 'rb') as stream:
+                count = stream.getnframes()
+                if (stream.getframerate(), stream.getnchannels(), stream.getsampwidth()) != (rate, channels, 2):
+                    raise ValueError('Unexpected adapter PCM format')
+                if path.name == 'layer.wav':
+                    if not rate//100 <= count <= params['end'] - params['start']:
+                        raise ValueError('Invalid layer duration')
+                elif count != frames:
+                    raise ValueError('Unaligned adapter output')
+                digest = hashlib.sha256()
+                remaining = count
+                while remaining:
+                    take = min(remaining, 65536)
+                    block = stream.readframes(take)
+                    if len(block) != take * channels * 2:
+                        raise ValueError('Truncated adapter output')
+                    if self.capability == 'separate':
+                        digest.update(block)
+                    remaining -= take
+                if self.capability == 'separate':
+                    if digest.digest() in seen:
+                        raise ValueError('Duplicate stems')
+                    seen.add(digest.digest())
+        return names
+
+
+def demucs_files(params):
+    checksum = params.get('sha256', '')
+    if not re.fullmatch('[0-9a-f]{64}', checksum):
+        raise ValueError('Expected trusted safetensors SHA-256')
+    return {DEMUCS + '.safetensors': checksum}
+
+
+def run_stems(params, directory, audio, rate, stage, emit):
+    separate(audio, rate, stage, directory / (DEMUCS + '.safetensors'),
+             lambda event, value: emit(event, value=0.1 + 0.8 * value))
+
+
+def run_cleanup(params, directory, audio, rate, stage, emit):
+    clean_speech(audio, stage, directory)
+
+
+def run_asr(params, directory, audio, rate, stage, emit):
+    speech(audio, rate, stage, params['model'], directory)
+
+
+def run_clip(params, directory, audio, rate, stage, emit):
+    clips.layer(params, directory, audio, rate, stage)
+
+
+def pinned(model):
+    files = (PINS if model in PINS else CLIPS)[model]['files']
+    return lambda params: files
+
+
+TEXT = (frozenset({'transcript.txt'}),)
+SUBTITLES = frozenset({'transcript.txt', 'transcript.srt', 'transcript.vtt'})
+LAYER = (frozenset({'layer.wav', 'mix.wav'}),)
+ADAPTERS = {
+    DEMUCS: AudioAdapter('separate', 4, demucs_files, run_stems,
+                         (frozenset(name + '.wav' for name in STEMS),)),
+    'whisper-large-v3-turbo': AudioAdapter('transcribe', 7, pinned('whisper-large-v3-turbo'),
+                                           run_asr, TEXT + (SUBTITLES,)),
+    CLEAN: AudioAdapter('denoise', 4, lambda params: {CLEAN + '.zip': CLEAN_BLOB},
+                        run_cleanup, (frozenset({'clean.wav'}),)),
+    clips.EFFECT: AudioAdapter('sound_effect', 12, pinned(clips.EFFECT), run_clip, LAYER),
+    'Qwen3-ASR-1.7B': AudioAdapter('transcribe', 12, pinned('Qwen3-ASR-1.7B'), run_asr, TEXT),
+    clips.QWEN: AudioAdapter('synthesize_speech', 12, pinned(clips.QWEN), run_clip, LAYER),
+    clips.VOX: AudioAdapter('synthesize_speech', 12, pinned(clips.VOX), run_clip, LAYER),
+}
+
+
+@contextmanager
+def offline_task():
+    previous = {key: os.environ.get(key) for key in ('HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE')}
+    try:
+        for key in previous:
+            os.environ[key] = '1'
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def execute(request, emit):
     params = request['params']
     model = params['model']
     job = request['id']
-    if model not in (*PINS, *CLIPS, DEMUCS, CLEAN) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
+    adapter = ADAPTERS.get(model)
+    if adapter is None or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', job):
         raise ValueError('Unknown model or job')
     directory = Path(params['directory'])
     if not directory.is_absolute() or not directory.is_dir():
@@ -176,42 +289,27 @@ def execute(request, emit):
         raw = bytearray(src.readframes(n))
         if len(raw) != n * channels * 2:
             raise ValueError('Truncated input')
+    if params.get('device', adapter.device) != adapter.device:
+        raise ValueError('Unsupported adapter device')
     if model in CLIPS:
         clips.validate(params, n, rate)
-        verify(directory, CLIPS[model]['files'])
-    elif model == CLEAN:
-        if rate != 48000:
-            raise ValueError('Use 48 kHz speech')
-        verify(directory, {CLEAN + '.zip': CLEAN_BLOB})
-    elif model == DEMUCS:
-        checksum = params.get('sha256', '')
-        if not re.fullmatch('[0-9a-f]{64}', checksum):
-            raise ValueError('Expected trusted safetensors SHA-256')
-        verify(directory, {model + '.safetensors': checksum})
-    else:
-        verify(directory, PINS[model]['files'])
+    elif model == CLEAN and rate != 48000:
+        raise ValueError('Use 48 kHz speech')
+    verify(directory, adapter.checkpoints(params))
     root = Path(request['output'])
     dest = root / job
     if not root.is_absolute() or not root.is_dir() or dest.exists():
         raise ValueError('Choose an existing output folder and a new job ID')
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
+    with tempfile.TemporaryDirectory(dir=root) as tmp, offline_task():
         stage = Path(tmp) / 'result'
         stage.mkdir()
-        os.environ['HF_HUB_OFFLINE'] = '1'
-        os.environ['TRANSFORMERS_OFFLINE'] = '1'
         import torch
         audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
-        if model in CLIPS:
-            layer_args = (params, directory, audio, rate, stage)
-            clips.layer(*layer_args)
-        elif model == CLEAN:
-            clean_speech(audio, stage, directory)
-        elif model == DEMUCS:
-            separate(audio, rate, stage, directory / (model + '.safetensors'), emit)
-        else:
-            speech(audio, rate, stage, model, directory)
-        names = sorted(file.name for file in stage.iterdir() if file.stat().st_size)
-        if not names or dest.exists():
+        emit('progress', value=0.1)
+        adapter.run(params, directory, audio, rate, stage, emit)
+        emit('progress', value=0.9)
+        names = adapter.outputs(stage, rate, channels, n, params)
+        if dest.exists() or dest.is_symlink():
             raise ValueError('Cannot publish task output')
         stage.rename(dest)
         return [{'path': str(dest / name), 'metas': {'model': model}} for name in names]
@@ -223,9 +321,8 @@ def run_task(request, emit):
         from .system_probe import system_memory
     else:
         from system_probe import system_memory
-    required = {clips.QWEN: 12, clips.VOX: 12, clips.EFFECT: 12, CLEAN: 4, DEMUCS: 4, 'whisper-large-v3-turbo': 7, 'Qwen3-ASR-1.7B': 12}
     model = request.get('params', {}).get('model')
-    if model not in required:
+    if model not in ADAPTERS:
         raise ValueError('Unsupported local model')
     free = system_memory(include_cpu=False)['ram_free']
     try:
@@ -236,7 +333,7 @@ def run_task(request, emit):
             free = min(free, available) if free is not None else available
     except OSError:
         pass
-    if free is None or free < required[model]:
+    if free is None or free < ADAPTERS[model].ram_gib:
         raise RuntimeError('Insufficient measured RAM for CPU analysis')
     try:
         with open(os.devnull, 'w') as sink, redirect_stdout(sink), redirect_stderr(sink):

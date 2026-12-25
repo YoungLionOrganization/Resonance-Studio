@@ -172,3 +172,15 @@ local audio path. Keep it private since paths may reveal usernames. The
 snapshot stays unchanged when you edit Studio history. Export a fresh file
 to update it. This action requires a readable regular audio file and rejects
 symbolic links and existing destinations. Playback depends on Player codecs.
+
+### Local analysis adapter checks
+
+The local worker uses CPU adapters for Demucs, Whisper, DeepFilterNet3,
+Stable Audio Open, Qwen3-ASR, Qwen3-TTS and VoxCPM2. Admission thresholds
+are 4 GiB free RAM for separation and cleanup, 7 GiB for Whisper and 12 GiB
+for the others. These are policy thresholds, not measured peak requirements.
+
+The worker verifies the selected local checkpoint and runs offline. Staged
+outputs must match the operation before the job folder becomes visible.
+Stems must be distinct and aligned. An isolated layer can be shorter than
+the selection. A transcript can stand alone or include both subtitle formats.

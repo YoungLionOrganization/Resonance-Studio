@@ -104,3 +104,95 @@ def test_layer_boundaries_and_rights():
     with pytest.raises(ValueError):
         validate(dict(params, model=QWEN, speaker='Zenfira'), 48000, 48000)
     validate(dict(params, model=QWEN, speaker='Ryan'), 48000, 48000)
+
+
+def test_cpu_adapters_cover_installed_model_catalog():
+    from backends.ace_step import audio_tasks as tasks
+    assert set(tasks.ADAPTERS) == {*tasks.CLIPS, *tasks.PINS, DEMUCS, tasks.CLEAN}
+    for model, adapter in tasks.ADAPTERS.items():
+        assert callable(adapter.run) and adapter.ram_gib > 0 and adapter.device == 'cpu'
+        if model != DEMUCS:
+            assert adapter.checkpoints({})
+
+
+def test_staged_stems_are_complete_aligned_distinct_and_private(tmp_path):
+    from backends.ace_step.audio_tasks import ADAPTERS, STEMS
+    adapter = ADAPTERS[DEMUCS]
+
+    def check():
+        return adapter.outputs(tmp_path, 44100, 1, 44100, {})
+
+    def write(name, value, count=44100):
+        with wave.open(str(tmp_path / (name + '.wav')), 'wb') as stream:
+            stream.setparams((1, 2, 44100, count, 'NONE', ''))
+            stream.writeframes(bytes([value, 0]) * count)
+
+    for i, stem in enumerate(STEMS):
+        write(stem, i+1)
+    assert check() == sorted(name + '.wav' for name in STEMS)
+    hidden = tmp_path / 'private.json'
+    hidden.write_text('private')
+    with pytest.raises(ValueError):
+        check()
+    hidden.unlink()
+    write('bass', 1)
+    with pytest.raises(ValueError):
+        check()
+    write('bass', 2, 44099)
+    with pytest.raises(ValueError):
+        check()
+    (tmp_path / 'bass.wav').unlink()
+    with pytest.raises(ValueError):
+        check()
+
+
+def test_staged_clip_lengths_and_transcript_pairs(tmp_path):
+    from backends.ace_step import audio_tasks as tasks
+    for name, count in [('mix', 48000), ('layer', 12000)]:
+        with wave.open(str(tmp_path / (name + '.wav')), 'wb') as stream:
+            stream.setparams((2, 2, 48000, count, 'NONE', ''))
+            stream.writeframes(bytes(count*4))
+    check = tasks.ADAPTERS[tasks.clips.EFFECT].outputs
+    assert check(tmp_path, 48000, 2, 48000, dict(start=100, end=12100)) == ['layer.wav', 'mix.wav']
+    with pytest.raises(ValueError):
+        check(tmp_path, 48000, 2, 48000, dict(start=100, end=12099))
+    folder = tmp_path / 'text'
+    folder.mkdir()
+    tasks.transcript(folder, 'Test', [], 1)
+    speech = tasks.ADAPTERS['whisper-large-v3-turbo'].outputs
+    assert speech(folder, 44100, 1, 44100, {}) == ['transcript.txt']
+    (folder/'transcript.srt').write_text('partial')
+    with pytest.raises(ValueError):
+        speech(folder, 44100, 1, 44100, {})
+
+
+def test_adapter_failure_does_not_publish_or_change_next_job(tmp_path, monkeypatch):
+    import os
+    import sys
+    from types import SimpleNamespace
+    from backends.ace_step import audio_tasks as tasks
+
+    source = tmp_path/'input.wav'
+    with wave.open(str(source), 'wb') as f:
+        f.setparams((1, 2, 44100, 44100, 'NONE', ''))
+        f.writeframes(bytes(88200))
+    checkpoint = tmp_path/(DEMUCS+'.safetensors')
+    checkpoint.write_bytes(b'fixture')
+    params = dict(model=DEMUCS, source=str(source), directory=str(tmp_path),
+                  sha256=hashlib.sha256(b'fixture').hexdigest())
+    request = dict(id='example', params=params, output=str(tmp_path))
+    monkeypatch.delenv('HF_HUB_OFFLINE', raising=False)
+    monkeypatch.setenv('TRANSFORMERS_OFFLINE', '0')
+    events = []
+
+    def convert(*args, **kwargs):
+        assert os.environ['HF_HUB_OFFLINE'] == os.environ['TRANSFORMERS_OFFLINE'] == '1'
+        raise RuntimeError('simulated conversion failure')
+
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(frombuffer=convert, int16=None))
+    with pytest.raises(RuntimeError, match='simulated'):
+        tasks.execute(request, lambda *a, **kw: events.append(kw))
+    assert set(tmp_path.iterdir()) == {source, checkpoint}
+    assert 'HF_HUB_OFFLINE' not in os.environ and os.environ['TRANSFORMERS_OFFLINE'] == '0'
+    with pytest.raises(ValueError, match='device'):
+        tasks.execute(dict(request, params=dict(params, device='cuda')), None)
