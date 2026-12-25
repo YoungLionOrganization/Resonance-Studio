@@ -48,3 +48,41 @@ These rows describe acceptance only. Keep each unimplemented operation open in r
 | R02 · model execution | E02, approved model-specific inputs, rights and weights | Run `"$R/edit-build/resonance-studio"` once per ACE-Step, Demucs, Whisper, DeepFilterNet, Stable Audio Open, Qwen3-ASR, Qwen3-TTS, VoxCPM2 and RVC. Discover, choose device, run, cancel, retry, release and switch models | Real validated output for each supported capability, bounded memory, no silent network access or unauthorized voice use | Per-model code and weight revisions, device, memory, quality, recovery and errors | — | Pending |
 | R03 · chained jobs and project recovery | R02, E01, writable test project | Run `"$R/edit-build/resonance-studio"`, submit from `"$R/edit-build/resonance-cli" --help` using the advertised local submission command. Chain models, interrupt and reopen the test project. Compare extend, track and stem edits | Stable dependencies and priorities, explicit restart recovery, no duplicates, intact source and accepted audio | Session states, IDs, file hashes and listening results | — | Pending |
 | R04 · desktop and player | 1, 2, 5, installed YoungLion Music Player and physical audio sink | Run `"$R/edit-build/resonance-studio"`, navigate all docks with keyboard and screen reader, test scaling and languages. Export four formats and open in Player. Run `ffprobe -v error -show_format -show_streams "$exported"` for each | Accessible layout, correct metadata, artwork, lyrics and parameters, audible playback, no redundant project copies | Screenshots, accessibility observations, export hashes, tags and handoff logs | — | Pending |
+| R05 · selected recording handoff | R04, approved completed WAV, Python 3 and installed desktop Music Player | Follow the R05 procedure below | Player imports the intended recording, audio plays through the selected sink, the original hash stays unchanged and the handoff contains only title and path | Studio SHA, Player version, redacted import status, local manifest check, hashes and audio device | — | Pending |
+
+### R05 procedure
+
+Use the RS-02 feature worktree and a fresh evidence directory. Set `AUDIO` to
+the absolute path of the authorized completed library WAV. Choose a fixture
+whose path contains spaces and non-ASCII characters. Keep the actual path
+and manifest private.
+
+```bash
+test -f "${AUDIO:?Set AUDIO to the approved library WAV}"
+git -C "$R/edit" rev-parse HEAD
+handoff=$(mktemp -d "$R/evidence/player.XXXXXX")
+printf '%s\n' "$handoff"
+sha256sum "$AUDIO" > "$handoff/before.sha256"
+"$R/edit-build/resonance-studio"
+```
+
+In the library select that WAV, open **File → Song details**, set the title
+to **Player check** and save. Choose **File → Export for YoungLion Music Player**
+and save `history.json` inside the printed directory. Repeat with the same
+destination and verify Studio refuses to replace it. Close Studio.
+
+```bash
+python3 - "$handoff/history.json" "$AUDIO" <<'PY'
+import json, pathlib, sys
+manifest, audio = map(pathlib.Path, sys.argv[1:])
+assert json.loads(manifest.read_text(encoding="utf-8")) == [
+    {"title": "Player check", "path": str(audio.resolve())}]
+print("Selected file and public fields verified")
+PY
+sha256sum -c "$handoff/before.sha256"
+```
+
+In an isolated desktop Player profile select the new manifest as the Resonance
+history. Confirm **Player check** appears and plays from the existing file.
+Verify playback after restarting Player and rerun the hash check. Record
+each failure separately. A passing manifest assertion alone cannot close R05.
