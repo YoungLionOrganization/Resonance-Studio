@@ -219,8 +219,12 @@ void Workspace::editSong()
     auto *lyrics=new QPlainTextEdit;
     lyrics->setPlainText(fields["lyrics"].toString());
     form.addRow(trKey("Lyrics"),lyrics);
-    auto *exportJson=new QCheckBox(trKey("Export song details as JSON after saving"));
-    form.addRow(exportJson);
+    auto *exportMode=new QComboBox;
+    exportMode->addItem(trKey("Save only"));
+    exportMode->addItem("JSON");
+    const auto suffix=QFileInfo(path).suffix().toLower();
+    if (suffix=="wav" || suffix=="flac") exportMode->addItem(trKey("FLAC with song details"));
+    form.addRow(trKey("Export"),exportMode);
     auto *buttons=new QDialogButtonBox;
     buttons->addButton(trKey("Cancel"),QDialogButtonBox::RejectRole);
     buttons->addButton(trKey("Save"),QDialogButtonBox::AcceptRole);
@@ -235,7 +239,7 @@ void Workspace::editSong()
         }
         const auto text=lyrics->toPlainText();
         if (!text.trimmed().isEmpty()) values.insert("lyrics",text);
-        if (text.size()>65536 || (values.isEmpty() && (expected.isEmpty() || exportJson->isChecked()))) {
+        if (text.size()>65536 || (values.isEmpty() && (expected.isEmpty() || exportMode->currentIndex()!=0))) {
             QMessageBox::warning(&dialog,windowTitle(),trKey("Enter song details and limit lyrics to 65536 characters."));
             return;
         }
@@ -249,7 +253,31 @@ void Workspace::editSong()
     });
     if (dialog.exec()!=QDialog::Accepted) return;
     statusBar()->showMessage(trKey("Saved"),5000);
-    if (!exportJson->isChecked()) return;
+    if (exportMode->currentIndex()==0) return;
+    if (exportMode->currentIndex()==2) {
+        const auto published=selectedAudio(true)["song"].toObject()["fields"].toObject();
+        auto output=QFileDialog::getSaveFileName(this,trKey("FLAC with song details"),{},"FLAC (*.flac)");
+        if (output.isEmpty()) return;
+        if (!output.endsWith(".flac",Qt::CaseInsensitive)) output+=".flac";
+        if (QFileInfo::exists(output) || QFileInfo(output).isSymLink()) {
+            QMessageBox::warning(this,windowTitle(),trKey("Choose a new file name"));
+            return;
+        }
+        QProgressDialog progress(trKey("Encoding audio"),trKey("Cancel"),0,0,this);
+        progress.setMinimumDuration(0);
+        bool ok=false;
+        std::unique_ptr<QThread> thread(QThread::create([path,published,output,&ok] {
+            ok=AudioLibrary::taggedFlac(path,published,output);
+        }));
+        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+        thread->start();
+        progress.exec();
+        if (!thread->isFinished()) thread->requestInterruption();
+        thread->wait();
+        if (!ok && !progress.wasCanceled())
+            QMessageBox::warning(this,windowTitle(),trKey("Check FFmpeg, codec support and free disk space."));
+        return;
+    }
     const auto saved=selectedAudio(true)["song"].toObject();
     auto dest=QFileDialog::getSaveFileName(this,trKey("Song details"),{},"JSON (*.json)");
     if (dest.isEmpty()) return;

@@ -1,3 +1,8 @@
+#include <QElapsedTimer>
+#include <QThread>
+#include <QTemporaryDir>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QImageReader>
 #include <QBuffer>
 #include <cstring>
@@ -329,4 +334,98 @@ bool AudioLibrary::exportPlayer(int index,const QString &expectedPath,const QStr
     if (title.isEmpty()) title=record["title"].toString(source.completeBaseName());
     const QJsonArray tracks{QJsonObject{{"title",title},{"path",local}}};
     return writeNewJson(path,QJsonDocument(tracks));
+}
+
+namespace {
+bool runMediaTool(const QString &tool,const QStringList &args,QByteArray *result=nullptr)
+{
+    const auto exe=QStandardPaths::findExecutable(tool);
+    if (exe.isEmpty()) return false;
+    QProcess process;
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(exe,args);
+    if (!process.waitForStarted()) return false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (process.state()!=QProcess::NotRunning) {
+        if (QThread::currentThread()->isInterruptionRequested() || elapsed.elapsed()>120000 ||
+            process.bytesAvailable()>2*1024*1024) {
+            process.kill();
+            process.waitForFinished();
+            return false;
+        }
+        process.waitForFinished(100);
+    }
+    if (result) *result=process.readAllStandardOutput();
+    return process.exitStatus()==QProcess::NormalExit && process.exitCode()==0;
+}
+
+bool writeAsset(const QString &path,const QByteArray &bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly|QIODevice::NewOnly) && file.write(bytes)==bytes.size() && file.flush();
+}
+}
+
+bool AudioLibrary::taggedFlac(const QString &source,const QJsonObject &fields,const QString &path)
+{
+    const QFileInfo input(source), target(path);
+    const auto format=input.suffix().toLower();
+    if (!input.isFile() || (format!="wav" && format!="flac") || fields.isEmpty() ||
+        !validFields(fields) || target.suffix().toLower()!="flac" || target.exists() ||
+        target.isSymLink()) return false;
+    if (format=="wav") {
+        QByteArray codec;
+        if (!runMediaTool("ffprobe",{"-v","error","-protocol_whitelist","file","-f","wav",
+                "-select_streams","a:0","-show_entries","stream=codec_name","-of","csv=p=0",
+                input.absoluteFilePath()},&codec) || codec.trimmed()!="pcm_s16le") return false;
+    }
+    QTemporaryDir stage(target.absolutePath()+"/.song-XXXXXX");
+    if (!stage.isValid()) return false;
+    const auto output=stage.filePath("track.flac");
+    const auto metadata=stage.filePath("details.ffmeta");
+    const auto cover=coverBytes(fields["cover"].toObject());
+    auto text=fields;
+    text.remove("cover");
+    // Keep user text out of process arguments and escape FFmetadata delimiters.
+    QByteArray data=";FFMETADATA1\n";
+    for (auto it=text.begin();it!=text.end();++it) {
+        data+=it.key().toUtf8()+'=';
+        for (const auto c : it.value().toString().toUtf8()) {
+            if (QByteArrayLiteral("\\=;#\n").contains(c)) data+='\\';
+            data+=c;
+        }
+        data+='\n';
+    }
+    if (!writeAsset(metadata,data)) return false;
+    QStringList args{"-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file","-f",format,
+                     "-i",input.absoluteFilePath(),"-f","ffmetadata","-i",metadata};
+    if (!cover.isEmpty()) {
+        const auto png=stage.filePath("art.png");
+        if (!writeAsset(png,cover)) return false;
+        args << "-f" << "image2" << "-i" << png;
+    }
+    args += QStringList{"-map","0:a:0",
+                     "-map_metadata","1","-map_metadata:s","-1","-map_chapters","-1",
+                     "-c:a",format=="flac" ? "copy" : "flac"};
+    if (!cover.isEmpty()) {
+        args << "-map" << "2:v:0" << "-c:v" << "copy" << "-disposition:v" << "attached_pic";
+    }
+    args << output;
+    if (!runMediaTool("ffmpeg",args)) return false;
+    QByteArray json;
+    if (!runMediaTool("ffprobe",{"-v","error","-of","json","-show_entries",
+            "format_tags:stream=codec_name:stream_tags",output},&json)) return false;
+    const auto probe=QJsonDocument::fromJson(json).object();
+    auto tags=probe["format"].toObject()["tags"].toObject();
+    tags.remove("encoder");
+    const auto streams=probe["streams"].toArray();
+    if (tags!=text || streams.size()!=(cover.isEmpty()?1:2) ||
+        streams.first().toObject()["codec_name"]!="flac") return false;
+    if (!cover.isEmpty()) {
+        QByteArray png;
+        if (!runMediaTool("ffmpeg",{"-nostdin","-v","error","-i",output,"-map","0:v:0",
+                          "-c","copy","-f","image2pipe","pipe:1"},&png) || png!=cover) return false;
+    }
+    return !QThread::currentThread()->isInterruptionRequested() && QFile::rename(output,target.absoluteFilePath());
 }

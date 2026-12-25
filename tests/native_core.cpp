@@ -1,3 +1,5 @@
+#include <QStandardPaths>
+#include <QProcess>
 #include <QImage>
 #include <QJsonDocument>
 #include "audio_library.h"
@@ -172,7 +174,7 @@ int main(int argc, char **argv)
     CHECK(QJsonDocument::fromJson(linkFile.readAll()).array()==linkExpected);
     CHECK(pcm.open(QIODevice::ReadOnly) && pcm.readAll()==wave);
     pcm.close();
-    CHECK(pcm.remove() && !imported.exportPlayer(0,spaced,root.filePath("missing.json")));
+
     const auto artwork=root.filePath("personal-cover.png");
     QImage image(1024,512,QImage::Format_RGB32);
     image.fill(Qt::blue);
@@ -185,6 +187,32 @@ int main(int argc, char **argv)
     CHECK(preview.size()==QSize(512,256) && preview.textKeys().isEmpty());
     auto withArt=song;
     withArt["cover"]=cover;
+    if (!QStandardPaths::findExecutable("ffmpeg").isEmpty() &&
+        !QStandardPaths::findExecutable("ffprobe").isEmpty()) {
+        withArt["lyrics"]="A=#;\\test\n\nŞarkı";
+        withArt["album"]="Album";
+        withArt["language"]="tr";
+        withArt["genre"]="Instrumental";
+        const auto tagged=root.filePath("Müzik tagged.flac");
+        auto invalid=withArt;
+        invalid["project"]=historyDraft;
+        CHECK(!AudioLibrary::taggedFlac(spaced,invalid,tagged));
+        CHECK(AudioLibrary::taggedFlac(spaced,withArt,tagged));
+        CHECK(!AudioLibrary::taggedFlac(spaced,withArt,tagged));
+        QProcess decode;
+        decode.start("ffmpeg",{"-v","error","-i",tagged,"-map","0:a:0","-f","s16le","pipe:1"});
+        CHECK(decode.waitForFinished() && decode.exitCode()==0 && decode.readAll()==wave.mid(44));
+        const auto clean=root.filePath("clean.flac");
+        CHECK(AudioLibrary::taggedFlac(tagged,{{"title","Only title"}},clean));
+        QProcess probe;
+        probe.start("ffprobe",{"-v","error","-show_format","-show_streams","-of","json",clean});
+        CHECK(probe.waitForFinished() && probe.exitCode()==0);
+        const auto info=QJsonDocument::fromJson(probe.readAll()).object();
+        CHECK(info["streams"].toArray().size()==1);
+        const auto tags=info["format"].toObject()["tags"].toObject();
+        CHECK(tags["title"]=="Only title" && !tags.contains("lyrics") && !tags.contains("artist"));
+    }
+    CHECK(pcm.remove() && !imported.exportPlayer(0,spaced,root.filePath("missing.json")));
     CHECK(imported.setSong(2,removed,withArt) && imported.load());
     const auto illustrated=imported.detail(2)["song"].toObject();
     CHECK(illustrated["fields"].toObject()["cover"]==cover);

@@ -8,6 +8,7 @@ public:
     explicit AudioLibrary(QString path);
     bool load(QString *error = nullptr);
     QJsonObject detail(int index) const;
+    static bool taggedFlac(const QString &source,const QJsonObject &fields,const QString &path);
     static QJsonObject readCover(const QString &path);
     static QByteArray coverBytes(const QJsonObject &cover);
     bool setSong(int index,const QJsonObject &expected,const QJsonObject &fields);

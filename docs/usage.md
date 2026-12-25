@@ -154,7 +154,7 @@ text limited to 65536 UTF-16 units. Other fields allow 256 units each.
 Save updates history while preserving the original recording and draft.
 Clear all fields and save to remove details. Existing exports remain unchanged.
 
-Check **Export song details as JSON after saving** for a new local sidecar.
+Choose **Export → JSON** before saving for a new local sidecar.
 Review everything you typed before sharing it. The Studio version 1 object
 contains a stable ID, revision, user origin and the nonempty fields above.
 It omits the media path, generation request and engine. Cancelling the file
@@ -166,6 +166,16 @@ edge of 512 pixels. Only the image pixels are carried over. A song JSON
 export includes the cover in `fields.cover` with type, SHA-256 digest and
 base64 data. **Remove image** followed by Save clears the stored artwork.
 Neither operation changes the original image or tags the audio file.
+
+For a PCM16 WAV or FLAC library recording choose **Export → FLAC with song
+details**. Review the fields before saving. Local FFmpeg and ffprobe are
+required. The new FLAC carries the displayed song text, lyrics and optional
+PNG artwork. Existing FLAC audio is copied without re-encoding. Studio
+discards old tags, chapters and pictures, then verifies the new tags and
+picture before publishing the file. If verification fails, the saved
+library details remain available. Choose JSON for other input formats.
+The ordinary library Export button copies the original file including
+any existing embedded tags.
 
 ### YoungLion Music Player on the same desktop
 
