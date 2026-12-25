@@ -817,6 +817,24 @@ void Workspace::setupMenus()
     file->addActions({fresh, open, save});
     file->addAction(action("Import legacy history", [this] { importHistory(); }));
     file->addAction(action("Song details", [this] { editSong(); }));
+    file->addAction(action("Export for YoungLion Music Player", [this] {
+        const auto path=selectedAudio()["path"].toString();
+        if (path.isEmpty()) {
+            statusBar()->showMessage(trKey("No track selected"),5000);
+            return;
+        }
+        auto dest=QFileDialog::getSaveFileName(this,trKey("Save track title and local path"),
+                                               "history.json","JSON (*.json)");
+        if (dest.isEmpty()) return;
+        if (!dest.endsWith(".json",Qt::CaseInsensitive)) dest+=".json";
+        const auto *item=libraryTable->currentItem();
+        if (!item || selectedAudio()["path"]!=path ||
+            !audioLibrary->exportPlayer(libraryTable->item(item->row(),0)->data(Qt::UserRole).toInt(),path,dest)) {
+            QMessageBox::warning(this,windowTitle(),trKey("Could not export file."));
+            return;
+        }
+        statusBar()->showMessage(trKey("Select this history file in YoungLion Music Player."),8000);
+    }));
     auto *preferences=action("Application settings", [this] { showGeneralSettings(); });
     preferences->setShortcut(QKeySequence::Preferences);
     file->addAction(preferences);

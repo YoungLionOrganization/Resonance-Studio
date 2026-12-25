@@ -1,3 +1,4 @@
+#include <QMimeDatabase>
 #include <limits>
 #include <QUuid>
 #include <QTemporaryFile>
@@ -234,16 +235,46 @@ bool AudioLibrary::setSong(int index,const QJsonObject &expected,const QJsonObje
     return save(record,nullptr,{},nullptr,index);
 }
 
-bool AudioLibrary::exportSong(int index,const QJsonObject &expected,const QString &path) const
+namespace {
+bool writeNewJson(const QString &path,const QJsonDocument &document)
 {
     const QFileInfo target(path);
-    if (!validSong(expected) || expected["fields"].toObject().isEmpty() ||
-        detail(index)["song"]!=expected || target.suffix().toLower()!="json" ||
-        target.exists() || target.isSymLink()) return false;
+    if (target.suffix().toLower()!="json" || target.exists() || target.isSymLink()) return false;
     QTemporaryFile out(target.dir().filePath(".song-XXXXXX"));
-    const auto bytes=QJsonDocument(expected).toJson(QJsonDocument::Indented);
+    const auto bytes=document.toJson(QJsonDocument::Indented);
     if (!out.open() || out.write(bytes)!=bytes.size() || !out.flush() ||
         !out.rename(target.absoluteFilePath())) return false;
     out.setAutoRemove(false);
     return true;
+}
+}
+
+bool AudioLibrary::exportSong(int index,const QJsonObject &expected,const QString &path) const
+{
+    return validSong(expected) && !expected["fields"].toObject().isEmpty() &&
+        detail(index)["song"]==expected && writeNewJson(path,QJsonDocument(expected));
+}
+
+bool AudioLibrary::exportPlayer(int index,const QString &expectedPath,const QString &path) const
+{
+    const auto record=detail(index);
+    const QFileInfo source(expectedPath);
+    // Match the desktop Player's Resonance history reader, including legacy
+    // records without explicit completion fields.
+    static const QSet<QString> formats{"wav","mp3","flac","ogg","opus","m4a","aac","aiff","aif","wma","alac","mp4"};
+    if (!formats.contains(source.suffix().toLower()) ||
+        (record.contains("status") && record["status"]!="completed") ||
+        (record.contains("completed") && !record["completed"].toBool())) return false;
+    if (record["path"]!=expectedPath || !source.isAbsolute() || !source.isFile() ||
+        !source.isReadable() || source.isSymLink() || source.size()==0) return false;
+    const auto local=source.canonicalFilePath();
+    if (local.isEmpty() || local.startsWith("//")) return false;
+    const auto mime=QMimeDatabase().mimeTypeForFile(local,QMimeDatabase::MatchContent);
+    if (!mime.name().startsWith("audio/") && !mime.inherits("application/ogg")) return false;
+    const auto song=record["song"].toObject();
+    QString title;
+    if (validSong(song)) title=song["fields"].toObject()["title"].toString();
+    if (title.isEmpty()) title=record["title"].toString(source.completeBaseName());
+    const QJsonArray tracks{QJsonObject{{"title",title},{"path",local}}};
+    return writeNewJson(path,QJsonDocument(tracks));
 }

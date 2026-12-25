@@ -159,3 +159,16 @@ Review everything you typed before sharing it. The Studio version 1 object
 contains a stable ID, revision, user origin and the nonempty fields above.
 It omits the media path, generation request and engine. Cancelling the file
 chooser keeps your saved details. Existing files are never replaced.
+
+### YoungLion Music Player on the same desktop
+
+Select a library recording and choose **File → Export for YoungLion Music Player**.
+Save a new `history.json` in a separate folder. In Music Player, select this
+file as the Resonance Studio history. It references the original audio, so
+keep the recording in place and grant Player read access to both files.
+
+The snapshot contains only the song title (or library title) and absolute
+local audio path. Keep it private since paths may reveal usernames. The
+snapshot stays unchanged when you edit Studio history. Export a fresh file
+to update it. This action requires a readable regular audio file and rejects
+symbolic links and existing destinations. Playback depends on Player codecs.
