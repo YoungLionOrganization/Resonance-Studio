@@ -109,7 +109,12 @@ closed you can move or delete the file manually. Invalid files are left intact.
 
 ### Ordering related jobs
 
-Pause the queue before submitting jobs, then use the local control permission
+In the Queue dock choose **Pause queue** before submitting jobs. A running
+job can finish. Select a waiting row and choose an earlier pending or running
+job from the dependency list. Choose **No dependency** to clear the link.
+The list appears only when a link is available. Choose **Resume** when ready.
+
+For automation, pause the queue before submitting jobs, then use the local control permission
 and run `resonance-cli call job.dependency '{"job_id":"CHILD","depends_on":"PARENT"}'`.
 Resume after checking queue.list. A job can wait for one earlier job to succeed.
 Priority applies among ready jobs. This orders execution only and passes no

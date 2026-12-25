@@ -129,7 +129,7 @@ private:
     HardwareSample latestHardware;
     QDateTime latestHardwareAt;
     QLabel *summaryLabel{}, *hardwareLabel{};
-    QComboBox *inputMode{}, *jobPriority{};
+    QComboBox *inputMode{}, *jobPriority{}, *jobDependency{};
     QTabWidget *advancedTabs{};
     int pressureSamples = 0, idlePressureSamples = 0;
     qint64 idleSinceMs = 0;
@@ -137,7 +137,7 @@ private:
     QPlainTextEdit *engineLog{};
     QProgressBar *progress{};
     QAction *cancelAction{}, *resumeAction{};
-    QPushButton *retryButton{}, *removeButton{};
+    QPushButton *retryButton{}, *removeButton{}, *pauseButton{};
     GenerationController controller{generationWorker, [this](const QString &key) { return trKey(key); }};
     QHash<QString,QPair<QByteArray,QString>> generationKeys;
     QDockWidget *libraryDock{}, *queueDock{}, *trackDock{}, *advancedDock{}, *logDock{};

@@ -59,19 +59,35 @@ void Workspace::writeLog(const QString &message)
 void Workspace::updateQueueActions()
 {
     if (cancelAction) cancelAction->setEnabled(!controller.currentRequest().isEmpty());
-    if (resumeAction) resumeAction->setEnabled(controller.isPaused() && controller.waitingCount()>0);
+    if (resumeAction) resumeAction->setEnabled(controller.isPaused());
     if (!queueTable || !retryButton || !removeButton) return;
-    const auto *state = queueTable->item(queueTable->currentRow(), 1);
-    const auto key = state ? state->data(Qt::UserRole).toString() : QString{};
-    retryButton->setEnabled(key == "Failed" || key == "Cancelled");
-    removeButton->setEnabled(key == "Waiting");
-    if (jobPriority) {
-        const auto *name=queueTable->item(queueTable->currentRow(),0);
-        const auto &jobs=controller.records();
-        const auto job=name ? jobs.constFind(name->data(Qt::UserRole).toString()) : jobs.cend();
-        jobPriority->setEnabled(job!=jobs.cend() && job->state=="Waiting");
-        jobPriority->setCurrentIndex(job==jobs.cend() ? 1 : job->priority+1);
+    pauseButton->setText(trKey(controller.isPaused() ? "Resume" : "Pause queue"));
+    const int row=queueTable->currentRow();
+    const auto *name=queueTable->item(row,0);
+    const auto &jobs=controller.records();
+    const auto job=name ? jobs.constFind(name->data(Qt::UserRole).toString()) : jobs.cend();
+    const bool waiting=job!=jobs.cend() && job->state=="Waiting";
+    retryButton->setEnabled(job!=jobs.cend() && (job->state=="Failed" || job->state=="Cancelled") &&
+        !job->request["editPreview"].toBool() &&
+        (job->dependency.isEmpty() || jobs.value(job->dependency).state=="Completed"));
+    removeButton->setEnabled(waiting);
+    jobPriority->setEnabled(waiting);
+    jobPriority->setCurrentIndex(job==jobs.cend() ? 1 : job->priority+1);
+    jobDependency->clear();
+    if (waiting) {
+        jobDependency->addItem(trKey("No dependency"),QString{});
+        for (int i=0;i<row;++i) {
+            const auto *item=queueTable->item(i,0);
+            if (!item) continue;
+            const auto id=item->data(Qt::UserRole).toString();
+            const auto parent=jobs.constFind(id);
+            if (parent==jobs.cend() || (parent->state!="Waiting" && parent->state!="Running" &&
+                                       id!=job->dependency)) continue;
+            jobDependency->addItem(trKey("Wait for job")+" #"+QString::number(i+1)+" — "+item->text(),id);
+        }
+        jobDependency->setCurrentIndex(jobDependency->findData(job->dependency));
     }
+    jobDependency->setVisible(jobDependency->count()>1);
 }
 
 void Workspace::enqueue()

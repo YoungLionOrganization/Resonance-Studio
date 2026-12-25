@@ -100,6 +100,7 @@ void Workspace::setLanguage(const QString &code)
     if (audioPlayer) audioPlayer->translate(trKey("Play / pause"), trKey("Stop"), trKey("No track selected"), trKey("Volume"));
     updateSummary();
     if (queueTable) {
+        updateQueueActions();
         for (int row = 0; row < queueTable->rowCount(); ++row) {
             auto *item = queueTable->item(row, 1);
             if (item) item->setText(trKey(item->data(Qt::UserRole).toString()));
@@ -432,13 +433,15 @@ void Workspace::setupDocks()
     auto *queueControls = new QHBoxLayout;
     retryButton = new QPushButton;
     removeButton = new QPushButton;
-    auto *resume = new QPushButton;
+    pauseButton = new QPushButton;
     bind("Retry", [this](const QString &s) { retryButton->setText(s); });
     bind("Remove", [this](const QString &s) { removeButton->setText(s); });
-    bind("Resume", [resume](const QString &s) { resume->setText(s); });
+    bind("Pause queue",[this](const QString &s){ pauseButton->setText(s); });
     connect(retryButton, &QPushButton::clicked, this, [this] { retrySelectedJob(); });
     connect(removeButton, &QPushButton::clicked, this, [this] { removeSelectedJob(); });
-    connect(resume, &QPushButton::clicked, this, [this] { controller.setQueuePaused(false); });
+    connect(pauseButton,&QPushButton::clicked,this,[this] {
+        controller.setQueuePaused(!controller.isPaused());
+    });
     connect(queue, &QTableWidget::itemSelectionChanged, this, [this] { updateQueueActions(); });
     jobPriority=new QComboBox;
     bind("Job priority",[this](const QString &s){ jobPriority->setAccessibleName(s); });
@@ -451,10 +454,22 @@ void Workspace::setupDocks()
         const auto *name=queueTable->item(queueTable->currentRow(),0);
         if (name) controller.setPriority(name->data(Qt::UserRole).toString(),index-1);
     });
+    jobDependency=new QComboBox;
+    jobDependency->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    bind("Wait for job",[this](const QString &label) {
+        jobDependency->setAccessibleName(label);
+        jobDependency->setToolTip(label);
+    });
+    connect(jobDependency,&QComboBox::activated,this,[this](int index) {
+        const auto *name=queueTable->item(queueTable->currentRow(),0);
+        if (name && index>=0 && index<jobDependency->count())
+            controller.setDependency(name->data(Qt::UserRole).toString(),jobDependency->itemData(index).toString());
+    });
+    queueLayout->addWidget(jobDependency);
     queueControls->addWidget(jobPriority);
     queueControls->addWidget(retryButton);
     queueControls->addWidget(removeButton);
-    queueControls->addWidget(resume);
+    queueControls->addWidget(pauseButton);
     queueControls->addStretch();
     queueLayout->addLayout(queueControls);
     queueDock = dock("Queue", "queueDock", queueBody, Qt::RightDockWidgetArea);
@@ -1382,7 +1397,11 @@ bool Workspace::smokeTest()
     settings.setValue("ace-dit","acestep-v15-turbo");
     settings.setValue("ace-audio-codec","native");
     if (!QDir().mkpath(QDir(historyDir).filePath("checkpoints/acestep-v15-turbo"))) return false;
-    controller.setQueuePaused(true);
+    pauseButton->click();
+    if (!controller.isPaused() || pauseButton->text()!=trKey("Resume")) return false;
+    pauseButton->click();
+    if (controller.isPaused() || pauseButton->text()!=trKey("Pause queue")) return false;
+    pauseButton->click();
     const auto before=queueTable->rowCount();
     const QJsonObject request{{"prompt","Local API test"},{"duration",15},{"seed",42}};
     const auto denied=sessionCommand("generate",request,false);
@@ -1448,12 +1467,19 @@ bool Workspace::smokeTest()
     if (!importJobsJson(QJsonDocument(document).toJson())) return false;
     const auto firstId=controller.order().at(controller.order().size()-2);
     const auto secondId=controller.order().last();
+    queueTable->selectRow(queueTable->rowCount()-1);
+    if (jobDependency->isHidden() || jobDependency->currentData()!=firstId ||
+        jobDependency->count()!=2 || jobDependency->findData(secondId)>=0) return false;
+    jobDependency->activated(0);
+    if (!controller.records().value(secondId).dependency.isEmpty()) return false;
+    jobDependency->activated(1);
     const QJsonObject link{{"job_id",secondId},{"depends_on",firstId}};
     if (controller.records().value(secondId).dependency!=firstId ||
         !sessionCommand("job.dependency",link,false).contains("error") ||
         sessionCommand("job.dependency",link,false,true)["result"].toObject()["depends_on"]!=firstId ||
         QJsonDocument::fromJson(waitingJobsJson()).object()["jobs"].toArray().last().toObject()["depends_on"]!=firstId ||
-        !controller.cancelById(firstId) || controller.busy()) return false;
+        !controller.cancelById(firstId) || controller.busy() ||
+        retryButton->isEnabled() || !jobDependency->isHidden()) return false;
     controller.setQueuePaused(false);
     document["jobs"]=QJsonArray{item};
     document["version"]=99;
