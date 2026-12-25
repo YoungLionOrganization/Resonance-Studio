@@ -225,3 +225,9 @@ Studio does not download them. The model folder must contain the following files
    in the chosen folder. Delete private exports when no longer needed.
 
 Real voice quality and playback require separate manual acceptance.
+
+RVC checks the selected vocal against the project's sample rate, frame count
+and channel count before queuing. The vocal WAV must fit within 16 MiB.
+Studio verifies the original file again before conversion and checks both
+files against their recorded hashes before preview. If either file or the
+selection changed, reselect the intended stem and submit a fresh job.

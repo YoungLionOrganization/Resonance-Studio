@@ -333,7 +333,13 @@ void Workspace::editSelection() {
                 return;
             }
             const auto vocal=QFileDialog::getOpenFileName(&dialog,trKey("Aligned vocal stem"),{},"*.wav");
-            if (vocal.isEmpty() || QMessageBox::question(&dialog,model,
+            if (vocal.isEmpty()) return;
+            const auto sourceHash=edit.vocalDigest(vocal);
+            if (sourceHash.isEmpty()) {
+                status->setText(trKey("Stem mix rejected"));
+                return;
+            }
+            if (QMessageBox::question(&dialog,model,
                 trKey("Do you have permission to convert this recording and use this voice model?"),
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
             const auto digest=QInputDialog::getText(&dialog,model,"rvc.json SHA-256").trimmed().toLower();
@@ -344,6 +350,9 @@ void Workspace::editSelection() {
             params["index_percent"]=QInputDialog::getInt(&dialog,model,trKey("Feature index mix (%)"),0,0,100,1,&ok);
             if (!ok) return;
             params["source"]=vocal;
+            params["source_sha256"]=sourceHash;
+            params["start"]=edit.frame(wave->start);
+            params["end"]=right;
             params["authorized"]=true;
             params["manifest_sha256"]=digest;
         }
@@ -387,6 +396,7 @@ void Workspace::editSelection() {
         if (folder.isEmpty()) return;
         reset();
         job=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        resultMeta={};
         QJsonObject request{{"id",job},{"op","audio_task"},{"editPreview",true},{"engine",engineSettings()},
                             {"output",folder},{"params",params}};
         busy(true);
@@ -442,8 +452,13 @@ void Workspace::editSelection() {
             auto recipe=record.request["params"].toObject();
             if (recipe["model"]=="RVC") {
                 const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
-                if (!edit.proposeStem(recipe["source"].toString(),QDir(folder).filePath("converted.wav"),
-                                      edit.frame(wave->start),right,recipe["revision"].toInteger(),false)
+                const auto sourceHash=recipe["source_sha256"].toString();
+                const auto outputHash=resultMeta["output_sha256"].toString();
+                if (sourceHash.isEmpty() || outputHash.isEmpty() ||
+                    recipe["start"].toInteger(-1)!=edit.frame(wave->start) || recipe["end"].toInteger(-1)!=right ||
+                    !edit.proposeStem(recipe["source"].toString(),QDir(folder).filePath("converted.wav"),
+                                      edit.frame(wave->start),right,recipe["revision"].toInteger(),false,
+                                      sourceHash,outputHash)
                     || !edit.render(after,true)) {
                     status->setText(trKey("Stem mix rejected"));
                     return;

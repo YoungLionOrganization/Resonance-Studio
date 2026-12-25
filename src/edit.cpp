@@ -520,8 +520,17 @@ QList<int> EditProject::peaks(const QString &path) const {
     return values;
 }
 
+QString EditProject::vocalDigest(const QString &path) const {
+    QFile input(path);
+    Wave wave;
+    if (!QFileInfo(path).isFile() || input.size()>16*1024*1024 || !wave.read(input) ||
+        wave.rate!=rate() || wave.frames!=frames() || wave.stride!=doc["stride"].toInt()) return {};
+    return digest(input);
+}
+
 bool EditProject::proposeStem(const QString &oldStem,const QString &newStem,
-                              qint64 a,qint64 b,qint64 expected,bool locked) {
+                              qint64 a,qint64 b,qint64 expected,bool locked,
+                              const QString &expectedOld,const QString &expectedNew) {
     if (locked || expected!=revision() || a<0 || b>frames() || b<=a) return false;
     pending={};
     QTemporaryDir dir;
@@ -535,6 +544,8 @@ bool EditProject::proposeStem(const QString &oldStem,const QString &newStem,
             return false;
     auto previous=digest(old), next=digest(replacement);
     if (previous.isEmpty() || next.isEmpty() || previous==next) return false;
+    if ((!expectedOld.isEmpty() || !expectedNew.isEmpty()) &&
+        (previous!=expectedOld || next!=expectedNew)) return false;
     mix.close();
     if (!mix.open(QIODevice::ReadWrite) || !mix.seek(master.offset+a*master.stride) ||
         !old.seek(left.offset+a*left.stride) || !replacement.seek(right.offset+a*right.stride))

@@ -19,7 +19,9 @@ public:
     bool writable(qint64 a, qint64 b) const;
     bool proposeCrossfade(const QString &audio, qint64 a, qint64 b);
     bool proposeFade(qint64 a, qint64 b, bool rising);
-    bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked);
+    QString vocalDigest(const QString &path) const;
+    bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked,
+                     const QString &expectedOld={}, const QString &expectedNew={});
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
     bool saveVariant(QString label);
     QJsonArray variants(qint64 a, qint64 b) const;

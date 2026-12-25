@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -304,7 +305,18 @@ def execute(request, emit):
     directory = Path(params['directory'])
     if not directory.is_absolute() or not directory.is_dir():
         raise ValueError('Choose a local model directory')
-    with wave.open(params['source'], 'rb') as src:
+    source = params['source']
+    if model == 'RVC':
+        if params.get('authorized') is not True:
+            raise ValueError('Voice and source authorization required')
+        # Decode the verified bytes, never reopen a mutable path for inference.
+        with Path(source).open('rb') as stream:
+            data = stream.read(16*1024*1024 + 1)
+        if len(data) > 16*1024*1024 or hashlib.sha256(data).hexdigest() != params.get('source_sha256'):
+            raise ValueError('RVC source changed')
+        source = io.BytesIO(data)
+        del data
+    with wave.open(source, 'rb') as src:
         n, channels, rate = src.getnframes(), src.getnchannels(), src.getframerate()
         if (not rate <= n <= 120 * rate or rate not in (44100, 48000)
                 or src.getsampwidth() != 2 or channels not in (1, 2)):
@@ -312,6 +324,8 @@ def execute(request, emit):
         raw = bytearray(src.readframes(n))
         if len(raw) != n * channels * 2:
             raise ValueError('Truncated input')
+    if model == 'RVC':
+        source.close()
     if params.get('device', adapter.device) != adapter.device:
         raise ValueError('Unsupported adapter device')
     if model in CLIPS:
@@ -338,8 +352,11 @@ def execute(request, emit):
         names = adapter.outputs(stage, rate, channels, n, params)
         if dest.exists() or dest.is_symlink():
             raise ValueError('Cannot publish task output')
+        metas = {'model': model}
+        if model == 'RVC':
+            metas['output_sha256'] = hashlib.sha256((stage/'converted.wav').read_bytes()).hexdigest()
         stage.rename(dest)
-        return [{'path': str(dest / name), 'metas': {'model': model}} for name in names]
+        return [{'path': str(dest / name), 'metas': metas} for name in names]
 
 
 def run_task(request, emit):

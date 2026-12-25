@@ -131,7 +131,14 @@ int main() {
         fixture(drums,rate,channels,rate,0);
         fixture(replacement,rate,channels,rate,300);
         CHECK(!p.proposeStem(drums,replacement,0,rate,0,true));
-        CHECK(p.proposeStem(drums,replacement,0,rate,0,false));
+        const auto voiceHash=p.vocalDigest(drums), outputHash=p.vocalDigest(replacement);
+        CHECK(voiceHash.size()==64 && outputHash.size()==64 && voiceHash!=outputHash);
+        CHECK(p.vocalDigest(mismatch).isEmpty());
+        fixture(drums,rate,channels,rate,100);
+        CHECK(!p.proposeStem(drums,replacement,0,rate,0,false,voiceHash,outputHash));
+        fixture(drums,rate,channels,rate,0);
+        CHECK(!p.proposeStem(drums,replacement,0,rate,0,false,voiceHash,voiceHash));
+        CHECK(p.proposeStem(drums,replacement,0,rate,0,false,voiceHash,outputHash));
         CHECK(p.render(dest,true));
         const auto preview=read(dest);
         const int center=44+rate*channels;

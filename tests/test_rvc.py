@@ -58,7 +58,12 @@ def test_local_graph_pipeline(tmp_path):
     assert 430 < np.median(rvc.pitch_track(tone[::3], 100, 12)) < 450
     np.save(tmp_path/'index.npy', np.ones((8, 768), dtype=np.float32))
     params = dict(bundle(tmp_path), source=str(source), index_percent=40)
+    params['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match='source changed'):
+        execute(dict(id='stale', params=dict(params, source_sha256='0'*64), output=str(tmp_path)), lambda *a, **kw: None)
+    assert not (tmp_path/'stale').exists()
     result = execute(dict(id='converted', params=params, output=str(tmp_path)), lambda *a, **kw: None)
+    assert result[0]['metas']['output_sha256'] == hashlib.sha256((tmp_path/'converted'/'converted.wav').read_bytes()).hexdigest()
     with wave.open(result[0]['path'], 'rb') as f:
         assert (f.getnchannels(), f.getframerate(), f.getnframes()) == (2, 48000, 48000)
         assert abs(int(np.frombuffer(f.readframes(48000), '<i2')[4000])-4096) < 10
