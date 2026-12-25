@@ -128,3 +128,43 @@ Record Studio SHA, dependency versions, model digests, consent reference,
 control values, time, peak host RAM, redacted worker events, frame and
 sample comparisons and listening observations. Synthetic graph tests cannot
 close this row.
+
+### R07 · Demucs vocal transcription
+
+**Pending. Verified commit —.** Use the feature build from sections 1–5 and
+a private CPU worker with torch, matching torchaudio, safetensors and the
+approved ASR dependencies. Repeat in a separate environment per ASR if
+necessary. Supply an authorized 10–30 second PCM16 song at 44.1 or 48 kHz
+with known words, a trusted Demucs safetensors digest, and approved local
+directories matching the feature branch pins. Allow at least 7 GiB free
+for Whisper or 12 GiB for Qwen3-ASR. These are admission thresholds.
+
+From the feature checkout, set SONG, DEMUCS_DIR, DIGEST and ASR_DIR to
+the private input, separation folder, trusted digest and ASR folder. Set
+ASR to whisper-large-v3-turbo and repeat with Qwen3-ASR-1.7B.
+
+```sh
+git rev-parse HEAD
+"$PY" -m pip check
+printf '%s  %s\n' "$DIGEST" "$DEMUCS_DIR/hdemucs_high_trained.safetensors" | sha256sum -c -
+"$PY" scripts/verify_analysis.py hdemucs_high_trained "$DEMUCS_DIR" "$SONG" --sha256 "$DIGEST"
+"$R/edit-build/resonance-studio"
+```
+
+Configure the worker with the same interpreter. Open SONG in the editor,
+choose Local analysis → hdemucs_high_trained, enter the trusted digest,
+then choose ASR under Transcribe vocals. First select an empty directory
+and check failure. Repeat with ASR_DIR and cancel during transcription.
+Neither run may publish a final job folder. Run again to completion,
+leave the transcript unchanged and set RESULT to the new job directory.
+
+```sh
+sha256sum "$RESULT"/{bass,drums,other,vocals}.wav "$RESULT/transcript.txt"
+"$PY" scripts/verify_analysis.py "$ASR" "$ASR_DIR" "$RESULT/vocals.wav"
+```
+
+Require four distinct aligned stems and a nonempty transcript consistent
+with the separate vocal run and known words. Listen to vocals and compare
+the words privately. Record the SHA, pins, dependency versions, queue
+states, peak RAM, output hashes, discrepancies and redacted failure logs.
+Keep each model pending until its own checks pass.
