@@ -12,11 +12,11 @@ import wave
 if __package__:
     from .speech_models import PINS
     from .clip_models import CLIPS
-    from . import clips
+    from . import clips, rvc
 else:
     from speech_models import PINS
     from clip_models import CLIPS
-    import clips
+    import clips, rvc
 
 STEMS = ('drums', 'bass', 'other', 'vocals')
 DEMUCS = 'hdemucs_high_trained'
@@ -243,6 +243,8 @@ TEXT = (frozenset({'transcript.txt'}),)
 SUBTITLES = frozenset({'transcript.txt', 'transcript.srt', 'transcript.vtt'})
 LAYER = (frozenset({'layer.wav', 'mix.wav'}),)
 ADAPTERS = {
+    'RVC': AudioAdapter('voice_conversion', 8, rvc.checkpoints, rvc.run,
+                        (frozenset({'converted.wav'}),)),
     DEMUCS: AudioAdapter('separate', 4, demucs_files, run_stems,
                          (frozenset(name + '.wav' for name in STEMS),)),
     'whisper-large-v3-turbo': AudioAdapter('transcribe', 7, pinned('whisper-large-v3-turbo'),
@@ -324,8 +326,12 @@ def execute(request, emit):
     with tempfile.TemporaryDirectory(dir=root) as tmp, offline_task():
         stage = Path(tmp) / 'result'
         stage.mkdir()
-        import torch
-        audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
+        if model == 'RVC':
+            params = dict(params, channels=channels)
+            audio = raw
+        else:
+            import torch
+            audio = torch.frombuffer(raw, dtype=torch.int16).view(n, channels).T.float() / 32768
         emit('progress', value=0.1)
         adapter.run(params, directory, audio, rate, stage, emit)
         emit('progress', value=0.9)

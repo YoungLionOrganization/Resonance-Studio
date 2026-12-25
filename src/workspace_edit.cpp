@@ -320,12 +320,33 @@ void Workspace::editSelection() {
         }
         const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
             {"hdemucs_high_trained","whisper-large-v3-turbo","Qwen3-ASR-1.7B","DeepFilterNet3",
-             "stable-audio-open-1.0","Qwen3-TTS-12Hz-1.7B-CustomVoice","VoxCPM2"},0,false);
+             "stable-audio-open-1.0","Qwen3-TTS-12Hz-1.7B-CustomVoice","VoxCPM2","RVC"},0,false);
         if (model.isEmpty()) return;
         const auto suggested=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model);
         const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
         if (directory.isEmpty()) return;
         QJsonObject params{{"model",model},{"directory",directory},{"source",before},{"revision",edit.revision()}};
+        if (model=="RVC") {
+            const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+            if (!edit.writable(edit.frame(wave->start),right) || edit.frames()>50LL*edit.rate()) {
+                status->setText(trKey("Choose an unlocked selection in a project up to 50 seconds."));
+                return;
+            }
+            const auto vocal=QFileDialog::getOpenFileName(&dialog,trKey("Aligned vocal stem"),{},"*.wav");
+            if (vocal.isEmpty() || QMessageBox::question(&dialog,model,
+                trKey("Do you have permission to convert this recording and use this voice model?"),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            const auto digest=QInputDialog::getText(&dialog,model,"rvc.json SHA-256").trimmed().toLower();
+            if (!QRegularExpression("^[0-9a-f]{64}$").match(digest).hasMatch()) return;
+            bool ok=false;
+            params["pitch"]=QInputDialog::getInt(&dialog,model,trKey("Pitch shift (semitones)"),0,-24,24,1,&ok);
+            if (!ok) return;
+            params["index_percent"]=QInputDialog::getInt(&dialog,model,trKey("Feature index mix (%)"),0,0,100,1,&ok);
+            if (!ok) return;
+            params["source"]=vocal;
+            params["authorized"]=true;
+            params["manifest_sha256"]=digest;
+        }
         if (model.startsWith("Qwen3-TTS") || model=="VoxCPM2" || model=="stable-audio-open-1.0") {
             const auto left=edit.frame(wave->start);
             const auto right=wave->end==duration?edit.frames():edit.frame(wave->end);
@@ -419,6 +440,19 @@ void Workspace::editSelection() {
             const auto folder=QDir(record.request["output"].toString()).filePath(record.request["id"].toString());
             status->setText(trKey("Export analysis")+" — "+folder);
             auto recipe=record.request["params"].toObject();
+            if (recipe["model"]=="RVC") {
+                const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
+                if (!edit.proposeStem(recipe["source"].toString(),QDir(folder).filePath("converted.wav"),
+                                      edit.frame(wave->start),right,recipe["revision"].toInteger(),false)
+                    || !edit.render(after,true)) {
+                    status->setText(trKey("Stem mix rejected"));
+                    return;
+                }
+                b->setEnabled(true);
+                accept->setEnabled(true);
+                status->setText(trKey("Compare the variant"));
+                return;
+            }
             const bool layer=recipe.contains("level");
             if (layer || recipe["model"]=="DeepFilterNet3") {
                 const auto path=QDir(folder).filePath(layer?"mix.wav":"clean.wav");

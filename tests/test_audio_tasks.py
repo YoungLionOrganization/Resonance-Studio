@@ -108,10 +108,10 @@ def test_layer_boundaries_and_rights():
 
 def test_cpu_adapters_cover_installed_model_catalog():
     from backends.ace_step import audio_tasks as tasks
-    assert set(tasks.ADAPTERS) == {*tasks.CLIPS, *tasks.PINS, DEMUCS, tasks.CLEAN}
+    assert set(tasks.ADAPTERS) == {*tasks.CLIPS, *tasks.PINS, DEMUCS, tasks.CLEAN, 'RVC'}
     for model, adapter in tasks.ADAPTERS.items():
         assert callable(adapter.run) and adapter.ram_gib > 0 and adapter.device == 'cpu'
-        if model != DEMUCS:
+        if model not in (DEMUCS, 'RVC'):
             assert adapter.checkpoints({})
 
 

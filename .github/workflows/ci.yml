@@ -78,7 +78,7 @@ jobs:
       - name: Verify staged installation
         run: cmake --install build --config Release --prefix stage
       - name: Verify portable backend contracts
-        run: python -m pip install pytest psutil
+        run: python -m pip install pytest psutil numpy scipy onnx onnxruntime
       - run: python -m pytest -q
       - name: Compile native backend and run isolated contract tests
         run: |

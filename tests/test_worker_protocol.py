@@ -357,7 +357,7 @@ def test_adapter_discovery_and_rejected_routes_preserve_warm_ace(fake_engine, tm
     terminal = {m['request_id']: m for m in messages if m['event'] in ('error', 'result')}
     assert terminal['catalog']['event'] == 'result'
     catalog = terminal['catalog']['data']
-    assert len(catalog) == 8
+    assert len(catalog) == 9
     assert catalog['ace-step']['devices'] == ['auto', 'cpu', 'cuda']
     assert 'generate' in catalog['ace-step']['operations']
     assert catalog['DeepFilterNet3']['ram_gib'] == 4

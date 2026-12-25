@@ -184,3 +184,44 @@ The worker verifies the selected local checkpoint and runs offline. Staged
 outputs must match the operation before the job folder becomes visible.
 Stems must be distinct and aligned. An isolated layer can be shorter than
 the selection. A transcript can stand alone or include both subtitle formats.
+
+### Authorized RVC vocal layer
+
+The experimental CPU route targets the six-input pitch-conditioned
+[RVC v2 ONNX export](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/2.2.231006/infer/modules/onnx/export.py)
+at 40 kHz, speaker 0. Use an isolated Studio worker environment containing
+NumPy, SciPy and ONNX Runtime. The admission floor is 8 GiB of free RAM.
+Install dependencies in that environment only. The test suite also uses
+`onnx` to create synthetic graphs.
+
+Use only trusted assets whose licenses and voice permissions you verified.
+Studio does not download them. The model folder must contain the following files.
+
+- `content.onnx` takes mono float32 [1,1,samples] at 16 kHz and returns
+  [1,frames,768] ContentVec features at 50 frames per second.
+- `voice.onnx` takes phone, phone_lengths, pitch, pitchf, ds and rnd and
+  returns audio. Both graphs must be self-contained.
+- Optional `index.npy` contains 8–65536 authorized float32 feature vectors
+  of width 768. This route uses exact eight-neighbor retrieval. A FAISS
+  binary cannot be used as a NumPy array.
+- `rvc.json` is a UTF-8 JSON object mapping those file names to lowercase
+  SHA-256 digests. Obtain the manifest digest independently from the trusted
+  provider or your verified local export. Never accept an unknown voice
+  bundle solely because its own checksums match.
+
+1. Use a 1–50 second mono or stereo PCM16 project at 44.1 or 48 kHz.
+   Run Demucs on the accepted mix and keep its aligned `vocals.wav`.
+2. Select an unlocked region. Under **Local analysis → RVC**, choose the
+   model directory and that vocal stem. Confirm permission for both the
+   source recording and the voice model. Enter the trusted manifest digest.
+3. Set pitch shift between −24 and +24 semitones and index mix from 0 to
+   100 percent. Leave it at zero without a feature bank. Select an output
+   folder. Conversion runs on the complete stem, downmixed to mono, with
+   autocorrelation pitch estimation and a fixed noise seed.
+4. Keep the source stem unchanged. The job exports an aligned
+   `converted.wav` with the original channel count. Compare the proposed
+   stem replacement and accept or discard. Project changes are confined
+   to the selection. A rejected mix can still leave the exported vocal
+   in the chosen folder. Delete private exports when no longer needed.
+
+Real voice quality and playback require separate manual acceptance.
