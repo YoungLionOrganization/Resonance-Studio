@@ -86,3 +86,45 @@ In an isolated desktop Player profile select the new manifest as the Resonance
 history. Confirm **Player check** appears and plays from the existing file.
 Verify playback after restarting Player and rerun the hash check. Record
 each failure separately. A passing manifest assertion alone cannot close R05.
+
+### R06 · authorized RVC v2 voice conversion
+
+**Pending** · Verified commit — none. Requires R02, a CPU worker with at
+least 8 GiB free RAM, a 1–50 second approved PCM16 mix and matching Demucs
+vocals, and permission for the source and target voice. Use a separate
+worker environment with NumPy, SciPy and ONNX Runtime. Follow the feature
+branch usage guide for the exact single-speaker 40 kHz ONNX and ContentVec
+formats. No automatic model installation. Use a trusted manifest digest
+from a verified bundle. Keep the recordings and all voice assets private.
+
+```bash
+git -C "$R/edit" rev-parse HEAD
+uv venv --python 3.12 "$R/rvc-env"
+uv pip install --python "$R/rvc-env/bin/python" numpy scipy onnxruntime psutil
+"$R/rvc-env/bin/python" -c 'import onnxruntime as ort; print(ort.__version__, ort.get_available_providers())'
+test -f "${RVC_DIR:?Set the authorized bundle directory}/rvc.json"
+printf '%s  %s\n' "${RVC_SHA256:?Set the trusted digest}" "$RVC_DIR/rvc.json" | sha256sum -c -
+"$R/edit-build/resonance-studio"
+```
+
+Select the isolated interpreter, open the matching project and select an
+unlocked range. Choose Local analysis → RVC. Decline once and confirm no job.
+Repeat with approval, enter the trusted manifest digest, pitch 0 and index
+0. Cancel a running job and verify no completed folder appears. Retry with
+a fresh output folder. Compare and accept, undo, redo and reopen. With an
+approved feature bank repeat at +2 semitones and 30 percent index mix.
+
+```bash
+for wav in "${VOCALS:?Set the stem path}" "${JOB_DIR:?Set the completed folder}/converted.wav"; do
+  ffprobe -v error -show_entries stream=codec_name,channels,sample_rate,duration_ts "$wav"
+  sha256sum "$wav"
+done
+```
+
+Pass only with a changed, intelligible vocal, matching rate, channels and
+frame count, no clipping, audible intended pitch change, exact exterior PCM
+in the accepted mix, unchanged original and working cancellation and history.
+Record Studio SHA, dependency versions, model digests, consent reference,
+control values, time, peak host RAM, redacted worker events, frame and
+sample comparisons and listening observations. Synthetic graph tests cannot
+close this row.
