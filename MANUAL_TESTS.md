@@ -276,3 +276,40 @@ Require exact prefix PCM, audible new material without clicks or a gap at
 the join, unchanged source project and no published output on cancellation.
 Record SHA, model revision, device, prompt reference, seed, timings, peak
 memory, comparison output and listening notes. Retain files privately.
+
+### R10 · Keyboard navigation, resource readings and source comparison
+
+**Pending. Verified commit —.** Complete sections 1, 2 and 5 on a physical
+Plasma Wayland desktop with a working audio output. Use a disposable R08
+project with an accepted gain change. Keep a copy of the approved test
+source for the last check. No model is required.
+
+```bash
+git -C "$R/edit" rev-parse HEAD
+wpctl status
+free -m
+nvidia-smi --query-gpu=name,driver_version,utilization.gpu,memory.free --format=csv
+QT_QPA_PLATFORM=wayland "$R/edit-build/resonance-studio"
+QT_QPA_PLATFORM=wayland QT_SCALE_FACTOR=2 "$R/edit-build/resonance-studio"
+```
+
+On each launch use a narrow window and a maximized window. Try Light,
+Dark Gold and System in English, Turkish and Azerbaijani. Use a screen
+reader and keyboard. Open the resource dock with Ctrl+Shift+R, navigate
+the readings, undock and redock, restart, then reset the layout. Compare
+current readings with fresh command output. Allow for sampling time and
+memory used by the application. Missing readings must appear as a dash.
+Check that View restores a hidden toolbar. Open Model manager with
+Ctrl+Shift+M and the editor with Ctrl+Shift+E.
+
+Focus the waveform, change both boundaries with the arrow keys and Shift,
+and preview a fade. Switch among Loop original, Loop A and Loop B. Listen
+for the unmodified source, accepted gain and proposed fade respectively,
+within the same interval. With playback stopped and the editor closed,
+replace the disposable source with a different WAV of the same duration.
+Reopen and verify that only the matching original can restore the project.
+
+Require reachable controls, visible focus, readable values without overlap,
+announced labels and distinct playback from the three sources. Record SHA,
+scaling, themes, languages, physical sink, screen reader, keyboard results,
+redacted screenshots, resource samples and listening notes.
