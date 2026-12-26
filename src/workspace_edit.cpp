@@ -371,7 +371,8 @@ void Workspace::editSelection() {
         const auto model=QInputDialog::getItem(&dialog,trKey("Local analysis"),trKey("Full mix on CPU"),
             analysisModels(),0,false);
         if (model.isEmpty()) return;
-        const auto suggested=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model);
+        const auto suggested=settings.value("adapter-folder/"+model,
+                QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+model)).toString();
         const auto directory=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
         if (directory.isEmpty()) return;
         QJsonObject params{{"model",model},{"directory",directory},{"source",before},{"revision",edit.revision()}};
@@ -445,7 +446,8 @@ void Workspace::editSelection() {
                 {only,"whisper-large-v3-turbo","Qwen3-ASR-1.7B"},0,false);
             if (next.isEmpty()) return;
             if (next!=only) {
-                const auto location=QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+next);
+                const auto location=settings.value("adapter-folder/"+next,
+                QDir(engineSettings()["repo"].toString()).filePath("analysis-models/"+next)).toString();
                 const auto checkpoint=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),location);
                 if (checkpoint.isEmpty()) return;
                 params["followup"]=QJsonObject{{"model",next},{"directory",checkpoint}};

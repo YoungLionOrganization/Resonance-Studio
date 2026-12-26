@@ -513,13 +513,50 @@ def _prepare_source_locked(seed, target):
     return target
 
 
+def inspect_local(model, directory, digest, authorized):
+    """Check the worker's required assets without importing any model runtime."""
+    if __package__:
+        from .audio_tasks import ADAPTERS, verify
+    else:
+        from audio_tasks import ADAPTERS, verify
+    if model not in ADAPTERS or not directory.is_absolute() or not directory.is_dir():
+        raise ValueError("Choose a local adapter directory")
+    adapter = ADAPTERS[model]
+    params = dict(model=model, directory=str(directory), sha256=digest,
+                  manifest_sha256=digest, authorized=authorized, pitch=0, index_percent=0)
+    if model == 'RVC':
+        safe_staged_path(directory, 'rvc.json')
+        if (directory / 'index.npy').exists():
+            params['index_percent'] = 100
+    files = adapter.checkpoints(params)
+    paths = [safe_staged_path(directory, name) for name in files]
+    verify(directory, files)
+    return dict(model=model, capability=adapter.capability, device=adapter.device,
+                ram_gib=adapter.ram_gib, files=len(files), bytes=sum(p.stat().st_size for p in paths))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--model")
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--prepare-source", type=Path)
+    parser.add_argument("--verify-local", type=Path)
+    parser.add_argument("--sha256", default="")
+    parser.add_argument("--authorized-voice", action="store_true")
     args = parser.parse_args()
+    if args.verify_local is not None:
+        if not args.model or args.core or args.prepare_source:
+            parser.error("Local verification requires exactly one adapter")
+        try:
+            report = inspect_local(args.model, args.verify_local, args.sha256, args.authorized_voice)
+        except (OSError, ValueError, RuntimeError, TypeError):
+            print("Local adapter verification failed", file=sys.stderr)
+            return 1
+        print(json.dumps(report))
+        return 0
+    if args.sha256 or args.authorized_voice:
+        parser.error("Verification options require --verify-local")
     if sum((bool(args.model), args.core, bool(args.prepare_source))) != 1:
         parser.error("Choose exactly one of --model, --core or --prepare-source")
     if args.prepare_source:

@@ -619,11 +619,77 @@ void Workspace::showModelManager()
     statusFilter->addItem(trKey("Installed"),"installed");
     statusFilter->addItem(trKey("Not installed"),"missing");
     filterRow->addWidget(search,2);filterRow->addWidget(statusFilter,1);
-    auto *speech=new QPushButton(trKey("Speech models"));
-    filterRow->addWidget(speech);
-    auto *environments=new QPushButton(trKey("Adapter environments"));
-    filterRow->addWidget(environments);
-    connect(environments,&QPushButton::clicked,&dialog,[&] {
+    auto *adapters=new QPushButton(trKey("Local adapters"));
+    auto *tools=new QMenu(adapters);
+    adapters->setMenu(tools);
+    filterRow->addWidget(adapters);
+    auto *verify=tools->addAction(trKey("Check local files"));
+    auto *speech=tools->addAction(trKey("Speech models"));
+    auto *environments=tools->addAction(trKey("Adapter environments"));
+    connect(verify,&QAction::triggered,&dialog,[&] {
+        QStringList choices;
+        const auto ids=analysisModels();
+        for (const auto &id : ids) {
+            const auto path=settings.value("adapter-folder/"+id,QDir(repo).filePath("analysis-models/"+id)).toString();
+            choices << id+" — "+(QFileInfo(path).isDir()?trKey("Present, not verified"):trKey("Not installed"));
+        }
+        const auto choice=QInputDialog::getItem(&dialog,trKey("Check local files"),trKey("Model"),choices,0,false);
+        const int row=choices.indexOf(choice);
+        if (row<0) return;
+        const auto id=ids[row];
+        const auto key="adapter-folder/"+id;
+        const auto suggested=settings.value(key,QDir(repo).filePath("analysis-models/"+id)).toString();
+        const auto path=QFileDialog::getExistingDirectory(&dialog,trKey("Local checkpoint"),suggested);
+        if (path.isEmpty()) return;
+        const auto envKey="adapter-env/"+id;
+        const auto python=settings.contains(envKey)?isolatedPython(settings.value(envKey).toString()):
+            pythonInterpreter(engine.value("env").toString());
+        const auto worker=workerScript(QCoreApplication::applicationDirPath(),qEnvironmentVariable("RESONANCE_WORKER_DIR"));
+        const auto script=QFileInfo(worker).dir().filePath("model_download.py");
+        if (python.isEmpty() || worker.isEmpty() || !QFileInfo(script).isFile()) {
+            QMessageBox::warning(&dialog,id,trKey("Backend or Python environment not found."));
+            return;
+        }
+        QStringList args{"-E","-s","-B",script,"--repo",repo,"--model",id,"--verify-local",path};
+        if (id=="RVC") {
+            if (QMessageBox::question(&dialog,id,trKey("Do you have permission to use this voice model?"),
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            args << "--authorized-voice";
+        }
+        if (id=="RVC" || id=="hdemucs_high_trained") {
+            const auto hash=QInputDialog::getText(&dialog,id,id=="RVC"?"rvc.json SHA-256":"SHA-256").trimmed().toLower();
+            if (!QRegularExpression("^[0-9a-f]{64}$").match(hash).hasMatch()) return;
+            args << "--sha256" << hash;
+        }
+        QProgressDialog progress(trKey("Check local files"),trKey("Cancel"),0,0,&dialog);
+        progress.setWindowTitle(id);
+        progress.setMinimumDuration(0);
+        QProcess process;
+        process.setStandardErrorFile(QProcess::nullDevice());
+        connect(&process,&QProcess::finished,&progress,&QDialog::accept);
+        connect(&process,&QProcess::errorOccurred,&progress,&QDialog::reject);
+        QTimer::singleShot(0,&progress,[&]{ process.start(python,args); });
+        progress.exec();
+        if (process.state()!=QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(3000);
+        }
+        if (progress.wasCanceled()) return;
+        const auto report=QJsonDocument::fromJson(process.read(4097)).object();
+        if (process.exitStatus()!=QProcess::NormalExit || process.exitCode()!=0 ||
+            report["model"]!=id || report["files"].toInt()<=0 || report["bytes"].toInteger()<=0 ||
+            report["ram_gib"].toInt()<=0 || report["device"]!="cpu") {
+            QMessageBox::warning(&dialog,id,trKey("Check the model files and trusted digest."));
+            return;
+        }
+        const auto summary=trKey("Verified files: %1 · %2 · CPU · RAM ≥ %3 GiB")
+            .arg(report["files"].toInt()).arg(QLocale().formattedDataSize(report["bytes"].toInteger()))
+            .arg(report["ram_gib"].toInt());
+        if (QMessageBox::question(&dialog,id,summary+"\n"+trKey("Remember this folder for local analysis?"),
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes)
+            settings.setValue(key,path);
+    });
+    connect(environments,&QAction::triggered,&dialog,[&] {
         auto routes=analysisModels();
         routes << "hdemucs_high_trained + whisper-large-v3-turbo" << "hdemucs_high_trained + Qwen3-ASR-1.7B";
         const auto route=QInputDialog::getItem(&dialog,trKey("Adapter environments"),trKey("Model"),routes,0,false);
@@ -835,7 +901,7 @@ void Workspace::showModelManager()
         fill();
         controller.startNext();
     };
-    connect(speech,&QPushButton::clicked,&dialog,[&] {
+    connect(speech,&QAction::triggered,&dialog,[&] {
         struct Speech { QString id, repo, revision, license; qint64 bytes; };
         const QList<Speech> pins{
             {"whisper-large-v3-turbo","openai/whisper-large-v3-turbo","41f01f3fe87f28c78e2fbf8b568835947dd65ed9","MIT",1622443339LL},

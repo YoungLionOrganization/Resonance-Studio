@@ -112,7 +112,7 @@ to keep the stems independently.
 
 With Studio idle, run `python3 scripts/verify_analysis.py MODEL CHECKPOINT_DIRECTORY AUTHORIZED.wav` from the configured environment. Use the identifiers in Local analysis and pass `--sha256` for the Demucs weights. This sends a real worker request and checks the resulting files in a unique private gpu-validation directory. Keep those outputs local. The metrics report excludes paths and content. Distinct stems and nonempty text do not establish separation quality or transcription accuracy.
 
-Use **Model manager → Speech models** to review the exact repository revision, license, download size, free space and local destination before opting in. Cancel and repeat to reuse verified staged files. Existing model directories are never overwritten. Local analysis suggests the managed folder and verifies it before loading. A present folder does not prove that inference works.
+Use **Model manager → Local adapters → Speech models** to review the exact repository revision, license, download size, free space and local destination before opting in. Cancel and repeat to reuse verified staged files. Existing model directories are never overwritten. Local analysis suggests the managed folder and verifies it before loading. A present folder does not prove that inference works.
 
 Focus the waveform and use Left or Right to move the start by 1 ms. Hold Shift to move the end. Zoom selection changes only the displayed range. Snap to beat rounds pointer selections to the stated tempo from time zero. It does not estimate the first downbeat or change the generation BPM.
 
@@ -278,7 +278,24 @@ symbolic links and existing destinations. Playback depends on Player codecs.
 
 ### Local analysis adapter checks
 
-Use **Model manager → Adapter environments** to choose a trusted private
+Open **Model manager → Local adapters → Check local files** to inspect
+the default or remembered folder for each adapter. Choose a trusted
+directory. For Demucs supply the trusted safetensors SHA-256. For RVC
+confirm voice rights and supply the trusted rvc.json SHA-256. The offline
+check reads the required files and reports their count, size and CPU RAM
+threshold. It does not download files, import model packages or run
+inference. Choose whether to remember the folder for future selections.
+The worker checks files and requests any required permissions again when
+you submit a job. To check a pinned snapshot from a terminal, run
+
+```bash
+"$PY" backends/ace_step/model_download.py --repo "$ACE" --model "$MODEL" --verify-local "$DIRECTORY"
+```
+
+Add `--sha256 "$DIGEST"` for Demucs or RVC. Pass `--authorized-voice` only
+for an RVC model you have permission to use.
+
+Use **Model manager → Local adapters → Adapter environments** to choose a trusted private
 Python environment per model. For example, create a new environment with
 `python3 -m venv "$HOME/rs-whisper"`, install the required packages there,
 then select the directory containing `pyvenv.cfg`. Studio checks that system
