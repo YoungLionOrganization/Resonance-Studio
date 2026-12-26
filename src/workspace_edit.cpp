@@ -428,6 +428,11 @@ void Workspace::editSelection() {
                 if (speaker.isEmpty()) return;
                 params["speaker"]=speaker;
             }
+            if (model=="VoxCPM2" || model.startsWith("Qwen3-TTS")) {
+                if (QMessageBox::question(&dialog,model,trKey("Do you have permission to use this voice model?"),
+                        QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+                params["authorized"]=true;
+            }
             const auto line=QInputDialog::getMultiLineText(&dialog,model,trKey("New layer text"));
             if (line.trimmed().isEmpty() || line.size()>500) return;
             params["text"]=line;

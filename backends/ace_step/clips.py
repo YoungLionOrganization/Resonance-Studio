@@ -18,6 +18,8 @@ def validate(params, total, rate):
     if params['model'] == EFFECT:
         if params.get('licensed') is not True or not rate <= end-start <= 47*rate:
             raise ValueError('Confirm model terms and a 1–47 s selection')
+    if params['model'] in (QWEN, VOX) and params.get('authorized') is not True:
+        raise ValueError('Voice authorization required')
     if params['model'] == QWEN and params['speaker'] not in ('Ryan', 'Vivian'):
         raise ValueError('Unsupported stock speaker')
 

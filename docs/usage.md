@@ -142,6 +142,8 @@ Select `$ACE/analysis-models/$MODEL` in Local analysis. Rerunning the command
 can resume a partial download. Existing installation folders are preserved.
 The helper checks the pinned files before moving them into place.
 
+For each speech layer, confirm permission to use the voice model.
+Declining returns to the editor without queuing a job.
 Enter one short line, a seed and level. Only the generated clip is resampled to the project rate. Overlong, silent or clipping layers fail. Each successful job exports layer.wav and a full mix.wav in its own folder. Loop B previews the selection with in-range fades. Accept explicitly or leave the project untouched. The standalone mix export precedes the editor's additional selection edge fades.
 
 Use **Variants → Keep variant** to name a preview before generating another. Reopen the saved project and select the same interval to compare takes. A different project revision hides older takes to prevent stale edits. **Clean unused patches** removes unreferenced, hash-matching audio chunks in this project only. Keep the project closed in other windows while cleaning. Saved takes and redo history are retained.

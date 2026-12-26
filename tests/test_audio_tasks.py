@@ -94,7 +94,7 @@ def test_cleanup_requires_pinned_archive_and_changed_output(tmp_path):
 
 
 def test_layer_boundaries_and_rights():
-    from backends.ace_step.clips import validate, QWEN, EFFECT
+    from backends.ace_step.clips import validate, QWEN, EFFECT, VOX
     params = dict(start=0, end=48000, model=EFFECT, text='chimes', seed=43, level=25)
     with pytest.raises(ValueError):
         validate(params, 48000, 48000)
@@ -102,8 +102,12 @@ def test_layer_boundaries_and_rights():
     with pytest.raises(ValueError):
         validate(dict(params, licensed=True, end=48001), 48000, 48000)
     with pytest.raises(ValueError):
-        validate(dict(params, model=QWEN, speaker='Zenfira'), 48000, 48000)
-    validate(dict(params, model=QWEN, speaker='Ryan'), 48000, 48000)
+        validate(dict(params, model=QWEN, speaker='Zenfira', authorized=True), 48000, 48000)
+    for model in (QWEN, VOX):
+        for denied in (None, False, 1):
+            with pytest.raises(ValueError, match='authorization'):
+                validate(dict(params, model=model, speaker='Ryan', authorized=denied), 48000, 48000)
+        validate(dict(params, model=model, speaker='Ryan', authorized=True), 48000, 48000)
 
 
 def test_cpu_adapters_cover_installed_model_catalog():
