@@ -53,6 +53,22 @@ Only aligned, full-duration PCM16 with matching channels and sample rate is acce
 
 **Replace stem** takes the current aligned stem and a replacement of exactly the same length, rate and channels as the mix. It previews mix + new stem − old stem inside the selected interval, with the same internal fade. If the sum would clip, reduce the replacement level outside Studio before retrying. Do not subtract the same old stem twice from an overlapping interval. The application cannot infer the correct phase or alignment from matching lengths. A separated track may retain other instruments. For a persistent set of tracks, use the mixer below.
 
+### Extend with ACE-Step
+
+In Edit selection, enter continuation instructions and choose **Selection
+effects → Extend with ACE-Step**. Enter whole seconds to add. The total
+cannot exceed one hour and the model may impose a lower limit. The worker
+receives the accepted mix padded with silence and an explicit repaint range
+covering the new interval. Existing selection markers do not limit this
+operation.
+
+Choose a new WAV name when generation finishes. Studio copies the original
+accepted samples and uses only the generated tail, transitioning from the
+last sample over the first 5 ms of new audio. A silent tail, a format or
+length mismatch, or an existing destination prevents export. Open the
+extended WAV as a new edit to continue. The original project and history
+stay intact. Actual continuity requires a listening check.
+
 ### Mix aligned tracks
 
 Choose **Selection effects → Mix aligned tracks**. Add up to 16 distinct

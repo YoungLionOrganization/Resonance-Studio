@@ -121,11 +121,12 @@ struct Slice {
     qint64 start, end;
 };
 
-bool writeClips(const QString &dest, std::initializer_list<Slice> slices) {
+bool writeClips(const QString &dest, std::initializer_list<Slice> slices,
+                qint64 padding=0,bool continuation=false) {
     const QFileInfo target(dest);
     if (target.exists() || target.isSymLink() || target.suffix().toLower()!="wav") return false;
     const auto format=slices.begin()->wave;
-    qint64 bytes=0;
+    qint64 bytes=padding*format.stride;
     for (const auto &s : slices) {
         if (s.wave.rate!=format.rate || s.wave.stride!=format.stride ||
             s.start<0 || s.start>=s.end || s.end>s.wave.frames) return false;
@@ -145,20 +146,60 @@ bool writeClips(const QString &dest, std::initializer_list<Slice> slices) {
     header.writeRawData("data",4);
     header << quint32(bytes);
     if (header.status()!=QDataStream::Ok) return false;
+    QByteArray last;
+    bool audible=false;
     for (const auto &s : slices) {
         if (!s.file.seek(s.wave.offset+s.start*format.stride)) return false;
         qint64 remaining=(s.end-s.start)*format.stride;
         while (remaining>0) {
             if (QThread::currentThread()->isInterruptionRequested()) return false;
-            const auto data=s.file.read(qMin<qint64>(block,remaining));
-            if (data.isEmpty() || out.write(data)!=data.size()) return false;
-            remaining-=data.size();
+            const auto size=qMin<qint64>(block,remaining);
+            auto data=s.file.read(size);
+            if (data.size()!=size) return false;
+            if (continuation && !last.isEmpty()) {
+                const auto fade=format.rate/200;
+                const auto offset=s.end-s.start-remaining/format.stride;
+                for (int i=0;i<data.size() && (offset+i/format.stride<fade || !audible);i+=2) {
+                    const auto pos=offset+i/format.stride;
+                    const auto sample=qFromLittleEndian<qint16>(data.constData()+i);
+                    if (pos<fade) {
+                        const auto anchor=qFromLittleEndian<qint16>(last.constData()+i%format.stride);
+                        qToLittleEndian(qint16((anchor*(fade-pos)+sample*pos)/fade),data.data()+i);
+                    } else if (sample) audible=true;
+                }
+            }
+            if (out.write(data)!=size) return false;
+            remaining-=size;
+            if (continuation && last.isEmpty() && !remaining) last=data.right(format.stride);
         }
+    }
+    if (continuation && !audible) return false;
+    const QByteArray silence(block,0);
+    for (auto remaining=padding*format.stride;remaining>0;) {
+        const auto size=qMin<qint64>(block,remaining);
+        if (QThread::currentThread()->isInterruptionRequested() || out.write(silence.constData(),size)!=size)
+            return false;
+        remaining-=size;
     }
     if (!out.flush() || !out.rename(target.absoluteFilePath())) return false;
     out.setAutoRemove(false);
     return true;
 }
+}
+
+bool EditProject::padForExtension(const QString &input,const QString &dest,int seconds) {
+    QFile source(input);
+    Wave w;
+    return seconds>0 && seconds<3600 && w.read(source) && w.frames<=qint64(3600-seconds)*w.rate &&
+           writeClips(dest,{{source,w,0,w.frames}},qint64(seconds)*w.rate);
+}
+
+bool EditProject::finishExtension(const QString &input,const QString &generated,const QString &dest,int seconds) {
+    QFile source(input), result(generated);
+    Wave w, extended;
+    return seconds>0 && seconds<3600 && w.read(source) && extended.read(result) &&
+           extended.frames==w.frames+qint64(seconds)*w.rate && extended.frames<=qint64(3600)*w.rate &&
+           writeClips(dest,{{source,w,0,w.frames},{result,extended,w.frames,extended.frames}},0,true);
 }
 
 bool EditProject::crop(const QString &input, const QString &dest, qint64 a, qint64 b) {

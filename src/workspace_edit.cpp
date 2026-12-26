@@ -428,13 +428,27 @@ void Workspace::editSelection() {
         status->setText(trKey("Full mix on CPU"));
         if (!controller.enqueue(request)) { job.clear(); busy(false); status->setText(trKey("Failed")); }
     });
-    connect(run,&QPushButton::clicked,&dialog,[&] {
-        if (!edit.writable(edit.frame(wave->start),wave->end==duration?edit.frames():edit.frame(wave->end))) {
+    auto writeAudio=[&](auto operation,const QString &error,bool mixing=false) {
+        QProgressDialog progress(mixing?trKey("Mix aligned tracks"):trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
+        progress.setWindowTitle(mixing?trKey("Mix aligned tracks"):trKey("Export"));
+        progress.setMinimumDuration(0);
+        bool ok=false;
+        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
+        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+        thread->start();
+        progress.exec();
+        if (!thread->isFinished()) thread->requestInterruption();
+        thread->wait();
+        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
+        return ok && !(mixing && progress.wasCanceled());
+    };
+    auto queueRepaint=[&](int extra) {
+        if (!extra && !edit.writable(edit.frame(wave->start),wave->end==duration?edit.frames():edit.frame(wave->end))) {
             status->setText(trKey("Check range and section locks"));
             return;
         }
-        if (!job.isEmpty() || controller.isPaused() || wave->end<=wave->start ||
-            wave->end-wave->start<10 || duration>3600000) {
+        if (!job.isEmpty() || controller.isPaused() || (!extra && wave->end-wave->start<10) ||
+            duration>3600000-extra*1000) {
             status->setText(trKey("Check selection and queue"));
             return;
         }
@@ -450,19 +464,38 @@ void Workspace::editSelection() {
         snapshot["batch_size"]=1;
         snapshot["use_format"]=false;
         snapshot["chunk_mask_mode"]="explicit";
-        snapshot["audio_duration"]=double(edit.frames())/edit.rate();
-        snapshot["repainting_start"]=wave->start/1000.;
-        snapshot["repainting_end"]=wave->end/1000.;
+        const double original=double(edit.frames())/edit.rate();
+        if (extra) {
+            const auto padded=temp.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces)+".wav");
+            if (!writeAudio([before,padded,extra] {
+                    return EditProject::padForExtension(before,padded,extra);
+                },trKey("Edit unavailable"))) return;
+            snapshot["source"]=padded;
+        }
+        snapshot["audio_duration"]=original+extra;
+        snapshot["repainting_start"]=extra?original:wave->start/1000.;
+        snapshot["repainting_end"]=extra?original+extra:wave->end/1000.;
         QString error;
         auto request=generationRequest(snapshot,schema,engineSettings(),temp.path(),&error);
         if (request.isEmpty()) { status->setText(trKey(error)); return; }
         request["editPreview"]=true;
+        if (extra) request["extensionSeconds"]=extra;
         resultMeta={};
         base=edit.revision();
         job=request["id"].toString();
         busy(true);
-        status->setText(trKey("Queue repaint"));
+        status->setText(extra?trKey("Extend with ACE-Step"):trKey("Queue repaint"));
         if (!controller.enqueue(request)) { job.clear(); busy(false); status->setText(trKey("Failed")); }
+    };
+    connect(run,&QPushButton::clicked,&dialog,[&]{ queueRepaint(0); });
+    auto *extend=effectsMenu->addAction(trKey("Extend with ACE-Step"));
+    extend->setEnabled(duration<=3599000);
+    connect(extend,&QAction::triggered,&dialog,[&] {
+        bool ok=false;
+        const int limit=(3600000-duration)/1000;
+        const auto seconds=QInputDialog::getInt(&dialog,trKey("Extend with ACE-Step"),
+            trKey("Seconds to append"),qMin(10,limit),1,limit,1,&ok);
+        if (ok) queueRepaint(seconds);
     });
     connect(&controller,&GenerationController::stateChanged,&dialog,[&](int row,QString state,QString message) {
         if (job.isEmpty() || controller.order().value(row)!=job) return;
@@ -528,6 +561,18 @@ void Workspace::editSelection() {
         recipe["job"]=record.request["id"];
         recipe["target"]="mix";
         const auto path=record.outputs.at(0).toObject()["path"].toString();
+        const int extra=record.request["extensionSeconds"].toInt();
+        if (extra) {
+            if (path.isEmpty() || edit.revision()!=base) return failed();
+            auto dest=QFileDialog::getSaveFileName(&dialog,trKey("Save extended WAV"),{},"WAV (*.wav)");
+            if (dest.isEmpty()) { status->setText(trKey("Cancelled")); return; }
+            if (!dest.endsWith(".wav",Qt::CaseInsensitive)) dest+=".wav";
+            if (writeAudio([before,path,dest,extra] {
+                    return EditProject::finishExtension(before,path,dest,extra);
+                },trKey("Edit unavailable"))) status->setText(trKey("Edit saved")+" — "+dest);
+            else status->setText(trKey("Edit unavailable"));
+            return;
+        }
         if (path.isEmpty() || !edit.propose(path,edit.frame(wave->start),
             wave->end==duration?edit.frames():edit.frame(wave->end),base,recipe) || !savePreview()) {
             status->setText(trKey("Edit unavailable"));
@@ -537,20 +582,6 @@ void Workspace::editSelection() {
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
     });
-    auto writeAudio=[&](auto operation,const QString &error,bool mixing=false) {
-        QProgressDialog progress(mixing?trKey("Mix aligned tracks"):trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
-        progress.setWindowTitle(mixing?trKey("Mix aligned tracks"):trKey("Export"));
-        progress.setMinimumDuration(0);
-        bool ok=false;
-        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
-        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
-        thread->start();
-        progress.exec();
-        if (!thread->isFinished()) thread->requestInterruption();
-        thread->wait();
-        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
-        return ok && !(mixing && progress.wasCanceled());
-    };
     auto *mixer=effectsMenu->addAction(trKey("Mix aligned tracks"));
     connect(mixer,&QAction::triggered,&dialog,[&] {
         QDialog form(&dialog);

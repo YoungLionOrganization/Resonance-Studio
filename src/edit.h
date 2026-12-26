@@ -9,6 +9,8 @@ public:
     QList<int> peaks(const QString &path) const;
     bool create(const QString &file, const QString &source);
     bool open(const QString &file, const QString &relocate={});
+    static bool padForExtension(const QString &input, const QString &dest, int seconds);
+    static bool finishExtension(const QString &input, const QString &generated, const QString &dest, int seconds);
     static bool crop(const QString &input, const QString &dest, qint64 a, qint64 b);
     static bool split(const QString &input, const QString &directory, qint64 at);
     static bool merge(const QString &first, const QString &second, const QString &dest);
