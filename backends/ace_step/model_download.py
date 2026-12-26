@@ -1,4 +1,4 @@
-"""Explicit, resumable downloads from official ACE-Step repositories.
+"""Explicit, resumable downloads from official model repositories.
 
 No inference or remote code execution occurs here. A pinned Hub revision is
 downloaded to a private staging directory and checked before publication.
@@ -18,9 +18,13 @@ import threading
 import time
 
 if __package__:
-    from .speech_models import PINS
+    from .speech_models import PINS as SPEECH
+    from .clip_models import CLIPS
 else:
-    from speech_models import PINS
+    from speech_models import PINS as SPEECH
+    from clip_models import CLIPS
+
+PINS = {**SPEECH, **CLIPS}
 
 CORE = ("vae", "Qwen3-Embedding-0.6B", "acestep-v15-turbo")
 UNIFIED = frozenset((*CORE, "acestep-5Hz-lm-1.7B"))
@@ -223,7 +227,7 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
         selection = {"revision": pin["revision"]} if pin else {}
         info = api.model_info(repo, files_metadata=True, **selection)
         if pin and info.sha != pin["revision"]:
-            raise RuntimeError("Unexpected speech model revision")
+            raise RuntimeError("Unexpected adapter model revision")
         revision = info.sha
         if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
             raise RuntimeError("Hub did not provide a commit revision")
@@ -246,7 +250,7 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
                 raise RuntimeError("Missing remote file size: " + name)
             entries.append(entry)
         if pin and {e.rfilename for e in entries} != set(pin["files"]):
-            raise RuntimeError("Incomplete speech model manifest")
+            raise RuntimeError("Incomplete adapter model manifest")
         if not entries:
             raise RuntimeError("No files found for " + model)
         stage = staging / (model + "-" + revision)
@@ -315,13 +319,23 @@ def download(root, model, api, snapshot_download, log=print, *, retries=3, sleep
                 from audio_tasks import verify
             verify(stage, pin["files"])
         folder = stage / model if prefix else stage
-        if not (folder / "config.json").is_file():
+        # Pinned adapters may use nested weights and model_index.json. Their
+        # complete, digest-verified manifest determines the required layout.
+        if not pin and not (folder / "config.json").is_file():
             raise RuntimeError("Model configuration missing")
-        if not any(folder.glob("*.safetensors")) and not any(folder.glob("*.bin")):
+        if not pin and not any(folder.glob("*.safetensors")) and not any(folder.glob("*.bin")):
             raise RuntimeError("Model weights missing")
         # The Hub cache metadata is not part of the published checkpoint.
         shutil.rmtree(folder / ".cache", ignore_errors=True)
-        (folder / ".resonance-source.json").write_text(
+        if pin:
+            allowed = set(pin["files"])
+            for path in folder.rglob("*"):
+                name = path.relative_to(folder).as_posix()
+                safe_staged_path(folder, name)
+                if name not in allowed and not (path.is_dir() and any(
+                        f.startswith(name + "/") for f in allowed)):
+                    raise RuntimeError("Unexpected adapter staging entry")
+        safe_staged_path(folder, ".resonance-source.json").write_text(
             json.dumps({"repository": repo, "revision": revision,
                         "files": len(entries), "total_bytes": total_bytes}, indent=2),
             encoding="utf-8")
