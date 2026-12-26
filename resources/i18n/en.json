@@ -375,6 +375,7 @@
   "Adapter environments": "Adapter environments",
   "Use ACE-Step environment": "Use ACE-Step environment",
   "Choose a virtual environment without system packages.": "Choose a virtual environment without system packages.",
+  "Recover the last preview?": "Recover the last preview?",
   "Local analysis": "Local analysis",
   "Full mix on CPU": "Full mix on CPU",
   "Local checkpoint": "Local checkpoint",

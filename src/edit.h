@@ -23,6 +23,10 @@ public:
     bool proposeStem(const QString &oldStem, const QString &newStem, qint64 a, qint64 b, qint64 expected, bool locked,
                      const QString &expectedOld={}, const QString &expectedNew={});
     bool propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe);
+    bool autosavePreview();
+    bool recoverPreview(const QString &dest);
+    bool discardPreview();
+    QJsonObject preview() const { return doc.value("preview").toObject(); }
     bool saveVariant(QString label);
     QJsonArray variants(qint64 a, qint64 b) const;
     bool recallVariant(const QString &id, qint64 a, qint64 b);

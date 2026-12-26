@@ -41,6 +41,14 @@ Drag across the waveform or enter 00:00:42.000 and 00:00:58.000. Write a descrip
 
 Use Loop A and Loop B to compare at the player position. Accept to commit the preview. Undo and Redo move the project cursor. Open edit restores the accepted state. Export writes the accepted mix to a new file. Choose WAV for native PCM or FLAC, MP3 or Opus with a local FFmpeg encoder. Encoded files exclude input metadata. WAV may retain existing source tags. Review those before sharing. Preview playback uses Qt media seeking and is not a sample-accurate monitoring clock. Cancel stops the owned job and may pause the queue. Close the dialog to resume the main queue.
 
+Studio saves the latest new preview in the private project as a reference
+to its existing audio patch and recipe. After an interruption, reopen the
+same .rse and choose **Yes** to compare it with the accepted mix. Studio
+checks the revision, locks and audio hashes before playback. **No** discards
+the preview. **Cancel** leaves the project closed and keeps the preview.
+Accept explicitly to change the mix. Closing the editor normally discards
+the temporary preview. Use **Keep variant** to retain it across normal exits.
+
 Only aligned, full-duration PCM16 with matching channels and sample rate is accepted. Import WAV directly or confirm a one-time MP3, AAC or M4A decode using local FFmpeg. Preserve the generated .rse.source.wav. Its PCM is the edit reference. On reopen, a missing source can be replaced only by a byte-identical WAV. Preserve the original. A short, silent or incompatible result cannot be accepted. A 5 ms blend stays inside each edge. Actual timing and intelligibility need listening checks.
 
 **Replace stem** takes the current aligned stem and a replacement of exactly the same length, rate and channels as the mix. It previews mix + new stem − old stem inside the selected interval, with the same internal fade. If the sum would clip, reduce the replacement level outside Studio before retrying. Do not subtract the same old stem twice from an overlapping interval. The application cannot infer the correct phase or alignment from matching lengths. A separated track may retain other instruments. This operation does not separate a mix or create a persistent multitrack session.

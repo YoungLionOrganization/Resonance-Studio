@@ -375,6 +375,7 @@
   "Adapter environments": "Adaptör ortamları",
   "Use ACE-Step environment": "ACE-Step ortamını kullan",
   "Choose a virtual environment without system packages.": "Sistem paketlerini içermeyen bir sanal ortam seçin.",
+  "Recover the last preview?": "Son önizleme kurtarılsın mı?",
   "Local analysis": "Yerel analiz",
   "Full mix on CPU": "Tüm miks CPU üzerinde",
   "Local checkpoint": "Yerel model klasörü",

@@ -375,6 +375,7 @@
   "Adapter environments": "Adapter mühitləri",
   "Use ACE-Step environment": "ACE-Step mühitindən istifadə et",
   "Choose a virtual environment without system packages.": "Sistem paketləri olmayan virtual mühit seçin.",
+  "Recover the last preview?": "Son önbaxış bərpa edilsin?",
   "Local analysis": "Yerli təhlil",
   "Full mix on CPU": "Tam miks CPU ilə",
   "Local checkpoint": "Yerli model qovluğu",

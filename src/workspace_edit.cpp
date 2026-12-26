@@ -218,6 +218,9 @@ void Workspace::editSelection() {
         return true;
     };
     if (!refresh()) return failed();
+    auto savePreview=[&] {
+        return edit.render(after,true) && edit.autosavePreview();
+    };
     auto updateRange=[&] {
         reset();
         wave->start=start->time().msecsSinceStartOfDay();
@@ -481,7 +484,7 @@ void Workspace::editSelection() {
                     !edit.proposeStem(recipe["source"].toString(),QDir(folder).filePath("converted.wav"),
                                       edit.frame(wave->start),right,recipe["revision"].toInteger(),false,
                                       sourceHash,outputHash)
-                    || !edit.render(after,true)) {
+                    || !savePreview()) {
                     status->setText(trKey("Stem mix rejected"));
                     return;
                 }
@@ -500,7 +503,7 @@ void Workspace::editSelection() {
                 if (edit.propose(path,edit.frame(wave->start),
                         wave->end==duration?edit.frames():edit.frame(wave->end),
                         recipe["revision"].toInteger(),recipe)
-                        && edit.render(after,true)) {
+                        && savePreview()) {
                     b->setEnabled(true);
                     accept->setEnabled(true);
                 } else status->setText(trKey("Edit unavailable"));
@@ -526,7 +529,7 @@ void Workspace::editSelection() {
         recipe["target"]="mix";
         const auto path=record.outputs.at(0).toObject()["path"].toString();
         if (path.isEmpty() || !edit.propose(path,edit.frame(wave->start),
-            wave->end==duration?edit.frames():edit.frame(wave->end),base,recipe) || !edit.render(after,true)) {
+            wave->end==duration?edit.frames():edit.frame(wave->end),base,recipe) || !savePreview()) {
             status->setText(trKey("Edit unavailable"));
             return;
         }
@@ -540,7 +543,7 @@ void Workspace::editSelection() {
         if (path.isEmpty()) return;
         reset();
         const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
-        if (!edit.proposeCrossfade(path,edit.frame(wave->start),right) || !edit.render(after,true)) {
+        if (!edit.proposeCrossfade(path,edit.frame(wave->start),right) || !savePreview()) {
             status->setText(trKey("Edit unavailable"));
             return;
         }
@@ -553,7 +556,7 @@ void Workspace::editSelection() {
         connect(action,&QAction::triggered,&dialog,[&,rising] {
             reset();
             const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
-            if (!edit.proposeFade(edit.frame(wave->start),right,rising) || !edit.render(after,true)) {
+            if (!edit.proposeFade(edit.frame(wave->start),right,rising) || !savePreview()) {
                 status->setText(trKey("Edit unavailable"));
                 return;
             }
@@ -570,7 +573,7 @@ void Workspace::editSelection() {
         reset();
         const auto right=wave->end==duration ? edit.frames() : edit.frame(wave->end);
         if (!edit.proposeStem(oldStem,newStem,edit.frame(wave->start),right,edit.revision(),false)
-            || !edit.render(after,true)) {
+            || !savePreview()) {
             status->setText(trKey("Stem mix rejected"));
             return;
         }
@@ -678,7 +681,26 @@ void Workspace::editSelection() {
         }
         status->setText(trKey("Edit saved"));
     });
+    const auto saved=edit.preview();
+    if (!saved.isEmpty()) {
+        const auto answer=QMessageBox::question(this,dialog.windowTitle(),trKey("Recover the last preview?"),
+            QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::Yes);
+        if (answer==QMessageBox::Cancel) return;
+        if (answer==QMessageBox::No) {
+            if (!edit.discardPreview()) return failed();
+        } else {
+            if (!edit.recoverPreview(after)) return failed();
+            auto ms=[&](qint64 frame) {
+                return frame==edit.frames()?duration:int((frame*1000+edit.rate()/2)/edit.rate());
+            };
+            wave->select(ms(saved["a"].toInteger()),ms(saved["b"].toInteger()));
+            b->setEnabled(true);
+            accept->setEnabled(true);
+            status->setText(trKey("Compare the variant"));
+        }
+    }
     dialog.exec();
     disconnect(&controller,nullptr,&dialog,nullptr);
     if (!job.isEmpty()) controller.cancelById(job);
+    if (!edit.discardPreview()) failed();
 }

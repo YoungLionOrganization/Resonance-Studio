@@ -82,6 +82,7 @@ bool EditProject::save(QJsonObject next) {
         if (!previous.open(QIODevice::ReadOnly) || previous.size()>16*1024*1024 ||
             QJsonDocument::fromJson(previous.readAll()).object()!=doc) return false;
     }
+    if (next.value("revision")!=doc.value("revision")) next.remove("preview");
     QSaveFile out(file);
     const auto bytes=QJsonDocument(next).toJson(QJsonDocument::Compact);
     if (bytes.size()>16*1024*1024 || !out.open(QIODevice::WriteOnly) ||
@@ -415,6 +416,34 @@ bool EditProject::preparePatch(const QString &audio, qint64 a, qint64 b, qint64 
     return true;
 }
 
+bool EditProject::autosavePreview() {
+    if (pending.isEmpty() || pending.value("base").toInteger(-1)!=revision()) return false;
+    auto next=doc;
+    next["version"]=2;
+    next["preview"]=pending;
+    const auto item=pending;
+    if (!save(next)) return false;
+    pending=item;
+    return true;
+}
+
+bool EditProject::recoverPreview(const QString &dest) {
+    pending={};
+    const auto item=doc.value("preview").toObject();
+    if (item.value("base").toInteger(-1)!=revision() ||
+        !writable(item.value("a").toInteger(-1),item.value("b").toInteger(-1))) return false;
+    pending=item;
+    if (render(dest,true)) return true;
+    pending={};
+    return false;
+}
+
+bool EditProject::discardPreview() {
+    auto next=doc;
+    next.remove("preview");
+    return !doc.contains("preview") || save(next);
+}
+
 bool EditProject::saveVariant(QString label) {
     label=label.trimmed();
     if (pending.isEmpty() || label.isEmpty() || pending["base"].toInteger()!=revision()) return false;
@@ -424,6 +453,7 @@ bool EditProject::saveVariant(QString label) {
     auto next=doc;
     auto list=next["variants"].toArray();
     list.append(item);
+    next.remove("preview");
     next["variants"]=list;
     next["version"]=2;
     if (!save(next)) return false;
@@ -460,8 +490,8 @@ bool EditProject::cleanUnused() {
     QFile current(file);
     if (!current.open(QIODevice::ReadOnly) || current.size()>16*1024*1024 ||
         QJsonDocument::fromJson(current.readAll()).object()!=doc) return false;
-    QSet<QString> used{pending.value("chunk").toString()};
-    for (const auto &group : {doc["history"].toArray(),doc["variants"].toArray()})
+    QSet<QString> used{pending.value("chunk").toString(),preview().value("chunk").toString()};
+    for (const auto &group : {doc["history"].toArray(),doc.value("variants").toArray()})
         for (const auto &value : group) used.insert(value.toObject()["chunk"].toString());
     const QDir directory(file+".parts");
     const auto files=directory.entryInfoList(QDir::Files|QDir::NoSymLinks);
