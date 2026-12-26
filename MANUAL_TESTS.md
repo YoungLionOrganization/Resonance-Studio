@@ -239,3 +239,40 @@ with wave.open(sys.argv[1]) as a, wave.open(sys.argv[2]) as b:
     print("Changed selection, zero exterior PCM differences")
 PY
 ```
+
+### R09 · ACE-Step continuation
+
+**Pending. Verified commit —.** Use E01 setup with an authorized 60 s,
+48 kHz PCM16 stereo recording, a compatible ACE checkpoint and a physical
+audio output. Run these commands from the feature checkout.
+
+```bash
+git rev-parse HEAD
+"$R/edit-build/resonance-studio"
+```
+
+Open the recording as a new edit and export the accepted mix to BEFORE.
+Enter a continuation prompt and choose Selection effects → Extend with
+ACE-Step → 10 seconds. Cancel once and confirm the project is intact.
+Run again and save to a new AFTER path. Reopen AFTER, audition 58–65 s
+and listen through the ending. Set BEFORE and AFTER to the export paths.
+
+```bash
+"$PY" - "$BEFORE" "$AFTER" <<'PY'
+import sys, wave
+with wave.open(sys.argv[1]) as a, wave.open(sys.argv[2]) as b:
+    assert a.getparams()[:3] == b.getparams()[:3] == (2, 2, 48000)
+    assert a.getnframes() == 60 * 48000 and b.getnframes() == 70 * 48000
+    for _ in range(60):
+        old = a.readframes(48000)
+        assert len(old) == 192000 and old == b.readframes(48000)
+    tail = b.readframes(480000)
+    assert len(tail) == 1920000 and any(tail[960:])
+    print("Exact original PCM and ten additional seconds")
+PY
+```
+
+Require exact prefix PCM, audible new material without clicks or a gap at
+the join, unchanged source project and no published output on cancellation.
+Record SHA, model revision, device, prompt reference, seed, timings, peak
+memory, comparison output and listening notes. Retain files privately.
