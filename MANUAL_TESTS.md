@@ -313,3 +313,57 @@ Require reachable controls, visible focus, readable values without overlap,
 announced labels and distinct playback from the three sources. Record SHA,
 scaling, themes, languages, physical sink, screen reader, keyboard results,
 redacted screenshots, resource samples and listening notes.
+
+### R11 · Offline inventory, cleanup, effects and speech
+
+**Pending. Verified commit —.** Repeat separately for each authorized
+model. Use R02 setup, a writable private results directory, 60 seconds
+of approved PCM16 48 kHz speech with headroom, and a private environment
+for each dependency set. Set PY to that environment's Python, ACE to the
+checkout, DIRECTORY to an approved local snapshot and MODEL to the exact
+identifier below. Keep networking disabled. Obtain model and voice
+permission separately. The commands do not download anything.
+
+| MODEL | Additional requirements | Operation and acceptance |
+|---|---|---|
+| DeepFilterNet3 | 4 GiB free RAM, DeepFilterNet, trusted DeepFilterNet3.zip | Use speech with background noise. Compare clean.wav with the original for retained speech, frame alignment, noise reduction and audible delay. |
+| stable-audio-open-1.0 | 12 GiB free RAM, diffusers and authorized gated weights | Confirm the license. Request a short nonmusical rain effect. Verify an audible matching texture and an intact voice outside the selection. |
+| Qwen3-TTS-12Hz-1.7B-CustomVoice | 12 GiB free RAM, qwen-tts and rights to the selected stock voice | Choose an authorized stock voice and a short original spoken sentence. Check words, voice and intelligibility. |
+| VoxCPM2 | 12 GiB free RAM, voxcpm and PyTorch ≥ 2.6 | Use an original short spoken sentence without a reference voice. Verify intelligibility, no denoiser download and no network request. |
+
+These CPU admission floors exclude desktop reserves. Use compatible
+torch and torchaudio builds. Run from the delivered feature checkout.
+
+```bash
+git rev-parse HEAD
+"$PY" -m pip check
+"$PY" -m pip list --format=freeze > "$R/evidence/$MODEL-packages.txt"
+"$PY" backends/ace_step/model_download.py --repo "$ACE" --model "$MODEL" --verify-local "$DIRECTORY"
+if [ "$MODEL" = DeepFilterNet3 ]; then
+  "$PY" scripts/verify_analysis.py "$MODEL" "$DIRECTORY" "$R/audio/speech.wav"
+fi
+"$R/edit-build/resonance-studio"
+```
+
+Use Model manager → Local adapters → Adapter environments to select
+the corresponding environment. Check local files against an empty folder
+first. Then verify the approved folder and remember it. Reopen the
+manager and confirm the suggested directory. In Edit selection open the
+60 s fixture, save BEFORE and select 42–58 s. Choose Local analysis and
+the model. For generated layers use seed 42 and level 25%. Cancel once
+and rerun to completion. Set RESULT to the successful job directory.
+
+```bash
+for path in "$RESULT"/*.wav; do
+  ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,channels,sample_rate,duration_ts "$path"
+  sha256sum "$path"
+done
+```
+
+Require a rejected empty folder, valid pins, no final job directory on
+cancel, matched channels and sample rate, and full duration for clean.wav
+or mix.wav. Each layer.wav must fit in 16 s. Compare before accepting,
+export AFTER and run the R08 exterior check against BEFORE. Reject
+clipping, missing content or unintended timing shifts. Record the exact
+SHA, environment, model pins, permissions, seed, elapsed time, peak RAM,
+redacted diagnostics, output properties and listening notes per model.
