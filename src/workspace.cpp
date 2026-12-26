@@ -1608,9 +1608,20 @@ bool Workspace::smokeTest()
         controller.waitingCount()!=1 || project()!=draft) return false;
     const auto restored=controller.order().last();
     const auto restoredJob=controller.records().value(restored);
-    if (restored==jobId || restoredJob.priority!=1 || restoredJob.request["params"]!=savedParams ||
-        !controller.cancelById(restored)) return false;
-    if (QFileInfo::exists(recovery)) return false;
+    if (restored==jobId || restoredJob.priority!=1 || restoredJob.request["params"]!=savedParams) return false;
+    auto temporary=restoredJob.request;
+    const auto ephemeral=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    temporary["id"]=ephemeral;
+    temporary["editPreview"]=true;
+    if (!controller.enqueue(temporary) || !waitingJobsJson().isEmpty() ||
+        !controller.setPriority(restored,-1) || readFile(recovery)!=waitingJobsJson(true) ||
+        readFile(recovery).contains(ephemeral.toUtf8())) return false;
+    auto dependent=restoredJob.request;
+    const auto linkedId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    dependent["id"]=linkedId;
+    if (!controller.enqueue(dependent) || !controller.setDependency(linkedId,ephemeral) ||
+        readFile(recovery).contains(linkedId.toUtf8()) || !controller.cancelById(restored) ||
+        QFileInfo::exists(recovery) || !controller.cancelById(ephemeral) || controller.busy()) return false;
     stopQueueRecovery();
     {
         QFile invalid(recovery);

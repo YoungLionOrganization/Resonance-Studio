@@ -2,6 +2,7 @@
 #include "generation_request.h"
 #include "local_session.h"
 #include <cmath>
+#include <optional>
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -463,34 +464,49 @@ bool portableProject(const QJsonObject &project,const QJsonArray &schema)
     }
     return true;
 }
+
+// Explicit exports are all-or-nothing. Recovery records the self-contained
+// subset, never a child whose unfinished prerequisite cannot be restored.
+// An empty value means remove the snapshot. A missing value means retain it.
+std::optional<QByteArray> queueBundle(const GenerationController &controller,
+                                      const QJsonArray &schema,bool recovery)
+{
+    QJsonArray items;
+    QSet<QString> included;
+    const auto &records=controller.records();
+    for (const auto &id : controller.order()) {
+        const auto &record=records.value(id);
+        if (record.state!="Waiting" && !(recovery && record.state=="Running")) continue;
+        const auto &job=record.request;
+        auto snapshot=job["project"].toObject();
+        const bool linked=!record.dependency.isEmpty() &&
+            records.value(record.dependency).state!="Completed";
+        if (job["op"]!="generate" || job["editPreview"].toBool() ||
+            snapshot["task_type"]!="text2music" || !snapshot["source"].toString().isEmpty() ||
+            !snapshot["reference"].toString().isEmpty() ||
+            (linked && !included.contains(record.dependency))) {
+            if (recovery) continue;
+            return std::nullopt;
+        }
+        snapshot.remove("source");
+        snapshot.remove("reference");
+        if (snapshot["model"].toString().isEmpty()) snapshot["model"]=job["engine"].toObject()["config"];
+        if (items.size()>=maxBundleJobs || !portableProject(snapshot,schema)) return std::nullopt;
+        QJsonObject item{{"id",id},{"priority",record.priority},{"project",snapshot}};
+        if (linked) item["depends_on"]=record.dependency;
+        items.append(item);
+        included.insert(id);
+    }
+    if (items.isEmpty()) return QByteArray{};
+    const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"jobs",items}}).toJson(QJsonDocument::Compact);
+    if (bytes.size()>maxBundleBytes) return std::nullopt;
+    return bytes;
+}
 }
 
 QByteArray Workspace::waitingJobsJson(bool includeRunning) const
 {
-    QJsonArray items;
-    const auto &records=controller.records();
-    for (const auto &id : controller.order()) {
-        const auto &record=records.value(id);
-        if (record.state!="Waiting" && !(includeRunning && record.state=="Running")) continue;
-        const auto &job=record.request;
-        auto snapshot=job["project"].toObject();
-        if (items.size()>=maxBundleJobs || job["op"]!="generate" || job["editPreview"].toBool() ||
-            !snapshot["source"].toString().isEmpty() || !snapshot["reference"].toString().isEmpty()) return {};
-        snapshot.remove("source");
-        snapshot.remove("reference");
-        if (snapshot["model"].toString().isEmpty()) snapshot["model"]=job["engine"].toObject()["config"];
-        if (!portableProject(snapshot,schema)) return {};
-        QJsonObject item{{"id",id},{"priority",record.priority},{"project",snapshot}};
-        if (!record.dependency.isEmpty()) {
-            const auto parent=records.constFind(record.dependency);
-            if (parent->state=="Running" && !includeRunning) return {};
-            if (parent->state!="Completed") item["depends_on"]=record.dependency;
-        }
-        items.append(item);
-    }
-    if (items.isEmpty()) return {};
-    const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"jobs",items}}).toJson(QJsonDocument::Compact);
-    return bytes.size()<=maxBundleBytes ? bytes : QByteArray{};
+    return queueBundle(controller,schema,includeRunning).value_or(QByteArray{});
 }
 
 bool Workspace::importJobsJson(const QByteArray &bytes)
@@ -563,9 +579,10 @@ void Workspace::stopQueueRecovery()
 bool Workspace::saveQueueRecovery() const
 {
     if (QFileInfo(recoveryPath).isSymLink()) return false;
-    if (!controller.busy()) return !QFileInfo::exists(recoveryPath) || QFile::remove(recoveryPath);
-    const auto bytes=waitingJobsJson(true);
-    if (bytes.isEmpty()) return false;
+    const auto snapshot=queueBundle(controller,schema,true);
+    if (!snapshot) return false;
+    const auto &bytes=*snapshot;
+    if (bytes.isEmpty()) return !QFileInfo::exists(recoveryPath) || QFile::remove(recoveryPath);
     QSaveFile output(recoveryPath);
     return output.open(QIODevice::WriteOnly) &&
            output.setPermissions(QFile::ReadOwner|QFile::WriteOwner) &&

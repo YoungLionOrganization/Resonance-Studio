@@ -180,9 +180,12 @@ restored jobs before pressing Resume. Interrupted jobs start over with fresh
 IDs and local engine settings. Check for output already created before a crash.
 
 The waiting-job JSON limits also apply here, including the 32-job limit and
-new music only. If saving fails (for example with a mixed queue), the last
-snapshot may be stale. Disabling recovery leaves the snapshot on disk.
-Emptying the queue while recovery is enabled removes it. With the application
+new music only. Recovery skips edit previews, analysis, jobs with file
+inputs and any jobs waiting on those unfinished prerequisites. Independent
+new music jobs remain recoverable in a mixed queue. When none remain,
+Studio removes the recovery file. Explicit export still requires the
+entire waiting queue to be portable. If writing fails the last snapshot
+may be stale. Disabling recovery leaves the snapshot on disk. With the application
 closed you can move or delete the file manually. Invalid files are left intact.
 
 ### Ordering related jobs
