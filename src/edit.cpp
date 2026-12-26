@@ -600,3 +600,89 @@ bool EditProject::proposeStem(const QString &oldStem,const QString &newStem,
     mix.close();
     return propose(path,a,b,expected,{{"target",previous},{"replacement",next},{"operation","stem_delta"}});
 }
+
+QJsonArray EditProject::tracks() const {
+    const auto history=doc["history"].toArray();
+    for (int i=doc["head"].toInt()-1;i>=0;--i) {
+        const auto recipe=history[i].toObject().value("recipe").toObject();
+        if (recipe["operation"]=="tracks") return recipe["tracks"].toArray();
+    }
+    return {};
+}
+
+bool EditProject::proposeTracks(const QJsonArray &inputs,qint64 a,qint64 b,bool unlock) {
+    pending={};
+    if (inputs.isEmpty() || inputs.size()>16 || !writable(a,b)) return false;
+    const int stride=doc.value("stride").toInt();
+    QSet<QString> required,seen;
+    if (!unlock) {
+        for (const auto &entry : tracks()) {
+            const auto track=entry.toObject();
+            if (track["locked"].toBool()) required.insert(track["hash"].toString());
+        }
+    }
+    struct Channel {
+        QFile file;
+        Wave wave;
+        int gain;
+        QString hash;
+    };
+    Channel channels[16];
+    QJsonArray verified;
+    bool solo=false;
+    for (const auto &entry : inputs) solo |= entry.toObject().value("solo").toBool();
+    for (int i=0;i<inputs.size();++i) {
+        const auto track=inputs[i].toObject();
+        auto &channel=channels[i];
+        const QFileInfo info(track["path"].toString());
+        if (!info.isAbsolute() || !info.isFile() || info.isSymLink()) return false;
+        channel.file.setFileName(info.absoluteFilePath());
+        auto &w=channel.wave;
+        if (!w.read(channel.file) || w.rate!=rate() || w.frames!=frames() || w.stride!=stride) return false;
+        channel.hash=digest(channel.file);
+        if (channel.hash.isEmpty() || seen.contains(channel.hash) ||
+            (track.contains("hash") && track["hash"]!=channel.hash)) return false;
+        seen.insert(channel.hash);
+        const int gain=track["gain"].toInt(-1);
+        const bool locked=track["locked"].toBool(),mute=track["mute"].toBool(),selected=track["solo"].toBool();
+        if (gain<0 || gain>200 || (locked && (gain!=100 || mute || selected))) return false;
+        if (locked) required.remove(channel.hash);
+        channel.gain=(mute || (solo && !selected && !locked))?0:gain;
+        verified.append(QJsonObject{{"path",info.absoluteFilePath()},{"hash",channel.hash},
+            {"gain",gain},{"locked",locked},{"mute",mute},{"solo",selected}});
+        if (!channel.file.seek(w.offset+a*stride)) return false;
+    }
+    if (!required.isEmpty()) return false;
+    QTemporaryDir temp;
+    const auto path=temp.filePath("tracks.wav");
+    if (!temp.isValid() || !render(path)) return false;
+    QFile out(path);
+    Wave master;
+    if (!master.read(out)) return false;
+    out.close();
+    if (!out.open(QIODevice::ReadWrite) || !out.seek(master.offset+a*stride)) return false;
+    for (qint64 remaining=(b-a)*stride;remaining>0;) {
+        const int size=int(qMin<qint64>(remaining,block));
+        QList<int> sums(size/2,0);
+        for (int i=0;i<inputs.size();++i) {
+            auto &channel=channels[i];
+            const auto data=channel.file.read(size);
+            if (data.size()!=size) return false;
+            for (int j=0;j<size;j+=2)
+                sums[j/2]+=qFromLittleEndian<qint16>(data.constData()+j)*channel.gain;
+        }
+        QByteArray data(size,Qt::Uninitialized);
+        for (int j=0;j<size;j+=2) {
+            const int value=sums[j/2]/100;
+            if (value<-32768 || value>32767) return false;
+            qToLittleEndian(qint16(value),data.data()+j);
+        }
+        if (out.write(data)!=size) return false;
+        remaining-=size;
+    }
+    if (!out.flush()) return false;
+    out.close();
+    for (int i=0;i<inputs.size();++i)
+        if (digest(channels[i].file)!=channels[i].hash) return false;
+    return propose(path,a,b,revision(),{{"operation","tracks"},{"tracks",verified}});
+}

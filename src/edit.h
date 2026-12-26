@@ -17,6 +17,8 @@ public:
     QJsonArray sections() const { return doc["sections"].toArray(); }
     bool setSection(QString id, QString name, qint64 a, qint64 b, bool locked, QString notes);
     bool writable(qint64 a, qint64 b) const;
+    QJsonArray tracks() const;
+    bool proposeTracks(const QJsonArray &tracks, qint64 a, qint64 b, bool unlock=false);
     bool proposeCrossfade(const QString &audio, qint64 a, qint64 b);
     bool proposeFade(qint64 a, qint64 b, bool rising);
     QString vocalDigest(const QString &path) const;

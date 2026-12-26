@@ -51,7 +51,23 @@ the temporary preview. Use **Keep variant** to retain it across normal exits.
 
 Only aligned, full-duration PCM16 with matching channels and sample rate is accepted. Import WAV directly or confirm a one-time MP3, AAC or M4A decode using local FFmpeg. Preserve the generated .rse.source.wav. Its PCM is the edit reference. On reopen, a missing source can be replaced only by a byte-identical WAV. Preserve the original. A short, silent or incompatible result cannot be accepted. A 5 ms blend stays inside each edge. Actual timing and intelligibility need listening checks.
 
-**Replace stem** takes the current aligned stem and a replacement of exactly the same length, rate and channels as the mix. It previews mix + new stem − old stem inside the selected interval, with the same internal fade. If the sum would clip, reduce the replacement level outside Studio before retrying. Do not subtract the same old stem twice from an overlapping interval. The application cannot infer the correct phase or alignment from matching lengths. A separated track may retain other instruments. This operation does not separate a mix or create a persistent multitrack session.
+**Replace stem** takes the current aligned stem and a replacement of exactly the same length, rate and channels as the mix. It previews mix + new stem − old stem inside the selected interval, with the same internal fade. If the sum would clip, reduce the replacement level outside Studio before retrying. Do not subtract the same old stem twice from an overlapping interval. The application cannot infer the correct phase or alignment from matching lengths. A separated track may retain other instruments. For a persistent set of tracks, use the mixer below.
+
+### Mix aligned tracks
+
+Choose **Selection effects → Mix aligned tracks**. Add up to 16 distinct
+full-length PCM16 WAVs aligned with the project. Include all parts you want
+to hear. Their sum replaces the selected range with 5 ms edge fades.
+Use gain from 0 to 200%, mute or solo. Mute takes precedence over solo.
+Locking a track keeps it audible at unity gain even when another track is
+soloed. Unlock before removing it. Locks apply inside this mixer.
+
+Choose **Preview mix** and compare Loop A with Loop B. The mixer rejects
+clipping and changed input files. Remove and add a track again to use a
+replacement. Accept to save the mix and its list of paths, hashes and
+settings in the private project. Undo and redo restore the corresponding
+mixer setup. Keep original tracks available for remixing. Playback of
+accepted patches uses project audio and does not reopen external tracks.
 
 Select **New section**, set the interval, then **Save section**. Repeated names have independent IDs. Choose a numbered entry to recall its interval. Save again to change that entry. Notes are private free text, never submitted to inference. Locked intervals block overlapping audio changes including undo and redo until explicitly unlocked. Section metadata saves independently of audio undo. Saving a section upgrades the project from v1 to v2. Keep a backup for older builds.
 

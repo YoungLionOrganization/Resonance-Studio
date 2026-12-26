@@ -537,6 +537,107 @@ void Workspace::editSelection() {
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
     });
+    auto *mixer=effectsMenu->addAction(trKey("Mix aligned tracks"));
+    connect(mixer,&QAction::triggered,&dialog,[&] {
+        QDialog form(&dialog);
+        form.setWindowTitle(trKey("Mix aligned tracks"));
+        form.resize(740,420);
+        QVBoxLayout layout(&form);
+        auto *hint=new QLabel(trKey("The tracks replace the selection. Locked tracks stay at 100% even in solo."));
+        hint->setWordWrap(true);
+        layout.addWidget(hint);
+        auto *table=new QTableWidget(0,5);
+        table->setHorizontalHeaderLabels({trKey("File"),trKey("Gain (%)"),trKey("Mute track"),
+                                          trKey("Solo track"),trKey("Locked")});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        layout.addWidget(table);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+        auto *add=buttons->addButton(trKey("Add WAV"),QDialogButtonBox::ActionRole);
+        auto *remove=buttons->addButton(trKey("Remove"),QDialogButtonBox::ActionRole);
+        auto *preview=buttons->addButton(trKey("Preview mix"),QDialogButtonBox::AcceptRole);
+        buttons->button(QDialogButtonBox::Cancel)->setText(trKey("Cancel"));
+        layout.addWidget(buttons);
+        const auto update=[&] {
+            add->setEnabled(table->rowCount()<16);
+            preview->setEnabled(table->rowCount()>0);
+            auto *current=qobject_cast<QCheckBox*>(table->cellWidget(table->currentRow(),4));
+            remove->setEnabled(current && !current->isChecked());
+        };
+        bool unlock=false;
+        const auto append=[&](const QJsonObject &track) {
+            const int row=table->rowCount();
+            table->insertRow(row);
+            const auto path=track["path"].toString();
+            auto *item=new QTableWidgetItem(path);
+            item->setData(Qt::UserRole,track);
+            table->setItem(row,0,item);
+            auto *gain=new QSpinBox;
+            gain->setRange(0,200);
+            gain->setValue(track["gain"].toInt(100));
+            gain->setAccessibleName(trKey("Gain (%)")+" "+path);
+            table->setCellWidget(row,1,gain);
+            auto flag=[&](int column,QString key) {
+                auto *box=new QCheckBox;
+                box->setAccessibleName(table->horizontalHeaderItem(column)->text()+" "+path);
+                box->setChecked(track[key].toBool());
+                table->setCellWidget(row,column,box);
+                return box;
+            };
+            auto *mute=flag(2,"mute"), *solo=flag(3,"solo"), *lock=flag(4,"locked");
+            const auto protect=[=](bool checked) {
+                if (checked) { gain->setValue(100); mute->setChecked(false); solo->setChecked(false); }
+                gain->setDisabled(checked);
+                mute->setDisabled(checked);
+                solo->setDisabled(checked);
+            };
+            protect(lock->isChecked());
+            connect(lock,&QCheckBox::toggled,&form,[&,protect](bool checked) {
+                if (!checked) unlock=true;
+                protect(checked);
+                update();
+            });
+            table->resizeRowToContents(row);
+        };
+        const auto existing=edit.tracks();
+        if (existing.size()>16) return failed();
+        for (const auto &track : existing) append(track.toObject());
+        update();
+        connect(table,&QTableWidget::currentCellChanged,&form,update);
+        connect(add,&QPushButton::clicked,&form,[&] {
+            const auto path=QFileDialog::getOpenFileName(&form,trKey("Add WAV"),{},"*.wav");
+            if (!path.isEmpty()) { append({{"path",path},{"gain",100}}); update(); }
+        });
+        connect(remove,&QPushButton::clicked,&form,[&] {
+            table->removeRow(table->currentRow());
+            update();
+        });
+        connect(buttons,&QDialogButtonBox::accepted,&form,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&form,&QDialog::reject);
+        if (form.exec()!=QDialog::Accepted) return;
+        QJsonArray tracks;
+        for (int row=0;row<table->rowCount();++row) {
+            auto track=table->item(row,0)->data(Qt::UserRole).toJsonObject();
+            track["gain"]=qobject_cast<QSpinBox*>(table->cellWidget(row,1))->value();
+            const auto checked=[&](int col){return qobject_cast<QCheckBox*>(table->cellWidget(row,col))->isChecked();};
+            track["mute"]=checked(2);
+            track["solo"]=checked(3);
+            track["locked"]=checked(4);
+            tracks.append(track);
+        }
+        reset();
+        const auto right=wave->end==duration?edit.frames():edit.frame(wave->end);
+        if (!edit.proposeTracks(tracks,edit.frame(wave->start),right,unlock) || !savePreview()) {
+            status->setText(trKey("Stem mix rejected"));
+            return;
+        }
+        b->setEnabled(true);
+        accept->setEnabled(true);
+        status->setText(trKey("Compare the variant"));
+    });
     auto *crossfade=effectsMenu->addAction(trKey("Crossfade to aligned WAV"));
     connect(crossfade,&QAction::triggered,&dialog,[&] {
         const auto path=QFileDialog::getOpenFileName(&dialog,trKey("Crossfade to aligned WAV"),{},"*.wav");
