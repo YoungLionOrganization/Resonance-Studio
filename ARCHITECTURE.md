@@ -1280,26 +1280,100 @@ P0 · maintenance · Requires 28.1. [Issue #6](https://github.com/YoungLionOrgan
 
 Apply 1, 16, 18, 20 and 22 across these leaves. Keep the existing process and trust boundaries. Verify independent behavior automatically. Track physical runs separately in MANUAL_TESTS.md.
 
+The local checks in 29.1.1 through 29.6.1 refer to feature/audio-editing `3ba9b0e6b112d8cef1ef9f149e89fa0efc386da176b007d596f04f7b01af7771` on Debian 13, Python 3.12 and Qt 6.8.3 offscreen. On this revision `python -m pytest -q` passed 250 tests and `ctest --test-dir ../edit-build --output-on-failure` passed 13 tests. Source paths below refer to that revision. Each first child records a narrow result. The second covers delivery checks against the final branch tips. Physical results belong to the third child and can remain pending under RULES.md.
+
 ### 29.1 Placement and component ownership
 
 Requires 2, 4–7, 9 and 16. Plan per component using available RAM, VRAM, reserves, workload and capabilities. Exercise automatic and explicit CPU/GPU placement independently of offloading, unloading, lazy and unloading_lazy. Reuse compatible loads, evict idle components, bound KV and checkpoint caches and count full DiT loads. Quantizer and detokenizer must operate independently where supported. Test OOM recovery without silently changing musical parameters or skipping layers.
+
+#### 29.1.1 Check cache identity and component admission
+
+In backends/ace_step/local_worker.py, an unused LM choice does not invalidate a direct DiT load. The controlled worker tests test_direct_dit_ignores_unused_lm_selection and test_managed_cache_tracks_component_guard_inputs in tests/test_worker_protocol.py passed, including changed guard inputs.
+
+#### 29.1.2 Verify placement and recovery on both branches
+
+Check both delivered runtimes against 29.1 including capability rejections, numerical settings, CPU fallback, memory accounting, cache invalidation and applicable CI.
+
+#### 29.1.3 Qualify real component residency
+
+Run R01 and the GPU cases in MANUAL_TESTS.md, including load counts and matched cold and warm metrics.
 
 ### 29.2 Non-destructive timeline
 
 Requires 10, 12, 13, 25 and 27. Use sample boundaries for selections, tracks and locked stems. Cover waveform navigation, repaint, inpainting, extend, crop, split, merge, linear fades and crossfades. Compare original, accepted mix and alternatives. Preserve exterior PCM for every bounded edit. Test undo, redo, save, reopen, autosave, crash recovery and stale writes against deterministic mono and stereo files, including compressed imports.
 
+#### 29.2.1 Check PCM editing, mixer and recovery
+
+The edit CTest in tests/edit.cpp exercised src/edit.cpp with 44.1 and 48 kHz mono and stereo WAVs. Fades, clip outputs, mixer locks, interrupted previews, undo, redo and the extension prefix checks passed. Duration changes produce separate WAVs. The mixer stores references and hashes in the accepted patch.
+
+#### 29.2.2 Verify complete timeline interactions
+
+Check 29.2 on the delivered feature revision, including original playback, accessibility, cancellation, recovery and stale project handling.
+
+#### 29.2.3 Audition edited recordings
+
+Run E01 and R06–R10 as applicable. Record model execution and listening separately.
+
 ### 29.3 Shared adapter services
 
 Requires 1, 3, 8, 9 and 26. Integrate ACE-Step, Demucs, Whisper, DeepFilterNet, Stable Audio Open, Qwen3-ASR, Qwen3-TTS, VoxCPM2 and RVC in that order. Discover installed assets and validate identity, isolation, capabilities, device and memory estimates, parameters, progress, cancel, errors, lifecycle and I/O as applicable. Require real execution paths, explicit installation and voice consent, offline failure and cleanup.
+
+#### 29.3.1 Check local adapter dispatch and installation
+
+The registry in backends/ace_step/audio_tasks.py and worker routing in local_worker.py passed tests/test_audio_tasks.py and tests/test_worker_protocol.py. tests/test_clip_install.py used local fixture bytes and tests/test_rvc.py used synthetic model fixtures. The runtime_paths CTest checked isolated interpreters.
+
+#### 29.3.2 Verify the nine adapter routes
+
+Review 29.3 for each adapter on the delivered code, including local asset selection, dependencies, offline controls and failure cleanup. Keep unsupported combinations explicit.
+
+#### 29.3.3 Qualify real checkpoint execution
+
+Run E02, R02, R06 and R07 using only separately approved model files and voices.
 
 ### 29.4 Durable local workflows
 
 Requires 2, 12, 14, 15, 20 and 26.14. One queue serves GUI and local CLI. Persist immutable requests, stable priorities with FIFO ties, dependencies and batch order. Reject cycles, invalid imports and duplicate IDs. Admit only runnable jobs within budget. Test model chaining, pause/resume where supported, cancel, retry, interruption, restart recovery and bounded versioned JSON import/export without implicit execution.
 
+#### 29.4.1 Check memory-aware scheduling and chaining
+
+The generation_controller CTest exercised src/generation_controller.cpp with simulated memory readings, priorities and dependencies. test_vocal_chain in tests/test_audio_tasks.py checked both ASR routes with deterministic WAVs, downstream rollback and per-stage admission. The worker publishes the complete result together.
+
+#### 29.4.2 Verify queue durability and local submission
+
+Review 29.4 against delivered GUI and CLI operations. Export and restart currently cover new music jobs. Do not restore temporary media references or execute an imported batch implicitly.
+
+#### 29.4.3 Exercise a live worker session
+
+Run R03 and R07 for cancellation, recovery and model switching under actual load.
+
 ### 29.5 Workspace controls
 
 Requires 11–14 and 25. Preserve existing shortcuts and dock state. Group menu and toolbar actions around model management, resource monitoring, timeline editing, queue and history. Reveal advanced model parameters on demand. Verify keyboard navigation, localized labels, focus, accessible names, contrast and resizing on narrow and wide layouts.
 
+#### 29.5.1 Check resource readings and workspace controls
+
+The native_workspace CTest in src/workspace.cpp exercised the resource dock with known and missing readings, layout reset and localized action names. Shortcuts for editing, models and the monitor were present.
+
+#### 29.5.2 Verify all workspace states
+
+Check 29.5 on the delivered revision including dynamic controls, narrow layouts, shortcuts and history navigation.
+
+#### 29.5.3 Qualify the desktop experience
+
+Run R04 and R10 on the target desktop and record screen reader and scaling observations.
+
 ### 29.6 Export and player handoff
 
 Requires 13, 20, 24 and 25. Encode WAV, FLAC, MP3 and Opus locally. Round-trip supported metadata, lyrics, cover art and generation parameters with explicit fallbacks. Pass an existing validated file to YoungLion Music Player without copying project media. Test decode, duration, unsupported metadata, path quoting, existing targets, errors and interrupted writes.
+
+#### 29.6.1 Check local encoding and player manifests
+
+With FFmpeg available the edit CTest in tests/edit.cpp exercised encoded exports from src/edit.cpp. The native_core CTest in tests/native_core.cpp checked the existing file handoff from src/audio_library.cpp, including paths containing spaces and rejection of an existing destination.
+
+#### 29.6.2 Verify export round trips
+
+Review 29.6 for all four formats, explicit sidecar fallbacks, interrupted writes, private generation settings and playback handoff.
+
+#### 29.6.3 Listen through Music Player
+
+Run R04 and R05 with an installed Player and a physical output device.
