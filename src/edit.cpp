@@ -58,7 +58,14 @@ struct Wave {
 
 QString digest(QFile &f) {
     Hash hash(Hash::Sha256);
-    if (!f.seek(0) || !hash.addData(&f)) return {};
+    if (!f.seek(0)) return {};
+    while (!f.atEnd()) {
+        if (QThread::currentThread()->isInterruptionRequested()) return {};
+        const auto data=f.read(block);
+        if (data.isEmpty()) return {};
+        hash.addData(data);
+    }
+    if (f.error()!=QFileDevice::NoError) return {};
     return QString::fromLatin1(hash.result().toHex());
 }
 bool matches(const Wave &w, QFile &f, const QJsonObject &doc) {
@@ -317,6 +324,7 @@ bool EditProject::render(const QString &dest, bool preview) const {
     if (!out.open(QIODevice::WriteOnly)) return false;
     Hash check(Hash::Sha256);
     while (!f.atEnd()) {
+        if (QThread::currentThread()->isInterruptionRequested()) return false;
         const auto bytes=f.read(block);
         if (bytes.isEmpty() || out.write(bytes)!=bytes.size()) return false;
         check.addData(bytes);
@@ -335,6 +343,7 @@ bool EditProject::render(const QString &dest, bool preview) const {
             !out.seek(w.offset+a*w.stride)) return false;
         Hash hash(Hash::Sha256);
         while (!data.atEnd()) {
+            if (QThread::currentThread()->isInterruptionRequested()) return false;
             auto bytes=data.read(block);
             if (bytes.isEmpty() || out.write(bytes)!=bytes.size()) return false;
             hash.addData(bytes);
@@ -382,6 +391,7 @@ bool EditProject::preparePatch(const QString &audio, qint64 a, qint64 b, qint64 
     bool changed=false, audible=false;
     const qint64 fade=replacement ? rate()/200 : b-a-1;
     for (qint64 frame=a; frame<b;) {
+        if (QThread::currentThread()->isInterruptionRequested()) return false;
         const int n=int(qMin<qint64>(block,(b-frame)*stride));
         const auto previous=base.read(n);
         auto bytes=incoming ? generated.read(n) : previous;
@@ -662,6 +672,7 @@ bool EditProject::proposeTracks(const QJsonArray &inputs,qint64 a,qint64 b,bool 
     out.close();
     if (!out.open(QIODevice::ReadWrite) || !out.seek(master.offset+a*stride)) return false;
     for (qint64 remaining=(b-a)*stride;remaining>0;) {
+        if (QThread::currentThread()->isInterruptionRequested()) return false;
         const int size=int(qMin<qint64>(remaining,block));
         QList<int> sums(size/2,0);
         for (int i=0;i<inputs.size();++i) {

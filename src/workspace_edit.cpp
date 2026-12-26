@@ -537,6 +537,20 @@ void Workspace::editSelection() {
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
     });
+    auto writeAudio=[&](auto operation,const QString &error,bool mixing=false) {
+        QProgressDialog progress(mixing?trKey("Mix aligned tracks"):trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
+        progress.setWindowTitle(mixing?trKey("Mix aligned tracks"):trKey("Export"));
+        progress.setMinimumDuration(0);
+        bool ok=false;
+        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
+        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+        thread->start();
+        progress.exec();
+        if (!thread->isFinished()) thread->requestInterruption();
+        thread->wait();
+        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
+        return ok && !(mixing && progress.wasCanceled());
+    };
     auto *mixer=effectsMenu->addAction(trKey("Mix aligned tracks"));
     connect(mixer,&QAction::triggered,&dialog,[&] {
         QDialog form(&dialog);
@@ -630,10 +644,13 @@ void Workspace::editSelection() {
         }
         reset();
         const auto right=wave->end==duration?edit.frames():edit.frame(wave->end);
-        if (!edit.proposeTracks(tracks,edit.frame(wave->start),right,unlock) || !savePreview()) {
-            status->setText(trKey("Stem mix rejected"));
-            return;
-        }
+        const auto left=edit.frame(wave->start);
+        auto candidate=edit;
+        if (!writeAudio([&candidate,tracks,left,right,unlock,after] {
+                return candidate.proposeTracks(tracks,left,right,unlock) && candidate.render(after,true);
+            },trKey("Stem mix rejected"),true)) return;
+        if (!candidate.autosavePreview()) return failed();
+        edit=std::move(candidate);
         b->setEnabled(true);
         accept->setEnabled(true);
         status->setText(trKey("Compare the variant"));
@@ -720,20 +737,6 @@ void Workspace::editSelection() {
     connect(accept,&QPushButton::clicked,&dialog,[&]{ commit(0); });
     connect(undo,&QPushButton::clicked,&dialog,[&]{ commit(-1); });
     connect(redo,&QPushButton::clicked,&dialog,[&]{ commit(1); });
-    auto writeAudio=[&](auto operation,const QString &error) {
-        QProgressDialog progress(trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
-        progress.setWindowTitle(trKey("Export"));
-        progress.setMinimumDuration(0);
-        bool ok=false;
-        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
-        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
-        thread->start();
-        progress.exec();
-        if (!thread->isFinished()) thread->requestInterruption();
-        thread->wait();
-        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
-        return ok;
-    };
     effectsMenu->addSeparator();
     enum class Clip { Crop, Split, Merge };
     auto clipAction=[&](Clip mode,const QString &title) {

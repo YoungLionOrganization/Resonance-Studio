@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QThread>
 #include "timeline.h"
 #include <QProcess>
 #include <QStandardPaths>
@@ -76,6 +77,15 @@ int main() {
         CHECK(mixer.create(session,src));
         QJsonObject vocal{{"path",src},{"gain",100},{"locked",true}};
         QJsonObject drumTrack{{"path",gen},{"gain",50}};
+        bool cancelled=false;
+        auto *worker=QThread::create([&] {
+            QThread::currentThread()->requestInterruption();
+            cancelled=!mixer.proposeTracks({vocal,drumTrack},left,right);
+        });
+        worker->start();
+        worker->wait();
+        delete worker;
+        CHECK(cancelled && !mixer.accept());
         CHECK(!mixer.proposeTracks({vocal,vocal},left,right));
         CHECK(mixer.proposeTracks({vocal,drumTrack},left,right));
         CHECK(mixer.render(dest,true));
