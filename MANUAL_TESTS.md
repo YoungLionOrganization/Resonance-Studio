@@ -168,3 +168,74 @@ with the separate vocal run and known words. Listen to vocals and compare
 the words privately. Record the SHA, pins, dependency versions, queue
 states, peak RAM, output hashes, discrepancies and redacted failure logs.
 Keep each model pending until its own checks pass.
+
+### R08 · Track mixer, playback and preview recovery
+
+**Pending. Verified commit —.** Follow E01 setup on a physical audio output.
+Use a disposable project and an authorized 60 s vocal recording with aligned
+vocal and drum stems. Set MIX, VOCALS and DRUMS to the three PCM16 WAV paths.
+Choose a recording with enough headroom for the summed stems. Use a separate
+test desktop with no other Studio process or unsaved work.
+
+```bash
+git -C "$R/edit" rev-parse HEAD
+for input in "$MIX" "$VOCALS" "$DRUMS"; do
+  ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,channels,sample_rate,duration_ts "$input"
+done
+sha256sum "$MIX" "$VOCALS" "$DRUMS" > "$R/evidence/R08.sha256"
+"$R/edit-build/resonance-studio" &
+studio_pid=$!
+```
+
+Check matching PCM format, frame count and channel layout. Import MIX in
+Edit selection, save a fresh .rse and select 42–58 s. Open Selection effects
+→ Mix aligned tracks. Add VOCALS, lock it, add DRUMS at 50% and enable solo
+on DRUMS. Cancel one long preview during preparation. Repeat to completion
+and compare Loop A and Loop B. Leave the preview unaccepted. After checking
+the PID belongs to this disposable Studio instance, simulate interruption.
+
+```bash
+ps -p "$studio_pid" -o pid,args
+```
+
+```bash
+kill -TERM "$studio_pid"
+wait "$studio_pid" || true
+"$R/edit-build/resonance-studio"
+sha256sum -c "$R/evidence/R08.sha256"
+```
+
+Reopen the project, recover the preview, compare both loops, accept, undo
+and redo. Reopen the mixer and check levels, lock and solo. Mute DRUMS and
+audition again. Require intact source hashes, no preview after cancellation,
+no automatic acceptance, unchanged exterior samples, both stems audible
+during solo with locked vocals, only vocals in the muted interior, and no
+clicks or clipping. Compare exported WAVs with the previous accepted mix
+using the E01 sample checks. Record the build SHA, device, driver, sample
+rate, channel layout, peak memory, cancellation time, comparison results,
+recovery prompts and listening observations privately.
+
+For the exterior comparison set BEFORE and AFTER to WAV exports immediately
+before and after acceptance. Run this command for each bounded edit.
+
+```bash
+"$PY" - "$BEFORE" "$AFTER" <<'PY'
+import sys, wave
+with wave.open(sys.argv[1]) as a, wave.open(sys.argv[2]) as b:
+    assert a.getparams()[:4] == b.getparams()[:4] and a.getsampwidth() == 2
+    hz = a.getframerate()
+    assert a.getnframes() >= 60 * hz
+    for start, end in ((0, 42 * hz), (58 * hz, a.getnframes())):
+        a.setpos(start)
+        b.setpos(start)
+        for pos in range(start, end, hz):
+            n = min(end - pos, hz)
+            old, new = a.readframes(n), b.readframes(n)
+            assert len(old) == n * 2 * a.getnchannels() and old == new
+    a.setpos(42 * hz)
+    b.setpos(42 * hz)
+    old, new = a.readframes(16 * hz), b.readframes(16 * hz)
+    assert old != new and any(new)
+    print("Changed selection, zero exterior PCM differences")
+PY
+```
