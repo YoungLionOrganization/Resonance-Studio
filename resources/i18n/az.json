@@ -383,6 +383,7 @@
   "Solo track": "Solo",
   "Add WAV": "WAV əlavə et",
   "Preview mix": "Miksi dinlə",
+  "Waiting for available memory. Free RAM or VRAM, or cancel the job.": "Yaddaş gözlənilir. RAM və ya VRAM boşaldın və ya işi ləğv edin.",
   "Local analysis": "Yerli təhlil",
   "Full mix on CPU": "Tam miks CPU ilə",
   "Local checkpoint": "Yerli model qovluğu",

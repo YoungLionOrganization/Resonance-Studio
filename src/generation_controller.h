@@ -40,6 +40,7 @@ public:
     bool enqueue(QJsonObject job);
     void setQueuePaused(bool value);
     void startNext();
+    void updateMemory(qint64 totalMiB, qint64 availableMiB, int freeVramMiB, int totalVramMiB=-1);
     QString retryJob(const QString &id, bool resume);
     bool setDependency(const QString &id, const QString &parent);
     bool setPriority(const QString &id, int priority);
@@ -74,6 +75,9 @@ private:
     void finishJob(const QString &state, const QString &message={});
     void saveJobDiagnostics(const QString &state);
 
+    bool fitsMemory(const QJsonObject &job) const;
+    qint64 ramTotal=-1, ramAvailable=-1;
+    int vramFree=-1, vramTotal=-1;
     ResolveWorker resolveWorker;
     std::function<QString(const QString &)> trKey;
     QHash<QString,JobRecord> jobs;

@@ -163,6 +163,9 @@ void Workspace::setupHardwareMonitor()
     if (QCoreApplication::arguments().contains("--smoke-test")) return;
     hardwareMonitor = new HardwareMonitor(this, [this](const HardwareSample &s) {
         latestHardware=s;
+        const int freeVram=s.vramUsedMiB>=0 && s.vramTotalMiB>=s.vramUsedMiB ?
+            s.vramTotalMiB-s.vramUsedMiB : -1;
+        controller.updateMemory(s.ramTotalMiB,s.ramAvailableMiB,freeVram,s.vramTotalMiB);
         latestHardwareAt=QDateTime::currentDateTimeUtc();
         QStringList fields;
         if (s.gpuUtilization >= 0)

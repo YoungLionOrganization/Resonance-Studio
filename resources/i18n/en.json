@@ -383,6 +383,7 @@
   "Solo track": "Solo track",
   "Add WAV": "Add WAV",
   "Preview mix": "Preview mix",
+  "Waiting for available memory. Free RAM or VRAM, or cancel the job.": "Waiting for available memory. Free RAM or VRAM, or cancel the job.",
   "Local analysis": "Local analysis",
   "Full mix on CPU": "Full mix on CPU",
   "Local checkpoint": "Local checkpoint",

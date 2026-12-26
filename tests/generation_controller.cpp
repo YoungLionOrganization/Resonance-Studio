@@ -65,6 +65,37 @@ int main(int argc, char **argv)
     CHECK(!queue.workerRunning() && !queue.enqueue(request("closed")));
 
     // The fixture only accepts this sequence within a single worker lifetime.
+    GenerationController budget([&](const QJsonObject &) { return launch; },
+                                [](const QString &key) { return key; });
+    budget.setQueuePaused(true);
+    auto chain=request("chain");
+    chain["op"]="audio_task";
+    chain["params"]=QJsonObject{{"model","hdemucs_high_trained"},
+                                {"followup",QJsonObject{{"model","Qwen3-ASR-1.7B"}}}};
+    auto small=request("small");
+    small["op"]="audio_task";
+    small["params"]=QJsonObject{{"model","DeepFilterNet3"}};
+    CHECK(budget.enqueue(chain) && budget.enqueue(small) && budget.setPriority("chain",1));
+    budget.updateMemory(16384,4096,-1);
+    budget.setQueuePaused(false);
+    CHECK(!budget.workerRunning() && budget.waitingCount()==2);
+    budget.updateMemory(16384,8192,-1);
+    CHECK(budget.currentRequest()["id"]=="small" && budget.waitingCount()==1);
+    budget.shutdown();
+
+    GenerationController gpu([&](const QJsonObject &) { return launch; },
+                             [](const QString &key) { return key; });
+    auto explicitGpu=request("explicit");
+    explicitGpu["engine"]=QJsonObject{{"device","cuda"},{"desktop_vram_reserve_mib",2048}};
+    gpu.updateMemory(16384,15000,1024);
+    CHECK(gpu.enqueue(explicitGpu) && !gpu.workerRunning());
+    gpu.setQueuePaused(true);
+    gpu.updateMemory(16384,15000,4096);
+    CHECK(!gpu.workerRunning());
+    gpu.setQueuePaused(false);
+    CHECK(gpu.currentRequest()["id"]=="explicit");
+    gpu.shutdown();
+
     GenerationController batch([&](const QJsonObject &) { return launch; },
                                [](const QString &key) { return key; });
     const QStringList ids{"batch-3","batch-1","batch-2"};

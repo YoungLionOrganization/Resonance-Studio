@@ -248,3 +248,14 @@ def test_vocal_chain(tmp_path, monkeypatch, asr):
         assert calls == [(DEMUCS, 9), (asr, 4)]
         assert admitted == [DEMUCS, asr]
         assert progress == sorted(progress)
+
+
+def test_queue_adapter_memory_floors_match_worker():
+    import re
+    from pathlib import Path
+    from backends.ace_step.audio_tasks import ADAPTERS
+
+    source = Path(__file__).resolve().parents[1] / 'src' / 'generation_controller.cpp'
+    table = source.read_text(encoding='utf-8').split('QHash<QString,int> floors{', 1)[1].split('};', 1)[0]
+    floors = {key: int(value) for key, value in re.findall(r'\{"([^"]+)",\s*(\d+)\}', table)}
+    assert floors == {name: adapter.ram_gib for name, adapter in ADAPTERS.items()}

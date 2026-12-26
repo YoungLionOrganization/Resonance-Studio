@@ -153,15 +153,52 @@ bool GenerationController::setDependency(const QString &id, const QString &paren
     return true;
 }
 
+void GenerationController::updateMemory(qint64 totalMiB,qint64 availableMiB,int freeVramMiB,int totalVramMiB)
+{
+    ramTotal=totalMiB;
+    ramAvailable=availableMiB;
+    vramFree=freeVramMiB;
+    vramTotal=totalVramMiB;
+    startNext();
+}
+
+bool GenerationController::fitsMemory(const QJsonObject &job) const
+{
+    const auto engine=job["engine"].toObject();
+    const int configured=engine["desktop_ram_reserve_mib"].toInt();
+    const qint64 reserve=configured>0?qMax(1024,configured):
+        qBound(qint64(2048),((ramTotal>0?ramTotal:16384)*15+99)/100,qint64(8192));
+    if (job["op"]=="audio_task") {
+        // Match the worker's CPU adapter admission floors. Stages run sequentially.
+        static const QHash<QString,int> floors{
+            {"hdemucs_high_trained",4},{"DeepFilterNet3",4},{"whisper-large-v3-turbo",7},
+            {"RVC",8},{"stable-audio-open-1.0",12},{"Qwen3-ASR-1.7B",12},
+            {"Qwen3-TTS-12Hz-1.7B-CustomVoice",12},{"VoxCPM2",12}};
+        const auto params=job["params"].toObject();
+        const int gib=qMax(floors.value(params["model"].toString()),
+                           floors.value(params["followup"].toObject()["model"].toString()));
+        return ramAvailable<0 || ramAvailable>=reserve+1024*gib;
+    }
+    if (ramAvailable>=0 && ramAvailable<=reserve) return false;
+    if (engine["device"]!="cuda" || vramFree<0) return true;
+    const int gpu=engine["desktop_vram_reserve_mib"].toInt();
+    return vramFree>(gpu>0?qMax(256,gpu):qBound(512,(vramTotal*8+99)/100,2048));
+}
+
 void GenerationController::startNext()
 {
     if (closing || paused || workerStopping || finishingJob || modelSetupRunning || !active.isEmpty() || pending.isEmpty()) return;
     // Keep insertion order for equal priorities, even after repeated changes.
     qsizetype next=-1;
     int best=-2;
+    bool constrained=false;
     for (qsizetype i=0; i<pending.size(); ++i) {
         const auto job=jobs.constFind(pending.at(i).value("id").toString());
         if (!job->dependency.isEmpty() && jobs.constFind(job->dependency)->state!="Completed") continue;
+        if (!fitsMemory(job->request)) {
+            constrained=true;
+            continue;
+        }
         const int priority=job->priority;
         if (priority>best) {
             best=priority;
@@ -169,7 +206,13 @@ void GenerationController::startNext()
             if (best==1) break;
         }
     }
-    if (next<0) return;
+    if (next<0) {
+        if (constrained) {
+            releaseIdleWorker();
+            emit statusMessage(trKey("Waiting for available memory. Free RAM or VRAM, or cancel the job."));
+        }
+        return;
+    }
     const auto engine = pending.at(next).value("engine").toObject();
     const auto launch = resolveWorker(engine);
     if (workerRunning() && (worker->workingDirectory()!=launch.workingDirectory ||

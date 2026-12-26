@@ -114,7 +114,17 @@ Use **Variants → Keep variant** to name a preview before generating another. R
 
 In Edit selection, mark the range and choose **Selection effects → Fade in** or **Fade out**. Loop A plays the accepted mix and Loop B previews the effect. Choose **Accept edit** to save it. Gain changes linearly across the selected frames, identically on each channel. The source and samples outside the range stay intact. Locked sections reject changes. Undo and Redo also work after reopening the project.
 
-### Set queue priority
+### Memory and queue priority
+
+The desktop checks available RAM against the job’s desktop reserve. For
+CPU analysis it also allows for the adapter threshold. A chain needs room
+for the larger stage. Explicit CUDA jobs wait when free GPU memory is at
+or below the reserve. Automatic placement remains with the ACE worker.
+Jobs waiting for memory keep their priority and dependencies. A smaller
+independent job may start first. If no eligible job fits, Studio releases
+the idle worker and checks again on the next hardware sample. Free memory
+or cancel a job that cannot fit. Missing measurements leave admission to
+the worker, which checks its own resources before model execution.
 
 Select a waiting row in Queue and choose Low, Normal or High priority. Equal priorities run in submission order. The current job continues uninterrupted, and the table keeps its original row order. New jobs and retries start at Normal. Local clients with control permission can use job.priority. Job status and queue listings include the numeric priority.
 
