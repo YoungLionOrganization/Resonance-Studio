@@ -3,6 +3,8 @@
 #include <QJsonObject>
 #include <QString>
 
+class QFile;
+
 // PCM16 mono/stereo. Project timestamps are integer milliseconds at the UI boundary.
 class EditProject {
 public:
@@ -42,6 +44,7 @@ public:
     qint64 frame(qint64 ms) const { return (ms*rate()+500)/1000; }
     int rate() const { return doc["rate"].toInt(); }
     qint64 frames() const { return doc["frames"].toInteger(); }
+    bool openOriginal(QFile &audio) const;
     QString source() const { return doc["source"].toString(); }
     QString filename() const { return file; }
 private:

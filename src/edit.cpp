@@ -353,6 +353,15 @@ bool EditProject::writable(qint64 a, qint64 b) const {
     return true;
 }
 
+bool EditProject::openOriginal(QFile &audio) const {
+    if (audio.isOpen() || !QFileInfo(source()).isFile()) return false;
+    audio.setFileName(source());
+    Wave w;
+    if (w.read(audio) && matches(w,audio,doc) && audio.seek(0)) return true;
+    audio.close();
+    return false;
+}
+
 bool EditProject::render(const QString &dest, bool preview) const {
     const auto target=QFileInfo(dest).absoluteFilePath();
     if (!target.endsWith(".wav",Qt::CaseInsensitive) || QFileInfo(dest)==QFileInfo(source()) ||

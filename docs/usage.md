@@ -39,7 +39,13 @@ Open **Input tools → Edit selection**. Choose a library track or import a PCM1
 
 Drag across the waveform or enter 00:00:42.000 and 00:00:58.000. Write a description and the revised full lyrics, or select Instrumental. Check the engine and seed in the generation workspace first. Queue repaint sends the current mix to ACE with an explicit mask, one WAV output and the full project duration. The range is authoritative. A text request alone does not locate the second chorus. A model may process the full song.
 
-Use Loop A and Loop B to compare at the player position. Accept to commit the preview. Undo and Redo move the project cursor. Open edit restores the accepted state. Export writes the accepted mix to a new file. Choose WAV for native PCM or FLAC, MP3 or Opus with a local FFmpeg encoder. Encoded files exclude input metadata. WAV may retain existing source tags. Review those before sharing. Preview playback uses Qt media seeking and is not a sample-accurate monitoring clock. Cancel stops the owned job and may pause the queue. Close the dialog to resume the main queue.
+Choose **Loop original** for the project source, **Loop A** for the
+accepted mix or **Loop B** for the current preview. All three use the same
+selection. Switching during playback requests the previous position.
+Studio checks the original WAV against its project hash before opening it
+for playback. For a compressed import this is the preserved decoded WAV.
+
+Accept to commit the preview. Undo and Redo move the project cursor. Open edit restores the accepted state. Export writes the accepted mix to a new file. Choose WAV for native PCM or FLAC, MP3 or Opus with a local FFmpeg encoder. Encoded files exclude input metadata. WAV may retain existing source tags. Review those before sharing. Preview playback uses Qt media seeking and is not a sample-accurate monitoring clock. Cancel stops the owned job and may pause the queue. Close the dialog to resume the main queue.
 
 Studio saves the latest new preview in the private project as a reference
 to its existing audio patch and recipe. After an interruption, reopen the

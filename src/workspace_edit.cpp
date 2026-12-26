@@ -104,7 +104,14 @@ void Workspace::editSelection() {
     QDialog dialog(this);
     dialog.setWindowTitle(trKey("Edit selection")+" · "+QFileInfo(edit.source()).fileName());
     dialog.resize(760,540);
-    auto *layout=new QVBoxLayout(&dialog);
+    auto *outer=new QVBoxLayout(&dialog);
+    auto *scroll=new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *body=new QWidget;
+    scroll->setWidget(body);
+    outer->addWidget(scroll);
+    auto *layout=new QVBoxLayout(body);
     auto *wave=new Waveform(&dialog);
     const int duration=int((edit.frames()*1000+edit.rate()-1)/edit.rate());
     wave->view={duration,0,duration,0};
@@ -123,7 +130,10 @@ void Workspace::editSelection() {
     };
     auto *start=timeInput(duration>=58000?42000:0);
     auto *end=timeInput(qMin(duration,58000));
+    start->setAccessibleName(trKey("Selection start"));
+    end->setAccessibleName(trKey("Selection end"));
     auto *markers=new QComboBox;
+    markers->setAccessibleName(trKey("Saved sections"));
     markers->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     markers->setMinimumContentsLength(12);
     range->addWidget(markers,1);
@@ -136,6 +146,7 @@ void Workspace::editSelection() {
     auto *full=new QPushButton(trKey("Full track"));
     auto *snap=new QCheckBox(trKey("Snap to beat"));
     auto *tempo=new QSpinBox;
+    tempo->setAccessibleName("BPM");
     tempo->setRange(20,400);
     tempo->setSuffix(" BPM");
     tempo->setValue(120);
@@ -164,6 +175,8 @@ void Workspace::editSelection() {
     inst->setChecked(instrumental->isChecked());
     words->setDisabled(inst->isChecked());
     connect(inst,&QCheckBox::toggled,words,&QWidget::setDisabled);
+    prompt->setAccessibleName(trKey("Edit instructions"));
+    words->setAccessibleName(trKey("Revised lyrics"));
     layout->addWidget(new QLabel(trKey("Edit instructions")));
     layout->addWidget(prompt);
     layout->addWidget(inst);
@@ -180,15 +193,18 @@ void Workspace::editSelection() {
     auto *analysis=button("Local analysis");
     auto *run=button("Queue repaint");
     auto *cancel=button("Cancel");
+    auto *stem=button("Replace stem");
+    auto *effects=button("Selection effects");
+    auto *effectsMenu=new QMenu(effects);
+    effects->setMenu(effectsMenu);
+    actions=new QHBoxLayout;
+    layout->addLayout(actions);
+    auto *original=button("Loop original");
     auto *a=button("Loop A");
     auto *b=button("Loop B");
     auto *stop=button("Stop");
     actions=new QHBoxLayout;
     layout->addLayout(actions);
-    auto *stem=button("Replace stem");
-    auto *effects=button("Selection effects");
-    auto *effectsMenu=new QMenu(effects);
-    effects->setMenu(effectsMenu);
     auto *accept=button("Accept edit");
     auto *undo=button("Undo");
     auto *redo=button("Redo");
@@ -202,6 +218,7 @@ void Workspace::editSelection() {
     layout->addWidget(status);
     const auto before=temp.filePath("before.wav"), after=temp.filePath("after.wav");
     QAudioOutput output;
+    std::unique_ptr<QFile> reference;
     QMediaPlayer player;
     player.setAudioOutput(&output);
     auto reset=[&] {
@@ -283,14 +300,43 @@ void Workspace::editSelection() {
         markers->setCurrentIndex(row?row:markers->count()-1);
         status->setText(trKey("Edit saved"));
     });
-    auto play=[&](const QString &file) {
+    auto writeAudio=[&](auto operation,const QString &error,QString operationName={}) {
+        QProgressDialog progress(operationName.isEmpty()?trKey("Encoding audio"):operationName,trKey("Cancel"),0,0,&dialog);
+        progress.setWindowTitle(operationName.isEmpty()?trKey("Export"):operationName);
+        progress.setMinimumDuration(0);
+        bool ok=false;
+        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
+        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
+        thread->start();
+        progress.exec();
+        if (!thread->isFinished()) thread->requestInterruption();
+        thread->wait();
+        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
+        return ok && (operationName.isEmpty() || !progress.wasCanceled());
+    };
+    auto play=[&](const QString &file,bool source=false) {
         if (wave->end<=wave->start) return;
         const auto pos=player.position();
         const auto seek=player.playbackState()==QMediaPlayer::PlayingState && pos>=wave->start && pos<wave->end ? pos : wave->start;
-        player.setSource(QUrl::fromLocalFile(file));
+        if (source) {
+            std::unique_ptr<QFile> checked;
+            if (!writeAudio([&checked,&edit] {
+                    auto audio=std::make_unique<QFile>();
+                    if (!edit.openOriginal(*audio)) return false;
+                    audio->moveToThread(qApp->thread());
+                    checked=std::move(audio);
+                    return true;
+                },trKey("Edit unavailable"),trKey("Checking original audio"))) return;
+            player.setSourceDevice(checked.get(),QUrl::fromLocalFile(file));
+            reference=std::move(checked);
+        } else {
+            player.setSource(QUrl::fromLocalFile(file));
+            reference.reset();
+        }
         player.setPosition(seek);
         player.play();
     };
+    connect(original,&QPushButton::clicked,&dialog,[&]{ play(edit.source(),true); });
     connect(a,&QPushButton::clicked,&dialog,[&]{ play(before); });
     connect(b,&QPushButton::clicked,&dialog,[&]{ play(after); });
     connect(stop,&QPushButton::clicked,&player,&QMediaPlayer::stop);
@@ -310,7 +356,7 @@ void Workspace::editSelection() {
     });
     qint64 base=0;
     auto busy=[&](bool active) {
-        for (QWidget *widget : QList<QWidget*>{variants,analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem,effects})
+        for (QWidget *widget : QList<QWidget*>{original,variants,analysis,markers,saveMarker,start,end,wave,run,undo,redo,prompt,words,inst,stem,effects})
             widget->setDisabled(active);
         words->setDisabled(active || inst->isChecked());
         cancel->setEnabled(active);
@@ -428,20 +474,6 @@ void Workspace::editSelection() {
         status->setText(trKey("Full mix on CPU"));
         if (!controller.enqueue(request)) { job.clear(); busy(false); status->setText(trKey("Failed")); }
     });
-    auto writeAudio=[&](auto operation,const QString &error,bool mixing=false) {
-        QProgressDialog progress(mixing?trKey("Mix aligned tracks"):trKey("Encoding audio"),trKey("Cancel"),0,0,&dialog);
-        progress.setWindowTitle(mixing?trKey("Mix aligned tracks"):trKey("Export"));
-        progress.setMinimumDuration(0);
-        bool ok=false;
-        std::unique_ptr<QThread> thread(QThread::create([operation,&ok] { ok=operation(); }));
-        connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
-        thread->start();
-        progress.exec();
-        if (!thread->isFinished()) thread->requestInterruption();
-        thread->wait();
-        if (!ok && !progress.wasCanceled()) QMessageBox::warning(&dialog,windowTitle(),error);
-        return ok && !(mixing && progress.wasCanceled());
-    };
     auto queueRepaint=[&](int extra) {
         if (!extra && !edit.writable(edit.frame(wave->start),wave->end==duration?edit.frames():edit.frame(wave->end))) {
             status->setText(trKey("Check range and section locks"));
@@ -679,7 +711,7 @@ void Workspace::editSelection() {
         auto candidate=edit;
         if (!writeAudio([&candidate,tracks,left,right,unlock,after] {
                 return candidate.proposeTracks(tracks,left,right,unlock) && candidate.render(after,true);
-            },trKey("Stem mix rejected"),true)) return;
+            },trKey("Stem mix rejected"),trKey("Mix aligned tracks"))) return;
         if (!candidate.autosavePreview()) return failed();
         edit=std::move(candidate);
         b->setEnabled(true);

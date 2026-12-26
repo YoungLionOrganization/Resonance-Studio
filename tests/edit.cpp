@@ -281,7 +281,13 @@ int main() {
         CHECK(reopened.accept() && reopened.render(dest));
         CHECK(read(dest).left(44+rate*channels)==original.left(44+rate*channels));
         const auto moved=dir.filePath("moved.wav");
+        QFile reference;
+        CHECK(reopened.openOriginal(reference) && reference.readAll()==original);
+        reference.close();
         CHECK(QFile::rename(src,moved));
+        CHECK(QFile::copy(gen,src));
+        CHECK(!reopened.openOriginal(reference) && !reference.isOpen());
+        CHECK(QFile::remove(src));
         CHECK(!reopened.open(db) && !reopened.open(db,gen));
         CHECK(reopened.open(db,moved) && reopened.render(dest));
         CHECK(reopened.open(db) && reopened.source()==QFileInfo(moved).canonicalFilePath());
