@@ -25,6 +25,23 @@ QByteArray readFile(const QString &path)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
 }
 
+void displayResources(QTableWidget *table,const HardwareSample &sample)
+{
+    const auto memory=[](qint64 mib) {
+        return mib<0?QString("—"):QLocale().toString(mib)+" MiB";
+    };
+    const auto available=sample.vramUsedMiB>=0 && sample.vramTotalMiB>=sample.vramUsedMiB ?
+        sample.vramTotalMiB-sample.vramUsedMiB : -1;
+    const QStringList values{memory(sample.ramAvailableMiB),memory(sample.swapAvailableMiB),
+        memory(available),sample.gpuUtilization<0?QString("—"):QLocale().toString(sample.gpuUtilization)+"%",
+        sample.gpuName,sample.driverVersion};
+    for (int row=0;row<values.size();++row) {
+        auto *cell=table->item(row,1);
+        const auto text=values[row].isEmpty()?QString("—"):values[row];
+        if (cell->text()!=text) cell->setText(text);
+    }
+}
+
 QTableWidget *makeTable(int columns)
 {
     auto *table = new QTableWidget(0, columns);
@@ -161,7 +178,9 @@ void Workspace::applyProfile(const QString &id)
 void Workspace::setupHardwareMonitor()
 {
     if (QCoreApplication::arguments().contains("--smoke-test")) return;
-    hardwareMonitor = new HardwareMonitor(this, [this](const HardwareSample &s) {
+    auto *readings=findChild<QTableWidget*>("resourceReadings");
+    hardwareMonitor = new HardwareMonitor(this, [this,readings](const HardwareSample &s) {
+        displayResources(readings,s);
         latestHardware=s;
         const int freeVram=s.vramUsedMiB>=0 && s.vramTotalMiB>=s.vramUsedMiB ?
             s.vramTotalMiB-s.vramUsedMiB : -1;
@@ -483,6 +502,23 @@ void Workspace::setupDocks()
     tabs->addTab(parameterPage("source"), QString{});
     bind("Source", [tabs](const QString &s) { tabs->setTabText(2, s); });
     advancedDock = dock("Advanced settings", "advancedDock", tabs, Qt::RightDockWidgetArea);
+    auto *readings=makeTable(2);
+    readings->setObjectName("resourceReadings");
+    readings->horizontalHeader()->hide();
+    readings->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);
+    readings->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    for (const auto *key : {"Available RAM","Available swap","Available VRAM","GPU usage","GPU model","GPU driver"}) {
+        const int row=readings->rowCount();
+        readings->insertRow(row);
+        auto *label=new QTableWidgetItem;
+        readings->setItem(row,0,label);
+        readings->setItem(row,1,new QTableWidgetItem);
+        bind(key,[label](const QString &s){ label->setText(s); });
+    }
+    displayResources(readings,{});
+    bind("Resource monitor",[readings](const QString &s){ readings->setAccessibleName(s); });
+    auto *resources=dock("Resource monitor","resourceDock",readings,Qt::RightDockWidgetArea);
+    resources->hide();
     auto *log = engineLog = new QPlainTextEdit;
     log->setMaximumBlockCount(5000);
     log->setReadOnly(true);
@@ -847,6 +883,10 @@ void Workspace::resetLayout()
     tabifyDockWidget(libraryDock, queueDock);
     tabifyDockWidget(libraryDock, trackDock);
     tabifyDockWidget(libraryDock, advancedDock);
+    auto *resources=findChild<QDockWidget*>("resourceDock");
+    resources->setFloating(false);
+    tabifyDockWidget(libraryDock,resources);
+    resources->hide();
     libraryDock->raise();
     logDock->setFloating(false);
     addDockWidget(Qt::BottomDockWidgetArea, logDock);
@@ -912,6 +952,10 @@ void Workspace::setupMenus()
     auto *generation = menu("Generation");
     auto *generate = action("Generate", [this] { enqueue(); });
     generation->addAction(generate);
+    auto *editAudio=action("Edit selection", [this] { editSelection(); });
+    editAudio->setObjectName("editSelectionAction");
+    editAudio->setShortcut(QKeySequence("Ctrl+Shift+E"));
+    generation->addAction(editAudio);
     cancelAction = action("Cancel", [this] { cancelJob(); });
     resumeAction = action("Resume", [this] { controller.setQueuePaused(false); });
     generation->addAction(cancelAction);
@@ -946,7 +990,10 @@ void Workspace::setupMenus()
     engine->addAction(action("ACE-Step repository", [this] { chooseRepository(); }));
     engine->addAction(action("Refresh models", [this] { refreshModels(); }));
     engine->addAction(action("Runtime setup", [this] { showRuntimeSetup(); }));
-    engine->addAction(action("Model manager", [this] { showModelManager(); }));
+    auto *models=action("Model manager", [this] { showModelManager(); });
+    models->setObjectName("modelManagerAction");
+    models->setShortcut(QKeySequence("Ctrl+Shift+M"));
+    engine->addAction(models);
     engine->addAction(action("Apply model defaults", [this] { applyModelDefaults(); }));
     engine->addAction(action("Engine settings", [this] { chooseEngineSettings(); }));
     engine->addAction(action("Unload model", [this] {
@@ -981,11 +1028,13 @@ void Workspace::setupMenus()
             if (auto *check = qobject_cast<QCheckBox *>(fields.value(key))) check->setChecked(false);
     }));
     inputs->addAction(action("Source", [this] { showSource(); }));
-    inputs->addAction(action("Edit selection", [this] { editSelection(); }));
+    inputs->addAction(editAudio);
     auto *inputButton = new QToolButton(bar);
     bind("Input tools", [inputButton](const QString &s) { inputButton->setText(s); });
     inputButton->setMenu(inputs);
     inputButton->setPopupMode(QToolButton::InstantPopup);
+    inputButton->setFocusPolicy(Qt::StrongFocus);
+    profileButton->setFocusPolicy(Qt::StrongFocus);
     bar->addWidget(inputButton);
     bar->addSeparator();
     for (auto *item : {libraryDock, queueDock, trackDock, advancedDock, logDock}) {
@@ -998,6 +1047,17 @@ void Workspace::setupMenus()
             bar->addAction(show);
         }
     }
+    auto *resources=findChild<QDockWidget*>("resourceDock");
+    auto *toggle=resources->toggleViewAction();
+    toggle->setShortcut(QKeySequence("Ctrl+Shift+R"));
+    view->addAction(toggle);
+    view->addAction(bar->toggleViewAction());
+    connect(toggle,&QAction::triggered,resources,[resources](bool on) {
+        if (on) {
+            resources->raise();
+            resources->widget()->setFocus(Qt::ShortcutFocusReason);
+        }
+    });
     auto *spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
@@ -1241,6 +1301,28 @@ void Workspace::showSource()
 bool Workspace::smokeTest()
 {
     resetLayout();
+    auto *resources=findChild<QDockWidget*>("resourceDock");
+    auto *readings=findChild<QTableWidget*>("resourceReadings");
+    auto *editAction=findChild<QAction*>("editSelectionAction");
+    auto *modelsAction=findChild<QAction*>("modelManagerAction");
+    if (!resources || !resources->isHidden() || !readings || readings->rowCount()!=6 ||
+        !editAction || editAction->shortcut().isEmpty() || !modelsAction ||
+        modelsAction->shortcut().isEmpty() || resources->toggleViewAction()->shortcut().isEmpty()) return false;
+    if (readings->item(0,1)->text()!="—") return false;
+    HardwareSample sample;
+    sample.ramAvailableMiB=300;
+    sample.vramTotalMiB=512;
+    sample.vramUsedMiB=432;
+    displayResources(readings,sample);
+    if (readings->item(0,1)->text()!=QLocale().toString(300)+" MiB" ||
+        readings->item(2,1)->text()!=QLocale().toString(80)+" MiB" ||
+        readings->item(3,1)->text()!="—") return false;
+    displayResources(readings,{});
+    if (readings->item(2,1)->text()!="—") return false;
+    resources->toggleViewAction()->trigger();
+    if (resources->isHidden()) return false;
+    resetLayout();
+    if (!resources->isHidden()) return false;
     if (schema.isEmpty() || fields.size() != schema.size()) return false;
     if (!tabifiedDockWidgets(libraryDock).contains(trackDock) ||
         dockWidgetArea(logDock) != Qt::BottomDockWidgetArea) return false;
@@ -1255,6 +1337,9 @@ bool Workspace::smokeTest()
     for (const auto &code : {"tr", "az", "en"}) {
         setLanguage(QString::fromLatin1(code));
         if (dictionary.isEmpty() || project() != snapshot) return false;
+        if (readings->accessibleName()!=trKey("Resource monitor") ||
+            readings->item(0,0)->text()!=trKey("Available RAM") ||
+            editAction->text()!=trKey("Edit selection") || modelsAction->text()!=trKey("Model manager")) return false;
     }
     // Exercise the popup with actual mouse-move events, not merely a QSS
     // selector check. Hover must highlight the row without committing it.

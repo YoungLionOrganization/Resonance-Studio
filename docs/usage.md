@@ -352,3 +352,16 @@ original random seed setting. Results may differ on another run. Reselect
 any source and reference files before submitting. Studio excludes those
 file paths, local engine configuration, generated media and diagnostic logs.
 Older records without a project cannot be exported this way.
+
+### Workspace shortcuts and resource readings
+
+Use **Generation → Edit selection** (Ctrl+Shift+E) or **Engine → Model
+manager** (Ctrl+Shift+M). Input tools on the toolbar still opens the editor.
+Use the platform Command modifier on macOS in place of Ctrl.
+
+**View → Resource monitor** (Ctrl+Shift+R) opens the dock and puts keyboard
+focus on its readings. Available RAM, swap and GPU memory use MiB. GPU
+usage, model and driver depend on hardware detection. A dash means that
+the current sample has no reading. Swap does not increase the memory
+budget. Use View to restore a hidden toolbar. Reset layout hides the
+resource dock and returns the main panels to their default positions.
