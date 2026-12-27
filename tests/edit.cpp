@@ -291,6 +291,21 @@ int main() {
         CHECK(!reopened.open(db) && !reopened.open(db,gen));
         CHECK(reopened.open(db,moved) && reopened.render(dest));
         CHECK(reopened.open(db) && reopened.source()==QFileInfo(moved).canonicalFilePath());
+        const auto savedMix=read(dest);
+        const auto aborted=dir.filePath("cancelled.wav");
+        bool published=false;
+        auto *exporter=QThread::create([&] {
+            QThread::currentThread()->requestInterruption();
+            published=reopened.render(aborted) || reopened.render(dest);
+            for (QString suffix : {"flac","mp3","opus"})
+                published |= EditProject::encodeMix(dest,aborted+"."+suffix);
+        });
+        exporter->start();
+        exporter->wait();
+        delete exporter;
+        CHECK(!published && !QFile::exists(aborted) && read(dest)==savedMix);
+        for (QString suffix : {"flac","mp3","opus"})
+            CHECK(!QFile::exists(aborted+"."+suffix));
         if (!QStandardPaths::findExecutable("ffmpeg").isEmpty()) {
             CHECK(!EditProject::encodeMix(dest,dir.filePath("bad.avi")));
             for (QString suffix : {"flac","mp3","opus"}) {

@@ -229,6 +229,7 @@ bool EditProject::merge(const QString &first, const QString &second, const QStri
 }
 
 bool EditProject::encodeMix(const QString &accepted, const QString &dest) {
+    if (QThread::currentThread()->isInterruptionRequested()) return false;
     const QFileInfo target(dest);
     const auto suffix=target.suffix().toLower();
     QString codec;
@@ -400,7 +401,7 @@ bool EditProject::render(const QString &dest, bool preview) const {
         }
         if (hash.result().toHex()!=key.toLatin1()) return false;
     }
-    return out.commit();
+    return !QThread::currentThread()->isInterruptionRequested() && out.commit();
 }
 
 bool EditProject::propose(const QString &audio, qint64 a, qint64 b, qint64 expected, QJsonObject recipe) {
