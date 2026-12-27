@@ -102,6 +102,8 @@
   "Genre": "Tür",
   "Save only": "Yalnızca kaydet",
   "FLAC with song details": "Şarkı bilgileriyle FLAC",
+  "MP3 with song details": "Şarkı bilgileriyle MP3",
+  "Opus with song details": "Şarkı bilgileriyle Opus",
   "Enter song details and limit lyrics to 65536 characters.": "Şarkı bilgilerini girin ve sözleri 65536 karakterle sınırlayın.",
   "Lyrics": "Şarkı sözleri",
   "Instrumental": "Enstrümantal",

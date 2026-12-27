@@ -223,7 +223,10 @@ void Workspace::editSong()
     exportMode->addItem(trKey("Save only"));
     exportMode->addItem("JSON");
     const auto suffix=QFileInfo(path).suffix().toLower();
-    if (suffix=="wav" || suffix=="flac") exportMode->addItem(trKey("FLAC with song details"));
+    const bool lossless=suffix=="wav" || suffix=="flac";
+    if (lossless) exportMode->addItem(trKey("FLAC with song details"),"flac");
+    if (lossless || suffix=="mp3") exportMode->addItem(trKey("MP3 with song details"),"mp3");
+    if (lossless || suffix=="opus") exportMode->addItem(trKey("Opus with song details"),"opus");
     form.addRow(trKey("Export"),exportMode);
     auto *buttons=new QDialogButtonBox;
     buttons->addButton(trKey("Cancel"),QDialogButtonBox::RejectRole);
@@ -254,11 +257,13 @@ void Workspace::editSong()
     if (dialog.exec()!=QDialog::Accepted) return;
     statusBar()->showMessage(trKey("Saved"),5000);
     if (exportMode->currentIndex()==0) return;
-    if (exportMode->currentIndex()==2) {
+    if (exportMode->currentIndex()>=2) {
         const auto published=selectedAudio(true)["song"].toObject()["fields"].toObject();
-        auto output=QFileDialog::getSaveFileName(this,trKey("FLAC with song details"),{},"FLAC (*.flac)");
+        const auto format=exportMode->currentData().toString();
+        auto output=QFileDialog::getSaveFileName(this,exportMode->currentText(),{},
+                format.toUpper()+" (*."+format+")");
         if (output.isEmpty()) return;
-        if (!output.endsWith(".flac",Qt::CaseInsensitive)) output+=".flac";
+        if (!output.endsWith("."+format,Qt::CaseInsensitive)) output+="."+format;
         if (QFileInfo::exists(output) || QFileInfo(output).isSymLink()) {
             QMessageBox::warning(this,windowTitle(),trKey("Choose a new file name"));
             return;
@@ -267,7 +272,7 @@ void Workspace::editSong()
         progress.setMinimumDuration(0);
         bool ok=false;
         std::unique_ptr<QThread> thread(QThread::create([path,published,output,&ok] {
-            ok=AudioLibrary::taggedFlac(path,published,output);
+            ok=AudioLibrary::taggedAudio(path,published,output);
         }));
         connect(thread.get(),&QThread::finished,&progress,&QDialog::accept);
         thread->start();

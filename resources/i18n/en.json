@@ -102,6 +102,8 @@
   "Genre": "Genre",
   "Save only": "Save only",
   "FLAC with song details": "FLAC with song details",
+  "MP3 with song details": "MP3 with song details",
+  "Opus with song details": "Opus with song details",
   "Enter song details and limit lyrics to 65536 characters.": "Enter song details and limit lyrics to 65536 characters.",
   "Lyrics": "Lyrics",
   "Instrumental": "Instrumental",

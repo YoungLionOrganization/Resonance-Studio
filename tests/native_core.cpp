@@ -196,14 +196,35 @@ int main(int argc, char **argv)
         const auto tagged=root.filePath("Müzik tagged.flac");
         auto invalid=withArt;
         invalid["project"]=historyDraft;
-        CHECK(!AudioLibrary::taggedFlac(spaced,invalid,tagged));
-        CHECK(AudioLibrary::taggedFlac(spaced,withArt,tagged));
-        CHECK(!AudioLibrary::taggedFlac(spaced,withArt,tagged));
+        CHECK(!AudioLibrary::taggedAudio(spaced,invalid,tagged));
+        CHECK(AudioLibrary::taggedAudio(spaced,withArt,tagged));
+        CHECK(!AudioLibrary::taggedAudio(spaced,withArt,tagged));
         QProcess decode;
         decode.start("ffmpeg",{"-v","error","-i",tagged,"-map","0:a:0","-f","s16le","pipe:1"});
         CHECK(decode.waitForFinished() && decode.exitCode()==0 && decode.readAll()==wave.mid(44));
+        for (QString extension : {"mp3","opus"}) {
+            const auto encoded=root.filePath("Yeni şarkı."+extension);
+            CHECK(AudioLibrary::taggedAudio(spaced,withArt,encoded));
+            CHECK(!AudioLibrary::taggedAudio(spaced,withArt,encoded));
+            QProcess verify;
+            verify.start("ffmpeg",{"-v","error","-i",encoded,"-map","0:v:0","-c","copy","-f","image2pipe","pipe:1"});
+            CHECK(verify.waitForFinished() && verify.exitCode()==0 && verify.readAll()==png);
+            const auto retagged=root.filePath("Retagged."+extension);
+            CHECK(AudioLibrary::taggedAudio(encoded,{{"title","New title"}},retagged));
+            const auto packetHash=[](const QString &input) {
+                QProcess hash;
+                hash.start("ffmpeg",{"-v","error","-i",input,"-map","0:a:0","-c","copy",
+                                    "-f","hash","-hash","sha256","pipe:1"});
+                if (!hash.waitForFinished() || hash.exitCode()!=0) return QByteArray{};
+                return hash.readAllStandardOutput();
+            };
+            const auto fingerprint=packetHash(encoded);
+            CHECK(!fingerprint.isEmpty() && packetHash(retagged)==fingerprint);
+            const auto filtered=root.filePath("Şarkı plain."+extension);
+            CHECK(AudioLibrary::taggedAudio(tagged,song,filtered));
+        }
         const auto clean=root.filePath("clean.flac");
-        CHECK(AudioLibrary::taggedFlac(tagged,{{"title","Only title"}},clean));
+        CHECK(AudioLibrary::taggedAudio(tagged,{{"title","Only title"}},clean));
         QProcess probe;
         probe.start("ffprobe",{"-v","error","-show_format","-show_streams","-of","json",clean});
         CHECK(probe.waitForFinished() && probe.exitCode()==0);

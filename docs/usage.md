@@ -255,10 +255,13 @@ export includes the cover in `fields.cover` with type, SHA-256 digest and
 base64 data. **Remove image** followed by Save clears the stored artwork.
 Neither operation changes the original image or tags the audio file.
 
-For a PCM16 WAV or FLAC library recording choose **Export → FLAC with song
-details**. Review the fields before saving. Local FFmpeg and ffprobe are
-required. The new FLAC carries the displayed song text, lyrics and optional
-PNG artwork. Existing FLAC audio is copied without re-encoding. Studio
+For a PCM16 WAV or FLAC library recording, open Song details and choose
+FLAC, MP3 or Opus in **Export**. Review the fields before saving. Local
+FFmpeg and ffprobe are required. The new recording carries the displayed
+song text, lyrics and optional PNG artwork. Matching FLAC, MP3 and Opus inputs and outputs
+copy the audio without re-encoding. When encoding from lossless input,
+MP3 uses libmp3lame at quality 2 and Opus uses
+libopus at 160 kb/s. Both are lossy. Studio
 discards old tags, chapters and pictures, then verifies the new tags and
 picture before publishing the file. If verification fails, the saved
 library details remain available. Choose JSON for other input formats.

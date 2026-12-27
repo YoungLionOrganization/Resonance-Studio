@@ -1,3 +1,4 @@
+#include <QDataStream>
 #include <QElapsedTimer>
 #include <QThread>
 #include <QTemporaryDir>
@@ -387,22 +388,25 @@ bool writeAsset(const QString &path,const QByteArray &bytes)
 }
 }
 
-bool AudioLibrary::taggedFlac(const QString &source,const QJsonObject &fields,const QString &path)
+bool AudioLibrary::taggedAudio(const QString &source,const QJsonObject &fields,const QString &path)
 {
     const QFileInfo input(source), target(path);
     const auto format=input.suffix().toLower();
-    if (!input.isFile() || (format!="wav" && format!="flac") || fields.isEmpty() ||
-        !validFields(fields) || target.suffix().toLower()!="flac" || target.exists() ||
+    const auto codec=target.suffix().toLower();
+    if (codec!="flac" && codec!="mp3" && codec!="opus") return false;
+    const bool copy=format==codec;
+    const auto demuxer=format=="opus"?QString("ogg"):format;
+    if (!input.isFile() || (!copy && format!="wav" && format!="flac") || fields.isEmpty() ||
+        !validFields(fields) || target.exists() ||
         target.isSymLink()) return false;
-    if (format=="wav") {
-        QByteArray codec;
-        if (!runMediaTool("ffprobe",{"-v","error","-protocol_whitelist","file","-f","wav",
-                "-select_streams","a:0","-show_entries","stream=codec_name","-of","csv=p=0",
-                input.absoluteFilePath()},&codec) || codec.trimmed()!="pcm_s16le") return false;
-    }
+    QByteArray inputCodec;
+    if (!runMediaTool("ffprobe",{"-v","error","-protocol_whitelist","file","-f",demuxer,
+            "-select_streams","a:0","-show_entries","stream=codec_name","-of","csv=p=0",
+            input.absoluteFilePath()},&inputCodec) ||
+        inputCodec.trimmed()!=(format=="wav"?QByteArray("pcm_s16le"):format.toLatin1())) return false;
     QTemporaryDir stage(target.absolutePath()+"/.song-XXXXXX");
     if (!stage.isValid()) return false;
-    const auto output=stage.filePath("track.flac");
+    const auto output=stage.filePath("track."+codec);
     const auto metadata=stage.filePath("details.ffmeta");
     const auto cover=coverBytes(fields["cover"].toObject());
     auto text=fields;
@@ -417,18 +421,34 @@ bool AudioLibrary::taggedFlac(const QString &source,const QJsonObject &fields,co
         }
         data+='\n';
     }
+    // Ogg Opus carries a FLAC picture block in its Vorbis comments.
+    if (codec=="opus" && !cover.isEmpty()) {
+        const auto size=QImage::fromData(cover,"PNG").size();
+        QByteArray picture;
+        QDataStream binary(&picture,QIODevice::WriteOnly);
+        binary.setByteOrder(QDataStream::BigEndian);
+        binary << quint32(3) << quint32(9);
+        binary.writeRawData("image/png",9);
+        binary << quint32(0) << quint32(size.width()) << quint32(size.height())
+               << quint32(32) << quint32(0) << quint32(cover.size());
+        picture.append(cover);
+        data+="METADATA_BLOCK_PICTURE="+picture.toBase64()+'\n';
+    }
     if (!writeAsset(metadata,data)) return false;
-    QStringList args{"-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file","-f",format,
+    QStringList args{"-nostdin","-v","error","-xerror","-n","-protocol_whitelist","file","-f",demuxer,
                      "-i",input.absoluteFilePath(),"-f","ffmetadata","-i",metadata};
-    if (!cover.isEmpty()) {
+    const bool attach=!cover.isEmpty() && codec!="opus";
+    if (attach) {
         const auto png=stage.filePath("art.png");
         if (!writeAsset(png,cover)) return false;
         args << "-f" << "image2" << "-i" << png;
     }
     args += QStringList{"-map","0:a:0",
                      "-map_metadata","1","-map_metadata:s","-1","-map_chapters","-1",
-                     "-c:a",format=="flac" ? "copy" : "flac"};
-    if (!cover.isEmpty()) {
+                     "-c:a",copy?"copy":codec=="opus"?"libopus":codec=="mp3"?"libmp3lame":"flac"};
+    if (!copy && codec=="mp3") args << "-q:a" << "2";
+    if (!copy && codec=="opus") args << "-b:a" << "160k";
+    if (attach) {
         args << "-map" << "2:v:0" << "-c:v" << "copy" << "-disposition:v" << "attached_pic";
     }
     args << output;
@@ -438,10 +458,12 @@ bool AudioLibrary::taggedFlac(const QString &source,const QJsonObject &fields,co
             "format_tags:stream=codec_name:stream_tags",output},&json)) return false;
     const auto probe=QJsonDocument::fromJson(json).object();
     auto tags=probe["format"].toObject()["tags"].toObject();
-    tags.remove("encoder");
     const auto streams=probe["streams"].toArray();
-    if (tags!=text || streams.size()!=(cover.isEmpty()?1:2) ||
-        streams.first().toObject()["codec_name"]!="flac") return false;
+    if (streams.size()!=(cover.isEmpty()?1:2) ||
+        streams.first().toObject()["codec_name"]!=codec) return false;
+    if (codec=="opus") tags=streams.first().toObject()["tags"].toObject();
+    tags.remove("encoder");
+    if (tags!=text) return false;
     if (!cover.isEmpty()) {
         QByteArray png;
         if (!runMediaTool("ffmpeg",{"-nostdin","-v","error","-i",output,"-map","0:v:0",
