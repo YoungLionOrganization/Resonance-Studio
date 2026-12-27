@@ -94,7 +94,8 @@ private:
     void appendAudio(const QJsonObject &audio);
     void setupLibrary();
     void editSelection();
-    void refreshLibrary();
+    void refreshLibrary(int page=-1);
+    int selectedLibraryIndex() const;
     void filterLibrary();
     void importHistory();
     QJsonObject selectedAudio(bool details=false) const;
@@ -124,6 +125,9 @@ private:
     QLineEdit *sourceAudio{}, *referenceAudio{};
     QTableWidget *queueTable{}, *libraryTable{};
     QLineEdit *librarySearch{};
+    QPushButton *historyBack{}, *historyForward{};
+    QLabel *historyPosition{};
+    int historyPage=0;
     std::unique_ptr<AudioLibrary> audioLibrary;
     AudioPlayer *audioPlayer{};
     HardwareMonitor *hardwareMonitor{};

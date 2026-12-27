@@ -21,7 +21,11 @@ void Workspace::setupLibrary()
     refreshLibrary();
 }
 
-void Workspace::refreshLibrary()
+namespace {
+constexpr int pageSize=100;
+}
+
+void Workspace::refreshLibrary(int page)
 {
     if (!audioLibrary) return;
     // A new recording may already have shifted every index in the backing array.
@@ -33,31 +37,57 @@ void Workspace::refreshLibrary()
     libraryTable->setUpdatesEnabled(false);
     libraryTable->setRowCount(0);
     const auto &records = audioLibrary->records();
-    libraryTable->setRowCount(records.size());
-    int row = 0, restoreRow = -1;
-    for (const auto &entry : records) {
-        const auto record = entry.toObject();
+    const bool paged=records.size()>pageSize;
+    const auto query=paged?librarySearch->text().trimmed():QString{};
+    QList<int> matches;
+    int selectedIndex=-1;
+    for (int index=0;index<records.size();++index) {
+        if (!query.isEmpty() || !previous.isEmpty()) {
+            const auto record=records.at(index).toObject();
+            const auto path=record["path"].toString();
+            if (!query.isEmpty() && !record["title"].toString().contains(query,Qt::CaseInsensitive) &&
+                !path.contains(query,Qt::CaseInsensitive)) continue;
+            if (page<0 && !previous.isEmpty() && path==previous) selectedIndex=matches.size();
+        }
+        matches.append(index);
+    }
+    const int count=int(matches.size());
+    const int pages=qMax(1,(count+pageSize-1)/pageSize);
+    historyPage=selectedIndex>=0?selectedIndex/pageSize:qBound(0,page,pages-1);
+    historyBack->setVisible(paged);
+    historyPosition->setVisible(paged);
+    historyForward->setVisible(paged);
+    historyBack->setEnabled(historyPage>0);
+    historyForward->setEnabled(historyPage+1<pages);
+    historyPosition->setText(QLocale().toString(historyPage+1)+" / "+QLocale().toString(pages));
+    const int offset=historyPage*pageSize;
+    libraryTable->setRowCount(qMin(pageSize,count-offset));
+    for (int row=0;row<libraryTable->rowCount();++row) {
+        const int index=matches.at(offset+row);
+        const auto record = records.at(index).toObject();
         const auto name = record.value("title").toString();
         const auto path = record.value("path").toString();
         auto *item = new QTableWidgetItem(name.isEmpty() ? QFileInfo(path).baseName() : name);
-        item->setData(Qt::UserRole, row);
+        item->setData(Qt::UserRole, index);
         item->setToolTip(path);
         libraryTable->setItem(row, 0, item);
         libraryTable->setItem(row, 1, new QTableWidgetItem(QFileInfo(path).suffix().toUpper()));
         libraryTable->setItem(row, 2, new QTableWidgetItem(record.value("date").toString().replace('T', ' ').left(16)));
         const auto meta = record.value("meta").toObject().value("metas").toObject();
         libraryTable->setItem(row, 3, new QTableWidgetItem(meta.value("bpm").toVariant().toString()));
-        if (!previous.isEmpty() && path == previous) restoreRow = row;
-        ++row;
     }
-    filterLibrary();
-    if (restoreRow >= 0 && !libraryTable->isRowHidden(restoreRow))
-        libraryTable->selectRow(restoreRow);
+    if (!paged) filterLibrary();
+    if (selectedIndex>=0 && !libraryTable->isRowHidden(selectedIndex-offset))
+        libraryTable->selectRow(selectedIndex-offset);
     libraryTable->setUpdatesEnabled(updates);
 }
 
 void Workspace::filterLibrary()
 {
+    if (audioLibrary && audioLibrary->records().size()>pageSize) {
+        refreshLibrary();
+        return;
+    }
     const auto query = librarySearch->text().trimmed();
     const auto current = libraryTable->currentRow();
     const bool updates = libraryTable->updatesEnabled();
@@ -71,6 +101,13 @@ void Workspace::filterLibrary()
     if (current >= 0 && libraryTable->isRowHidden(current))
         libraryTable->selectionModel()->clear();
     libraryTable->setUpdatesEnabled(updates);
+}
+
+int Workspace::selectedLibraryIndex() const
+{
+    const int row=libraryTable->currentRow();
+    const auto *item=row>=0 && !libraryTable->isRowHidden(row)?libraryTable->item(row,0):nullptr;
+    return item?item->data(Qt::UserRole).toInt():-1;
 }
 
 QJsonObject Workspace::selectedAudio(bool details) const
@@ -247,8 +284,8 @@ void Workspace::editSong()
             return;
         }
         // A completed job may have shifted the selected record while editing.
-        const auto row=libraryTable->currentRow();
-        if (selectedAudio()["path"]!=path || !audioLibrary->setSong(row,expected,values)) {
+        const auto index=selectedLibraryIndex();
+        if (selectedAudio()["path"]!=path || !audioLibrary->setSong(index,expected,values)) {
             QMessageBox::warning(&dialog,windowTitle(),trKey("Could not save file."));
             return;
         }
@@ -287,6 +324,6 @@ void Workspace::editSong()
     auto dest=QFileDialog::getSaveFileName(this,trKey("Song details"),{},"JSON (*.json)");
     if (dest.isEmpty()) return;
     if (!dest.endsWith(".json",Qt::CaseInsensitive)) dest+=".json";
-    if (selectedAudio()["path"]!=path || !audioLibrary->exportSong(libraryTable->currentRow(),saved,dest))
+    if (selectedAudio()["path"]!=path || !audioLibrary->exportSong(selectedLibraryIndex(),saved,dest))
         QMessageBox::warning(this,windowTitle(),trKey("Could not export file."));
 }

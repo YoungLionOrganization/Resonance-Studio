@@ -426,6 +426,22 @@ void Workspace::setupDocks()
         bind(columns[i], [list, i](const QString &s) { list->horizontalHeaderItem(i)->setText(s); });
     }
     libraryLayout->addWidget(list);
+    auto *pages=new QHBoxLayout;
+    historyBack=new QPushButton;
+    historyBack->setObjectName("historyBack");
+    historyForward=new QPushButton;
+    historyForward->setObjectName("historyForward");
+    historyPosition=new QLabel;
+    historyPosition->setAlignment(Qt::AlignCenter);
+    bind("Previous page",[this](const QString &s){ historyBack->setText(s); });
+    bind("Next page",[this](const QString &s){ historyForward->setText(s); });
+    bind("History page",[this](const QString &s){ historyPosition->setAccessibleName(s); });
+    connect(historyBack,&QPushButton::clicked,this,[this]{ refreshLibrary(historyPage-1); });
+    connect(historyForward,&QPushButton::clicked,this,[this]{ refreshLibrary(historyPage+1); });
+    pages->addWidget(historyBack);
+    pages->addWidget(historyPosition,1);
+    pages->addWidget(historyForward);
+    libraryLayout->addLayout(pages);
     list->setSelectionMode(QAbstractItemView::SingleSelection);
     list->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     list->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -978,8 +994,7 @@ void Workspace::setupMenus()
             statusBar()->showMessage(trKey("No track selected"),5000);
             return;
         }
-        const auto row=libraryTable->currentRow();
-        const auto index=libraryTable->item(row,0)->data(Qt::UserRole).toInt();
+        const auto index=selectedLibraryIndex();
         if (QMessageBox::question(this,windowTitle(),
                 trKey("Save a private project including prompts, lyrics and audio codes?"),
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
@@ -1695,6 +1710,32 @@ bool Workspace::smokeTest()
     }
     if (startQueueRecovery(recovery) || readFile(recovery)!="broken" || controller.busy()) return false;
     controller.setQueuePaused(false);
+    QJsonArray many;
+    for (int i=0;i<205;++i)
+        many.append(QJsonObject{{"title",QString("Track %1").arg(i)},{"path",QString("/album/%1.wav").arg(i)},
+                                {"project",QJsonObject{{"seed",i}}}});
+    QFile catalog(QDir(historyDir).filePath("large.json"));
+    if (!catalog.open(QIODevice::WriteOnly) || catalog.write(QJsonDocument(many).toJson())<=0) return false;
+    catalog.close();
+    audioLibrary=std::make_unique<AudioLibrary>(catalog.fileName());
+    if (!audioLibrary->load()) return false;
+    refreshLibrary();
+    auto *forward=findChild<QPushButton*>("historyForward");
+    auto *back=findChild<QPushButton*>("historyBack");
+    if (!forward || !back || back->isEnabled() || libraryTable->rowCount()!=100) return false;
+    forward->click();
+    forward->click();
+    if (forward->isEnabled() || libraryTable->rowCount()!=5) return false;
+    libraryTable->selectRow(4);
+    if (selectedAudio(true)["project"].toObject()["seed"]!=204) return false;
+    back->click();
+    if (libraryTable->rowCount()!=100 || !selectedAudio().isEmpty()) return false;
+    librarySearch->setText("Track 203");
+    if (libraryTable->rowCount()!=1 || forward->isEnabled() || back->isEnabled()) return false;
+    libraryTable->selectRow(0);
+    if (selectedAudio(true)["project"].toObject()["seed"]!=203) return false;
+    librarySearch->clear();
+    if (libraryTable->rowCount()!=5 || selectedAudio(true)["project"].toObject()["seed"]!=203) return false;
     setTheme("system");
     return qApp->styleSheet().isEmpty();
 }

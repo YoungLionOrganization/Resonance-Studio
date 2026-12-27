@@ -227,6 +227,10 @@ the timeline and undo history intact. Import a result to edit it separately.
 
 ### Library history and draft restoration
 
+For histories over 100 entries, use **Previous page** and **Next page**.
+Search matches titles and paths across all pages. Clearing the search returns
+to the page containing the selected recording.
+
 Studio reads the existing JSON history array one record at a time. It keeps
 summary fields and file offsets for browsing. **Restore settings** reads the
 selected record again and checks its digest before offering to replace the
