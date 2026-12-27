@@ -331,6 +331,20 @@ permission separately. The commands do not download anything.
 | Qwen3-TTS-12Hz-1.7B-CustomVoice | 12 GiB free RAM, qwen-tts and rights to the selected stock voice | Choose an authorized stock voice and a short original spoken sentence. Check words, voice and intelligibility. |
 | VoxCPM2 | 12 GiB free RAM, voxcpm and PyTorch ≥ 2.6 | Use an original short spoken sentence without a reference voice. Verify intelligibility, no denoiser download and no network request. |
 
+Supply a separate recording of at least 60 seconds at
+`$R/inputs/r11-speech.wav`. The shorter Whisper fixture cannot cover
+the selection. Prepare this file once before testing the four models.
+
+```bash
+ffmpeg -n -v error -i "$R/inputs/r11-speech.wav" -t 60 -ar 48000 -ac 1 -c:a pcm_s16le "$R/audio/r11-speech.wav"
+"$PY" - "$R/audio/r11-speech.wav" <<'CHECK'
+import sys, wave
+with wave.open(sys.argv[1]) as recording:
+    assert recording.getparams()[:4] == (1, 2, 48000, 60 * 48000)
+CHECK
+sha256sum "$R/audio/r11-speech.wav" > "$R/evidence/R11.sha256"
+```
+
 These CPU admission floors exclude desktop reserves. Use compatible
 torch and torchaudio builds. Run from the delivered feature checkout.
 
@@ -340,7 +354,7 @@ git rev-parse HEAD
 "$PY" -m pip list --format=freeze > "$R/evidence/$MODEL-packages.txt"
 "$PY" backends/ace_step/model_download.py --repo "$ACE" --model "$MODEL" --verify-local "$DIRECTORY"
 if [ "$MODEL" = DeepFilterNet3 ]; then
-  "$PY" scripts/verify_analysis.py "$MODEL" "$DIRECTORY" "$R/audio/speech.wav"
+  "$PY" scripts/verify_analysis.py "$MODEL" "$DIRECTORY" "$R/audio/r11-speech.wav"
 fi
 "$R/edit-build/resonance-studio"
 ```
@@ -349,7 +363,7 @@ Use Model manager → Local adapters → Adapter environments to select
 the corresponding environment. Check local files against an empty folder
 first. Then verify the approved folder and remember it. Reopen the
 manager and confirm the suggested directory. In Edit selection open the
-60 s fixture, save BEFORE and select 42–58 s. Choose Local analysis and
+60 s r11-speech.wav fixture, save BEFORE and select 42–58 s. Choose Local analysis and
 the model. For generated layers use seed 42 and level 25%. Cancel once
 and rerun to completion. Set RESULT to the successful job directory.
 
