@@ -1282,6 +1282,8 @@ Apply 1, 16, 18, 20 and 22 across these leaves. Keep the existing process and tr
 
 The local checks in 29.1.1 through 29.6.1 refer to feature/audio-editing `3ba9b0e6b112d8cef1ef9f149e89fa0efc386da176b007d596f04f7b01af7771` on Debian 13, Python 3.12 and Qt 6.8.3 offscreen. On this revision `python -m pytest -q` passed 250 tests and `ctest --test-dir ../edit-build --output-on-failure` passed 13 tests. Source paths below refer to that revision. Each first child records a narrow result. The second covers delivery checks against the final branch tips. Physical results belong to the third child and can remain pending under RULES.md.
 
+Delivery checks in 29.1.2 through 29.6.2 refer to feature/audio-editing `4b4975eec83135ef7de8e4eecedc9d410c761588acb0d89cdaee19b78cfc6d3a` and, for shared runtime behavior, maintenance/0.1 `231650f6ce75068c9f05c2a87512f8c3f0ea6b91ea2facc8ed0d6643ae72c724`. On Debian 13 with Python 3.12 and Qt 6.8.3 offscreen, `python -m pytest -q` and `ctest --test-dir ../edit-build --output-on-failure` passed 266 and 13 tests. Maintenance passed 224 and 12 using ../maint-build. Development CI passed on Linux, Windows and macOS for [feature](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/52133322614) and [maintenance](https://github.com/YoungLionOrganization/Resonance-Studio/actions/runs/51419462723). Device and listening checks remain open.
+
 ### 29.1 Placement and component ownership
 
 Requires 2, 4–7, 9 and 16. Plan per component using available RAM, VRAM, reserves, workload and capabilities. Exercise automatic and explicit CPU/GPU placement independently of offloading, unloading, lazy and unloading_lazy. Reuse compatible loads, evict idle components, bound KV and checkpoint caches and count full DiT loads. Quantizer and detokenizer must operate independently where supported. Test OOM recovery without silently changing musical parameters or skipping layers.
@@ -1292,7 +1294,7 @@ In backends/ace_step/local_worker.py, an unused LM choice does not invalidate a 
 
 #### 29.1.2 Verify placement and recovery on both branches
 
-Check both delivered runtimes against 29.1 including capability rejections, numerical settings, CPU fallback, memory accounting, cache invalidation and applicable CI.
+On both branches tests/test_component_lifecycle.py exercised delayed access, offload, release and reload. Tests in test_worker_protocol.py covered admission changes and OOM recovery without parameter changes. The codec, streaming and LM loading suites checked shard selection, buffer changes, placement restrictions and scoped cache cleanup. These checks do not establish GPU parity or savings.
 
 #### 29.1.3 Qualify real component residency
 
@@ -1308,7 +1310,7 @@ The edit CTest in tests/edit.cpp exercised src/edit.cpp with 44.1 and 48 kHz mon
 
 #### 29.2.2 Verify complete timeline interactions
 
-Check 29.2 on the delivered feature revision, including original playback, accessibility, cancellation, recovery and stale project handling.
+The edit CTest exercised deterministic 44.1 and 48 kHz mono and stereo WAVs, compressed imports, selection boundaries, previews, locked stems, undo, cancellation and interrupted project recovery. The editor verifies original bytes before playback and keeps duration-changing exports separate. R08–R10 cover listening and physical interaction.
 
 #### 29.2.3 Audition edited recordings
 
@@ -1324,11 +1326,11 @@ The registry in backends/ace_step/audio_tasks.py and worker routing in local_wor
 
 #### 29.3.2 Verify the nine adapter routes
 
-Review 29.3 for each adapter on the delivered code, including local asset selection, dependencies, offline controls and failure cleanup. Keep unsupported combinations explicit.
+The worker protocol and audio task suites checked the ACE route and eight CPU routes, including inventory, consent, rejection, staging and rollback. The runtime_paths CTest checked interpreter selection. tests/test_clip_pcm.py used real CPU resampling and synthetic inputs. RVC used synthetic ONNX graphs. Local model checks require approved files. Real outputs remain pending.
 
 #### 29.3.3 Qualify real checkpoint execution
 
-Run E02, R02, R06 and R07 using only separately approved model files and voices.
+Run E02, R02, R06, R07 and R11 using only separately approved model files and voices.
 
 ### 29.4 Durable local workflows
 
@@ -1340,7 +1342,7 @@ The generation_controller CTest exercised src/generation_controller.cpp with sim
 
 #### 29.4.2 Verify queue durability and local submission
 
-Review 29.4 against delivered GUI and CLI operations. Export and restart currently cover new music jobs. Do not restore temporary media references or execute an imported batch implicitly.
+The generation_controller, native_workspace, local_session and CLI tests covered priorities, memory admission, dependencies, retries, cancellation, paused import and recovery. Only independent new music jobs and their portable dependency chains survive restart. Temporary edit media are excluded. The Demucs to ASR chain stages both outputs together.
 
 #### 29.4.3 Exercise a live worker session
 
@@ -1356,7 +1358,7 @@ The native_workspace CTest in src/workspace.cpp exercised the resource dock with
 
 #### 29.5.2 Verify all workspace states
 
-Check 29.5 on the delivered revision including dynamic controls, narrow layouts, shortcuts and history navigation.
+The native_workspace CTest exercised Turkish controls at 760 × 480 with enlarged text, layout restoration, keyboard shortcuts, translated action and monitor labels, Turbo guidance visibility and a 205-record history. Search retains access to records outside the current 100-row page. Physical accessibility checks remain in R10.
 
 #### 29.5.3 Qualify the desktop experience
 
@@ -1372,7 +1374,7 @@ With FFmpeg available the edit CTest in tests/edit.cpp exercised encoded exports
 
 #### 29.6.2 Verify export round trips
 
-Review 29.6 for all four formats, explicit sidecar fallbacks, interrupted writes, private generation settings and playback handoff.
+The edit and native_core CTests used local FFmpeg and ffprobe to check PCM, decode durations, interrupted exports, preserved destinations, tags, lyrics, covers and matching compressed packet hashes on retagging. WAV uses a public song JSON sidecar. Generation settings require separate private export. Player receives title and an existing recording path only.
 
 #### 29.6.3 Listen through Music Player
 
