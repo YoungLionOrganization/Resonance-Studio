@@ -19,6 +19,15 @@
 #include <QTimer>
 
 namespace {
+QScrollArea *scrollable(QWidget *body)
+{
+    auto *area=new QScrollArea;
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidgetResizable(true);
+    area->setWidget(body);
+    return area;
+}
+
 QByteArray readFile(const QString &path)
 {
     QFile file(path);
@@ -324,7 +333,7 @@ void Workspace::setupEditor()
     summaryLabel->setObjectName("summaryLabel");
     summaryLabel->setWordWrap(true);
     layout->addWidget(summaryLabel);
-    setCentralWidget(editor);
+    setCentralWidget(scrollable(editor));
 }
 
 QWidget *Workspace::parameterPage(const QString &group)
@@ -406,10 +415,7 @@ QWidget *Workspace::parameterPage(const QString &group)
         addPath("Source audio", sourceAudio);
         addPath("Reference audio", referenceAudio);
     }
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(body);
-    return scroll;
+    return scrollable(body);
 }
 
 void Workspace::setupDocks()
@@ -458,7 +464,7 @@ void Workspace::setupDocks()
     connect(search, &QLineEdit::textChanged, this, [this] { filterLibrary(); });
     search->setClearButtonEnabled(true);
     connect(list, &QTableWidget::itemDoubleClicked, this, [this] { playSelected(); });
-    libraryDock = dock("Library", "libraryDock", library, Qt::RightDockWidgetArea);
+    libraryDock = dock("Library", "libraryDock", scrollable(library), Qt::RightDockWidgetArea);
     auto *queue = queueTable = makeTable(2);
     for (int i = 0; i < 2; ++i) {
         queue->setHorizontalHeaderItem(i, new QTableWidgetItem);
@@ -504,13 +510,13 @@ void Workspace::setupDocks()
             controller.setDependency(name->data(Qt::UserRole).toString(),jobDependency->itemData(index).toString());
     });
     queueLayout->addWidget(jobDependency);
-    queueControls->addWidget(jobPriority);
+    queueLayout->addWidget(jobPriority);
     queueControls->addWidget(retryButton);
     queueControls->addWidget(removeButton);
     queueControls->addWidget(pauseButton);
     queueControls->addStretch();
     queueLayout->addLayout(queueControls);
-    queueDock = dock("Queue", "queueDock", queueBody, Qt::RightDockWidgetArea);
+    queueDock = dock("Queue", "queueDock", scrollable(queueBody), Qt::RightDockWidgetArea);
     trackDock = dock("Track settings", "trackDock", parameterPage("track"), Qt::RightDockWidgetArea);
     auto *tabs = advancedTabs = new QTabWidget;
     tabs->addTab(parameterPage("dit"), "DiT");
@@ -1407,6 +1413,35 @@ bool Workspace::smokeTest()
     if (!tabifiedDockWidgets(libraryDock).contains(trackDock) ||
         dockWidgetArea(logDock) != Qt::BottomDockWidgetArea) return false;
     title->setText("I Divini Sette");
+    const auto wideSize=size();
+    const auto ordinaryFont=font();
+    auto largeFont=ordinaryFont;
+    largeFont.setPixelSize(QFontMetrics(ordinaryFont).height()*3/2);
+    setFont(largeFont);
+    setLanguage("tr");
+    queueDock->raise();
+    resize(760,480);
+    QCoreApplication::processEvents();
+    const auto fits=[this](QWidget *widget) {
+        auto *area=qobject_cast<QScrollArea *>(queueDock->isAncestorOf(widget) ? queueDock->widget() : centralWidget());
+        if (!area || !rect().contains(QRect(area->mapTo(this,QPoint{}),area->size()))) return false;
+        const auto point=widget->mapTo(area->widget(),widget->rect().center());
+        area->ensureVisible(point.x(),point.y());
+        const auto center=widget->mapTo(area->viewport(),widget->rect().center());
+        return area->viewport()->rect().contains(center) &&
+               widget->width()>=widget->minimumSizeHint().width();
+    };
+    if (width()>760 || height()>480 || !fits(title) || !fits(lyrics) ||
+        !fits(jobPriority) || !fits(pauseButton) || !fits(removeButton) || !fits(retryButton)) {
+        qWarning() << "Narrow workspace" << size() << minimumSizeHint()
+                   << centralWidget()->geometry() << queueDock->geometry()
+                   << lyrics->geometry() << pauseButton->geometry();
+        return false;
+    }
+    setFont(ordinaryFont);
+    resize(wideSize);
+    libraryDock->raise();
+    QCoreApplication::processEvents();
     caption->setPlainText("Dark synthwave");
     lyrics->setPlainText("Prima del tempo");
     auto snapshot = project();

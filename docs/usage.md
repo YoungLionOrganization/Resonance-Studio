@@ -9,6 +9,8 @@ Complete [runtime and model setup](getting-started.md#prepare-the-engine) first.
 4. After completion, check the file in your output folder. Listen with **Play** and check that the recording has the requested length. Keep the original before trying another take.
 5. For vocals, clear **Instrumental** and enter your own **Lyrics**. Change one setting at a time. Record your prompt, seed, model revision and runtime if you want to compare takes.
 
+On smaller windows, scroll within the editor, Library or Queue to reach hidden controls. In Queue, priority sits above Retry, Remove and Pause.
+
 ## If generation fails
 
 | Symptom | What to check |
