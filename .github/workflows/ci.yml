@@ -79,6 +79,9 @@ jobs:
         run: cmake --install build --config Release --prefix stage
       - name: Verify portable backend contracts
         run: python -m pip install pytest psutil numpy scipy onnx onnxruntime
+      - name: Install CPU audio dependencies for PCM tests
+        if: runner.os == 'Linux'
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu torchaudio==2.10.0+cpu
       - run: python -m pytest -q
       - name: Compile native backend and run isolated contract tests
         run: |
