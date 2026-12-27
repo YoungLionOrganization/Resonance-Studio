@@ -3,6 +3,7 @@
 Complete [runtime and model setup](getting-started.md#prepare-the-engine) first. Start with a short job so you can check the entire path from the selected model to an audio file.
 
 1. Open Studio and select an installed model such as `acestep-v15-turbo`. Choose a writable **Output folder** outside the application directory.
+   Turbo hides the four DiT guidance controls because guidance is distilled. Base and SFT show them again. LM guidance remains separate.
 2. Describe the sound you want. Try “Slow piano trio, brushed drums, warm upright bass, quiet room.” Select **Instrumental** and set **Duration** to 15 seconds. Leave advanced memory settings at their defaults.
 3. Choose **Generate** once. Watch **Queue** for the job state and **Engine log** for model loading. Initial loading may take time. Use **Cancel** if you need to stop the active job.
 4. After completion, check the file in your output folder. Listen with **Play** and check that the recording has the requested length. Keep the original before trying another take.

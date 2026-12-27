@@ -594,9 +594,8 @@ void Workspace::updateModelTooltip()
     for(const auto *key:{"guidance_scale","use_adg","cfg_interval_start","cfg_interval_end"})
         if(auto *field=fields.value(key)){
             field->setEnabled(!m.turbo);
-            field->setToolTip(m.turbo?guidanceHint:QString{});
             if (auto *form = qobject_cast<QFormLayout *>(field->parentWidget()->layout()))
-                if (auto *label = form->labelForField(field)) label->setToolTip(field->toolTip());
+                form->setRowVisible(field, !m.turbo);
         }
 }
 void Workspace::applyModelDefaults()
@@ -1503,8 +1502,18 @@ bool Workspace::smokeTest()
     if (!hint || hint->isHidden() || fields.value("guidance_scale")->isEnabled() ||
         fields.value("use_adg")->isEnabled() || !fields.value("lm_cfg_scale")->isEnabled()) return false;
     if (project().value("guidance_scale").toDouble()!=6.0) return false;
+    const auto guidanceRowsVisible=[this](bool visible) {
+        for (const auto *key:{"guidance_scale","use_adg","cfg_interval_start","cfg_interval_end"}) {
+            auto *field=fields.value(key);
+            auto *form=qobject_cast<QFormLayout *>(field->parentWidget()->layout());
+            if (!form || field->isHidden()==visible || form->labelForField(field)->isHidden()==visible) return false;
+        }
+        return true;
+    };
+    if (!guidanceRowsVisible(false)) return false;
     applyProject(saved);
     if (!hint->isHidden() || !fields.value("guidance_scale")->isEnabled()) return false;
+    if (!guidanceRowsVisible(true)) return false;
     applyModelDefaults();
     if(project().value("inference_steps").toInt()!=50 || project().value("shift").toDouble()!=1.0) return false;
     applyProject(saved);
