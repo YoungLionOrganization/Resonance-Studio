@@ -4,7 +4,7 @@ RS-01 remains physically unverified. RS-02 development continues independently. 
 
 ## Shared setup and evidence
 
-Run the numbered Bash blocks in [the hardware guide](docs/RS-01-hardware.md) on an authorized host. Section numbers in the setup column refer to those exact commands. For RS-01 use the pinned worktrees. For RS-02 repeat on the delivered revisions in separate clean worktrees and build directories. Verify the selected commits with the following commands. Keep builds, caches and reports separate.
+Run the numbered Bash blocks in [the hardware guide](docs/RS-01-hardware.md) on an authorized host. Section numbers in the setup column refer to those exact commands. For RS-01 use the pinned worktrees. For RS-02 use the separate worktree commands below in place of section 2. Verify the selected commits with the following commands. Keep builds, caches and reports separate.
 
 ```bash
 git -C "$R/maint" rev-parse HEAD
@@ -46,9 +46,120 @@ These rows describe acceptance only. Keep each unimplemented operation open in r
 |---|---|---|---|---|---|---|
 | R01 · codec and memory | G01, verified split-capable checkpoint | Run section 6 GPU command with `--audio-codec verify`, then adaptive with supported checkpoint backing, KV and cache configurations. Simulate pressure within an isolated budget | Native parity and buffer fingerprints, preserved settings, bounded cache, safe recovery or explicit rejection | Stage metrics, load counts, comparisons and OOM diagnostics | — | Pending |
 | R02 · model execution | E02, approved model-specific inputs, rights and weights | Run `"$R/edit-build/resonance-studio"` once per ACE-Step, Demucs, Whisper, DeepFilterNet, Stable Audio Open, Qwen3-ASR, Qwen3-TTS, VoxCPM2 and RVC. Discover, choose device, run, cancel, retry, release and switch models | Real validated output for each supported capability, bounded memory, no silent network access or unauthorized voice use | Per-model code and weight revisions, device, memory, quality, recovery and errors | — | Pending |
-| R03 · chained jobs and project recovery | R02, E01, writable test project | Run `"$R/edit-build/resonance-studio"`, submit from `"$R/edit-build/resonance-cli" --help` using the advertised local submission command. Chain models, interrupt and reopen the test project. Compare extend, track and stem edits | Stable dependencies and priorities, explicit restart recovery, no duplicates, intact source and accepted audio | Session states, IDs, file hashes and listening results | — | Pending |
+| R03 · chained jobs and project recovery | R02, E01, writable test project | Follow the R03 procedure below. Chain models, interrupt and reopen the test project. Compare extend, track and stem edits | Stable dependencies and priorities, explicit restart recovery, no duplicates, intact source and accepted audio | Session states, IDs, file hashes and listening results | — | Pending |
 | R04 · desktop and player | 1, 2, 5, installed YoungLion Music Player and physical audio sink | Run `"$R/edit-build/resonance-studio"`, navigate all docks with keyboard and screen reader, test scaling and languages. Export four formats and open in Player. Run `ffprobe -v error -show_format -show_streams "$exported"` for each | Accessible layout, correct metadata, artwork, lyrics and parameters, audible playback, no redundant project copies | Screenshots, accessibility observations, export hashes, tags and handoff logs | — | Pending |
 | R05 · selected recording handoff | R04, approved completed WAV, Python 3 and installed desktop Music Player | Follow the R05 procedure below | Player imports the intended recording, audio plays through the selected sink, the original hash stays unchanged and the handoff contains only title and path | Studio SHA, Player version, redacted import status, local manifest check, hashes and audio device | — | Pending |
+
+### Prepare separate RS-02 worktrees
+
+Keep the RS-01 lab intact. In a new Bash session on the same authorized
+host, repeat section 1 checks and use these commands instead of section 2.
+Stop if the directory exists, a revision is unavailable or a build fails.
+
+```bash
+umask 077
+export R="$HOME/rs02-lab"
+mkdir "$R" && cd "$R"
+git clone -b main https://github.com/YoungLionOrganization/Resonance-Studio.git main
+git -C main worktree add --detach "$R/maint" 231650f6ce75068c9f05c2a87512f8c3f0ea6b91ea2facc8ed0d6643ae72c724
+git -C main worktree add --detach "$R/edit" 4b4975eec83135ef7de8e4eecedc9d410c761588acb0d89cdaee19b78cfc6d3a
+mkdir "$R/evidence"
+for t in maint edit; do
+  git -C "$R/$t" rev-parse HEAD
+  export XDG_CACHE_HOME="$R/$t-cache"
+  cmake -S "$R/$t" -B "$R/$t-build" -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release &&
+    cmake --build "$R/$t-build" --parallel 2 || break
+done
+test -x "$R/edit-build/verify_edit" && test -x "$R/edit-build/resonance-cli"
+```
+
+Use sections 3–5 with the new R. Reuse the approved absolute ACE and PY
+paths when available. Check the pinned source, model provenance and device
+before testing. Run the following only with approval for actual inference.
+
+### R01 procedure
+
+Use a split-capable approved Turbo checkpoint and the 1.7B LM. Run from
+the maintenance checkout, then repeat from the feature checkout. Keep
+each report in its original gpu-validation subdirectory. Stop on failure.
+Do not try split mode unless verification succeeds on that revision.
+
+```bash
+cd "$R/maint"
+export XDG_CACHE_HOME="$R/maint-cache" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+base=("$PY" scripts/verify_gpu.py --ace-repo "$ACE" --device cuda:0 --models acestep-v15-turbo --lm acestep-5Hz-lm-1.7B --duration 15 --steps 8 --profiles adaptive --repeat 2)
+"${base[@]}" --audio-codec verify
+```
+
+Inspect parity and buffer fingerprints. Then compare automatic and
+explicit component lifetimes. Run the cache case only when the device
+can admit it with unchanged reserves. Record a rejection separately.
+
+```bash
+for mode in auto offloading unloading lazy unloading_lazy; do
+  "${base[@]}" --lifecycle "$mode" --audio-codec split --checkpoint-backing || break
+done
+"${base[@]}" --lifecycle unloading_lazy --audio-codec split --checkpoint-backing --layer-cache-mib 256
+```
+
+Repeat with `cd "$R/edit"` and `export XDG_CACHE_HOME="$R/edit-cache"`.
+Record effective placement, layer cache size, LM and KV policy, full DiT
+loads, failures, timings, peaks, transfers and playable output. A fresh
+worker repeat does not demonstrate warm reuse. Compare consecutive jobs
+in the same Studio worker separately as described in section 6.
+
+### R03 procedure
+
+Use an isolated account. These flags give other processes of the same
+user generation and queue control. Configure Studio with the approved ACE
+environment, Turbo checkpoint and a writable private output folder.
+Close other sessions. Launch from the feature checkout.
+
+```bash
+cd "$R/edit"
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+cli="$R/edit-build/resonance-cli"
+"$R/edit-build/resonance-studio" --automation-generate --automation-control &
+studio_pid=$!
+```
+
+Enable Generation → Queue recovery with an empty queue. In the same shell
+run the block below. Confirm the paused state before submitting.
+
+```bash
+"$cli" queue pause
+request='{"prompt":"Short percussion study","duration":15,"instrumental":true,"model":"acestep-v15-turbo","seed":42,"idempotency_key":"r03-first"}'
+"$cli" generate "$request"
+"$cli" generate "$request"
+"$cli" queue list
+ps -p "$studio_pid" -o pid,args
+```
+
+Require one waiting job, identical IDs and replayed=true on the second
+response. Add a second new music job in Studio, raise its priority and
+make it wait for the first. Confirm recovery is enabled. After verifying
+the PID belongs to this disposable session with no other work, interrupt it.
+
+```bash
+kill -TERM "$studio_pid"
+wait "$studio_pid" || true
+"$R/edit-build/resonance-studio" --automation-generate --automation-control &
+```
+
+Enable Queue recovery again. Require two paused jobs with fresh IDs and
+preserved order, dependency and priority. Check for existing outputs
+before resuming. Run the following in the same shell.
+
+```bash
+"$cli" queue list
+"$cli" queue resume
+"$cli" queue list
+```
+
+Require the parent to finish before its dependent starts. Check two
+playable outputs. Close the session and keep redacted queue states, hashes,
+resource readings and exact revision. Use R07–R09 for chained models,
+mixer recovery and extension. Temporary media jobs do not restart.
 
 ### R05 procedure
 
