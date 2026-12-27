@@ -1,11 +1,29 @@
 # Runtime priorities — persistent engineering ledger
 
-Updated 2026-12-13. This is the handoff for every Resonance Studio development
+Updated 2026-12-27. This is the handoff for every Resonance Studio development
 conversation. Update evidence, not status labels based on speculation.
 
 ## Candidate handoff
 
-[Main 31556c3](release-readiness.md) passed native setup and release validation on 2026-12-13. The current priority is a real checkpoint resume and first generation on hosted ACE v0.1.8, with matched CPU and RTX 5060 runs, device metrics and output verification. Hosted bootstrap and queue fixtures do not measure model execution.
+[Main 31556c3](release-readiness.md) passed native setup and release validation on 2026-12-13. Physical acceptance still requires a real checkpoint resume and first generation on hosted ACE v0.1.8, with matched CPU and RTX 5060 runs, device metrics and output verification. Hosted bootstrap and queue fixtures do not measure model execution.
+
+## RS-02 automated runtime checks
+
+On Debian 13 with Python 3.12 and Qt 6.8.3 offscreen, `python -m pytest -q`
+and CTest passed on maintenance/0.1 `231650f` (224 and 12 tests) and
+feature/audio-editing `a25cb45` (266 and 13 tests). The maintenance fixes
+are also in the feature branch. The worker protocol tests retain a compatible
+direct DiT when only an unused LM selection changes. They also invalidate
+component admission after changes to the guard inputs. Component lifecycle
+tests exercise deferred access, release and reload. Simulated memory and OOM
+tests check automatic placement and preservation of requested settings.
+
+The feature controller checks queued work against memory budgets. A paused
+queue can restore independent new music requests without restoring temporary
+edit paths. The CPU clip tests use PyTorch and torchaudio 2.10.0 with synthetic
+tensors. They verify resampling, mixing and WAV output only. No checkpoint
+timing, GPU transfer, cache savings or new performance baseline was measured.
+See [MANUAL_TESTS.md](../MANUAL_TESTS.md) for physical runs.
 
 ## Measured baseline
 
